@@ -1,6 +1,7 @@
 import { State, Actions } from "../state.slint";
 import { NavSettingItem, FolderRootItem, ExtensionItem } from "../models.slint";
 import { Palette, IcBtn, TextBtn, ActionBtn, SectionTitle, PlayerSlider, CustomToggle, CustomSelect } from "../widgets.slint";
+import { FolderRootsPanel, ExclusionsPanel } from "../modals/library.slint";
 import { ScrollView } from "std-widgets.slint";
 
 // ---- Settings Rows -----------------------------------------------------------
@@ -548,8 +549,10 @@ export component SettingsView inherits Rectangle {
     }
     property <string> active-tab:
         root.scroll-pos >= about-section.y - 60px ? "About" :
-        root.scroll-pos >= advanced-section.y - 60px ? "Advanced" :
+        root.scroll-pos >= system-section.y - 60px ? "System" :
         root.scroll-pos >= playback-section.y - 60px ? "Playback" :
+        root.scroll-pos >= layout-section.y - 60px ? "Layout" :
+        root.scroll-pos >= folders-section.y - 60px ? "Folders & Files" :
         root.scroll-pos >= library-section.y - 60px ? "Library" :
         "Appearance";
 
@@ -567,22 +570,22 @@ export component SettingsView inherits Rectangle {
         if (row-indexed.is-match) { return library-section.y + row-indexed.y; }
         if (row-backups.is-match) { return library-section.y + row-backups.y; }
         if (row-dupes.is-match) { return library-section.y + row-dupes.y; }
-        if (row-col-artwork.is-match) { return library-section.y + row-col-artwork.y; }
-        if (row-col-artist.is-match) { return library-section.y + row-col-artist.y; }
-        if (row-col-album.is-match) { return library-section.y + row-col-album.y; }
-        if (row-col-added.is-match) { return library-section.y + row-col-added.y; }
-        if (row-col-year.is-match) { return library-section.y + row-col-year.y; }
-        if (row-col-duration.is-match) { return library-section.y + row-col-duration.y; }
-        if (row-col-fav.is-match) { return library-section.y + row-col-fav.y; }
+        if (row-col-artwork.is-match) { return layout-section.y + row-col-artwork.y; }
+        if (row-col-artist.is-match) { return layout-section.y + row-col-artist.y; }
+        if (row-col-album.is-match) { return layout-section.y + row-col-album.y; }
+        if (row-col-added.is-match) { return layout-section.y + row-col-added.y; }
+        if (row-col-year.is-match) { return layout-section.y + row-col-year.y; }
+        if (row-col-duration.is-match) { return layout-section.y + row-col-duration.y; }
+        if (row-col-fav.is-match) { return layout-section.y + row-col-fav.y; }
+        if (row-nav-width.is-match) { return layout-section.y + row-nav-width.y; }
+        if (row-browse-width.is-match) { return layout-section.y + row-browse-width.y; }
+        if (row-nav-order.is-match) { return layout-section.y + row-nav-order.y; }
         if (row-autoplay.is-match) { return playback-section.y + row-autoplay.y; }
         if (row-open-panel.is-match) { return playback-section.y + row-open-panel.y; }
         if (row-auto-lyrics.is-match) { return playback-section.y + row-auto-lyrics.y; }
         if (row-seek-lyrics.is-match) { return playback-section.y + row-seek-lyrics.y; }
         if (row-lyrics-storage.is-match) { return playback-section.y + row-lyrics-storage.y; }
-        if (row-tray.is-match) { return advanced-section.y + row-tray.y; }
-        if (row-nav-width.is-match) { return advanced-section.y + row-nav-width.y; }
-        if (row-browse-width.is-match) { return advanced-section.y + row-browse-width.y; }
-        if (row-nav-order.is-match) { return advanced-section.y + row-nav-order.y; }
+        if (row-tray.is-match) { return system-section.y + row-tray.y; }
         if (row-updates.is-match) { return about-section.y + row-updates.y; }
         if (row-version.is-match) { return about-section.y + row-version.y; }
         if (row-privacy.is-match) { return about-section.y + row-privacy.y; }
@@ -594,10 +597,14 @@ export component SettingsView inherits Rectangle {
             settings-scroll.content-y = 0px;
         } else if (section == "Library") {
             settings-scroll.content-y = -max(0px, library-section.y - 16px);
+        } else if (section == "Folders & Files") {
+            settings-scroll.content-y = -max(0px, folders-section.y - 16px);
+        } else if (section == "Layout") {
+            settings-scroll.content-y = -max(0px, layout-section.y - 16px);
         } else if (section == "Playback") {
             settings-scroll.content-y = -max(0px, playback-section.y - 16px);
-        } else if (section == "Advanced") {
-            settings-scroll.content-y = -max(0px, advanced-section.y - 16px);
+        } else if (section == "System" || section == "Advanced") {
+            settings-scroll.content-y = -max(0px, system-section.y - 16px);
         } else if (section == "About") {
             settings-scroll.content-y = -max(0px, about-section.y - 16px);
         }
@@ -653,9 +660,10 @@ export component SettingsView inherits Rectangle {
                     alignment: start;
                     SettingsNavTab { label: "Appearance"; selected: root.active-tab == "Appearance"; clicked => { root.jump-to("Appearance"); } }
                     SettingsNavTab { label: "Library"; selected: root.active-tab == "Library"; clicked => { root.jump-to("Library"); } }
+                    SettingsNavTab { label: "Folders & Files"; selected: root.active-tab == "Folders & Files"; clicked => { root.jump-to("Folders & Files"); } }
+                    SettingsNavTab { label: "Layout"; selected: root.active-tab == "Layout"; clicked => { root.jump-to("Layout"); } }
                     SettingsNavTab { label: "Playback"; selected: root.active-tab == "Playback"; clicked => { root.jump-to("Playback"); } }
-                    SettingsNavTab { label: "Equalizer"; selected: false; clicked => { Actions.set-view("Audio", "", "", ""); } }
-                    SettingsNavTab { label: "Advanced"; selected: root.active-tab == "Advanced"; clicked => { root.jump-to("Advanced"); } }
+                    SettingsNavTab { label: "System"; selected: root.active-tab == "System"; clicked => { root.jump-to("System"); } }
                     SettingsNavTab { label: "About"; selected: root.active-tab == "About"; clicked => { root.jump-to("About"); } }
                 }
             }
@@ -854,11 +862,11 @@ export component SettingsView inherits Rectangle {
 
                     Rectangle { height: 1px; background: Palette.border; }
 
-                    // Section 2: Library
+                    // Section 2: Library & Storage
                     library-section := VerticalLayout {
                         spacing: 0px;
-                        Text { text: "Library"; color: Palette.text; font-size: 15px; font-weight: 700; }
-                        Text { text: "Local folders and indexed tracks."; color: Palette.muted; font-size: 11px; }
+                        Text { text: "Library & Storage"; color: Palette.text; font-size: 15px; font-weight: 700; }
+                        Text { text: "Indexed media stats, duplicates, tag backups, and library rebuild tools."; color: Palette.muted; font-size: 11px; }
                         Rectangle { height: 8px; }
                         row-indexed := Rectangle {
                             property <bool> is-match: root.search-query != "" && Actions.setting-matches("Indexed library total size tracks folders", root.search-query);
@@ -921,45 +929,18 @@ export component SettingsView inherits Rectangle {
                             checked: State.hide-exact-duplicates;
                             toggled(value) => { Actions.set-setting("hide-exact-duplicates", value ? "true" : "false"); }
                         }
-                        row-col-artwork := SettingSwitchRow { label: "Artwork"; description: "Show this column when the window is wide enough."; keywords: "columns song list cover"; search-query: root.search-query; checked: State.show-list-artwork; toggled(value) => { Actions.set-setting("show-list-artwork", value ? "true" : "false"); } }
-                        row-col-artist := SettingSwitchRow { label: "Artist"; description: "Show this column when the window is wide enough."; keywords: "columns song list"; search-query: root.search-query; checked: State.show-list-artist; toggled(value) => { Actions.set-setting("show-list-artist", value ? "true" : "false"); } }
-                        row-col-album := SettingSwitchRow { label: "Album"; description: "Show this column when the window is wide enough."; keywords: "columns song list"; search-query: root.search-query; checked: State.show-list-album; toggled(value) => { Actions.set-setting("show-list-album", value ? "true" : "false"); } }
-                        row-col-added := SettingSwitchRow { label: "Added date"; description: "Show this column when the window is wide enough."; keywords: "columns song list"; search-query: root.search-query; checked: State.show-list-added; toggled(value) => { Actions.set-setting("show-list-added", value ? "true" : "false"); } }
-                        row-col-year := SettingSwitchRow { label: "Year"; description: "Show this column when the window is wide enough."; keywords: "columns song list"; search-query: root.search-query; checked: State.show-list-year; toggled(value) => { Actions.set-setting("show-list-year", value ? "true" : "false"); } }
-                        row-col-duration := SettingSwitchRow { label: "Duration"; description: "Show this column when the window is wide enough."; keywords: "columns song list length time"; search-query: root.search-query; checked: State.show-list-duration; toggled(value) => { Actions.set-setting("show-list-duration", value ? "true" : "false"); } }
-                        row-col-fav := SettingSwitchRow { label: "Favorite button"; description: "Show this column when the window is wide enough."; keywords: "columns song list heart like"; search-query: root.search-query; checked: State.show-list-favorite; toggled(value) => { Actions.set-setting("show-list-favorite", value ? "true" : "false"); } }
 
-                        Rectangle { height: 10px; }
-                        if State.content-width <= 600 : VerticalLayout {
-                            spacing: 8px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                ActionBtn { label: "Manage folders"; clicked => { Actions.open-modal("folders"); } }
-                                ActionBtn { label: "Scan exclusions"; clicked => { Actions.open-modal("exclusions"); } }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                ActionBtn { label: "Find duplicates"; clicked => { Actions.set-view("Duplicates", "", "", ""); } }
-                                ActionBtn { label: "Scan library"; clicked => { Actions.scan-library(); } }
-                            }
-                        }
-                        if State.content-width > 600 : HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            ActionBtn { label: "Manage folders"; clicked => { Actions.open-modal("folders"); } }
-                            ActionBtn { label: "Scan exclusions"; clicked => { Actions.open-modal("exclusions"); } }
-                            ActionBtn { label: "Find duplicates"; clicked => { Actions.set-view("Duplicates", "", "", ""); } }
-                            ActionBtn { label: "Scan library"; clicked => { Actions.scan-library(); } }
-                        }
-                        Rectangle { height: 6px; }
+                        Rectangle { height: 12px; }
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
-                            ActionBtn { label: "Rebuild index and reconcile missing files"; clicked => { Actions.rebuild-library-index(); } }
+                            ActionBtn { label: "Scan library"; primary: true; clicked => { Actions.scan-library(); } }
+                            ActionBtn { label: "Find duplicates"; clicked => { Actions.set-view("Duplicates", "", "", ""); } }
+                            ActionBtn { label: "Rebuild index & reconcile"; clicked => { Actions.rebuild-library-index(); } }
                         }
                         Rectangle { height: 8px; }
                         Text {
-                            text: "Rebuilding refreshes artwork and removes files confirmed missing from reachable locations. Confirmed deletions are removed from playlists, the queue and saved history. Offline drives are retained and hidden until they reconnect.";
+                            text: "Rebuilding refreshes artwork and removes files confirmed missing from reachable locations. Offline drives remain retained until reconnected.";
                             color: Palette.muted;
                             font-size: 10px;
                             wrap: word-wrap;
@@ -968,11 +949,89 @@ export component SettingsView inherits Rectangle {
 
                     Rectangle { height: 1px; background: Palette.border; }
 
-                    // Section 3: Playback
+                    // Section 3: Folders & Files
+                    folders-section := VerticalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "Folders & File Types"; color: Palette.text; font-size: 15px; font-weight: 700; }
+                            Text { text: "Manage watched library folders, separate Audio/Video format filters, and ignored directories."; color: Palette.muted; font-size: 11px; wrap: word-wrap; }
+                        }
+
+                        SectionTitle { text: "Music folders"; font-size: 12px; letter-spacing: 0px; }
+                        FolderRootsPanel { }
+
+                        Rectangle { height: 1px; background: Palette.border; }
+                        SectionTitle { text: "Formats & exclusions"; font-size: 12px; letter-spacing: 0px; }
+                        ExclusionsPanel { }
+                    }
+
+                    Rectangle { height: 1px; background: Palette.border; }
+
+                    // Section 4: Layout & Display
+                    layout-section := VerticalLayout {
+                        spacing: 0px;
+                        Text { text: "Display & Layout"; color: Palette.text; font-size: 15px; font-weight: 700; }
+                        Text { text: "Visible song list columns, panel widths, and sidebar navigation order."; color: Palette.muted; font-size: 11px; }
+                        Rectangle { height: 8px; }
+                        row-col-artwork := SettingSwitchRow { label: "Column: Artwork"; description: "Show cover thumbnails in track lists when wide enough."; keywords: "columns song list cover"; search-query: root.search-query; checked: State.show-list-artwork; toggled(value) => { Actions.set-setting("show-list-artwork", value ? "true" : "false"); } }
+                        row-col-artist := SettingSwitchRow { label: "Column: Artist"; description: "Show artist column in track lists."; keywords: "columns song list"; search-query: root.search-query; checked: State.show-list-artist; toggled(value) => { Actions.set-setting("show-list-artist", value ? "true" : "false"); } }
+                        row-col-album := SettingSwitchRow { label: "Column: Album"; description: "Show album column in track lists."; keywords: "columns song list"; search-query: root.search-query; checked: State.show-list-album; toggled(value) => { Actions.set-setting("show-list-album", value ? "true" : "false"); } }
+                        row-col-added := SettingSwitchRow { label: "Column: Added date"; description: "Show date added in track lists."; keywords: "columns song list"; search-query: root.search-query; checked: State.show-list-added; toggled(value) => { Actions.set-setting("show-list-added", value ? "true" : "false"); } }
+                        row-col-year := SettingSwitchRow { label: "Column: Year"; description: "Show release year in track lists."; keywords: "columns song list"; search-query: root.search-query; checked: State.show-list-year; toggled(value) => { Actions.set-setting("show-list-year", value ? "true" : "false"); } }
+                        row-col-duration := SettingSwitchRow { label: "Column: Duration"; description: "Show track length in track lists."; keywords: "columns song list length time"; search-query: root.search-query; checked: State.show-list-duration; toggled(value) => { Actions.set-setting("show-list-duration", value ? "true" : "false"); } }
+                        row-col-fav := SettingSwitchRow { label: "Column: Favorite button"; description: "Show heart button in track lists."; keywords: "columns song list heart like"; search-query: root.search-query; checked: State.show-list-favorite; toggled(value) => { Actions.set-setting("show-list-favorite", value ? "true" : "false"); } }
+                        row-nav-width := SettingNumberRow {
+                            label: "Navigation width";
+                            description: "Expanded sidebar width in logical pixels.";
+                            keywords: "sidebar layout size";
+                            search-query: root.search-query;
+                            value: State.navigation-width;
+                            minimum: 180;
+                            maximum: 360;
+                            setting: "navigation-width";
+                        }
+                        row-browse-width := SettingNumberRow {
+                            label: "Browse grid spacing";
+                            description: "Spacing between album, artist, and playlist tiles.";
+                            keywords: "cards grid tiles width";
+                            search-query: root.search-query;
+                            value: State.browse-width;
+                            minimum: 180;
+                            maximum: 480;
+                            setting: "browse-width";
+                        }
+                        Rectangle { height: 10px; }
+                        row-nav-order := Rectangle {
+                            property <bool> is-match: root.search-query != "" && Actions.setting-matches("Navigation order and visibility sidebar drag reorder hide", root.search-query);
+                            height: nav-order-hdr.preferred-height + 8px;
+                            border-radius: 6px;
+                            background: self.is-match ? State.accent.with-alpha(0.11) : transparent;
+                            border-width: self.is-match ? 1.5px : 0px;
+                            border-color: self.is-match ? State.accent : transparent;
+                            nav-order-hdr := VerticalLayout {
+                                padding-left: row-nav-order.is-match ? 10px : 0px;
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+                                spacing: 2px;
+                                SectionTitle { text: "Navigation order and visibility"; font-size: 12px; letter-spacing: 0px; }
+                                Text { text: "Use the arrows to reorder sidebar items or toggle the switch to hide a destination."; color: Palette.muted; font-size: 10px; wrap: word-wrap; }
+                            }
+                        }
+                        Rectangle { height: 6px; }
+                        VerticalLayout {
+                            spacing: 0px;
+                            for item in State.navigation-settings : SettingNavOrderRow { item: item; }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Palette.border; }
+
+                    // Section 5: Playback & Audio
                     playback-section := VerticalLayout {
                         spacing: 0px;
-                        Text { text: "Playback"; color: Palette.text; font-size: 15px; font-weight: 700; }
-                        Text { text: "Keep playback state and the queue easy to reach."; color: Palette.muted; font-size: 11px; }
+                        Text { text: "Playback & Audio"; color: Palette.text; font-size: 15px; font-weight: 700; }
+                        Text { text: "Queue autoplay, lyrics lookup/storage, and equalizer controls."; color: Palette.muted; font-size: 11px; }
                         Rectangle { height: 8px; }
                         row-autoplay := SettingSwitchRow {
                             label: "Autoplay similar music";
@@ -1019,17 +1078,17 @@ export component SettingsView inherits Rectangle {
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
-                            ActionBtn { label: "Equalizer and audio output"; clicked => { Actions.set-view("Audio", "", "", ""); } }
+                            ActionBtn { label: "Equalizer & audio output"; clicked => { Actions.set-view("Audio", "", "", ""); } }
                         }
                     }
 
                     Rectangle { height: 1px; background: Palette.border; }
 
-                    // Section 4: Advanced
-                    advanced-section := VerticalLayout {
+                    // Section 6: System & Diagnostics
+                    system-section := VerticalLayout {
                         spacing: 0px;
-                        Text { text: "Advanced"; color: Palette.text; font-size: 15px; font-weight: 700; }
-                        Text { text: "Application behavior, navigation, and diagnostics."; color: Palette.muted; font-size: 11px; }
+                        Text { text: "System & Diagnostics"; color: Palette.text; font-size: 15px; font-weight: 700; }
+                        Text { text: "Tray behavior, Windows default associations, logs, and restart."; color: Palette.muted; font-size: 11px; }
                         Rectangle { height: 8px; }
                         row-tray := SettingSwitchRow {
                             label: "Keep running in notification area";
@@ -1039,27 +1098,7 @@ export component SettingsView inherits Rectangle {
                             checked: State.minimize-to-tray;
                             toggled(value) => { Actions.set-setting("minimize-to-tray", value ? "true" : "false"); }
                         }
-                        row-nav-width := SettingNumberRow {
-                            label: "Navigation width";
-                            description: "Expanded sidebar width in logical pixels.";
-                            keywords: "sidebar layout size";
-                            search-query: root.search-query;
-                            value: State.navigation-width;
-                            minimum: 180;
-                            maximum: 360;
-                            setting: "navigation-width";
-                        }
-                        row-browse-width := SettingNumberRow {
-                            label: "Browse grid spacing";
-                            description: "Spacing between album, artist, and playlist tiles.";
-                            keywords: "cards grid tiles width";
-                            search-query: root.search-query;
-                            value: State.browse-width;
-                            minimum: 180;
-                            maximum: 480;
-                            setting: "browse-width";
-                        }
-                        Rectangle { height: 8px; }
+                        Rectangle { height: 12px; }
                         if State.content-width <= 600 : VerticalLayout {
                             spacing: 8px;
                             ActionBtn { label: "Choose default music player"; clicked => { Actions.open-default-apps(); } }
@@ -1077,28 +1116,6 @@ export component SettingsView inherits Rectangle {
                             ActionBtn { label: "Open logs"; clicked => { Actions.open-log-folder(); } }
                             ActionBtn { label: "Export logs"; clicked => { Actions.export-logs(); } }
                             ActionBtn { label: "Restart app"; clicked => { Actions.restart-app(); } }
-                        }
-                        Rectangle { height: 10px; }
-                        row-nav-order := Rectangle {
-                            property <bool> is-match: root.search-query != "" && Actions.setting-matches("Navigation order and visibility sidebar drag reorder hide", root.search-query);
-                            height: nav-order-hdr.preferred-height + 8px;
-                            border-radius: 6px;
-                            background: self.is-match ? State.accent.with-alpha(0.11) : transparent;
-                            border-width: self.is-match ? 1.5px : 0px;
-                            border-color: self.is-match ? State.accent : transparent;
-                            nav-order-hdr := VerticalLayout {
-                                padding-left: row-nav-order.is-match ? 10px : 0px;
-                                padding-top: 4px;
-                                padding-bottom: 4px;
-                                spacing: 2px;
-                                SectionTitle { text: "Navigation order and visibility"; font-size: 12px; letter-spacing: 0px; }
-                                Text { text: "Drag the grip or use the arrows to reorder. Use the switch to hide a destination."; color: Palette.muted; font-size: 10px; wrap: word-wrap; }
-                            }
-                        }
-                        Rectangle { height: 6px; }
-                        VerticalLayout {
-                            spacing: 0px;
-                            for item in State.navigation-settings : SettingNavOrderRow { item: item; }
                         }
                     }
 

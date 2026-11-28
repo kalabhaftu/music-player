@@ -265,24 +265,38 @@ impl App {
         self.seek_preview_ms = None;
         let mut track = track.clone();
 
-        // Always verify artwork directly against this track's own embedded
-        // audio metadata so tracks without album art never steal another song's
-        // cover and any previously persisted wrong artwork path heals immediately.
+        // Verify artwork directly against this track's own embedded metadata
+        // (and extract Windows video frame thumbnails for video tracks).
+        let is_video = self.is_video_path(&track.path);
         let mut artwork_changed = false;
         if Path::new(&track.path).is_file() {
-            if let Ok(meta) = self
+            let mut resolved_art = self
                 .metadata_engine
                 .read_metadata(Path::new(&track.path), Some(&artwork_cache_dir()))
-            {
-                if meta.artwork_path != track.artwork_path {
-                    let _ = self
-                        .store
-                        .set_track_artwork(&track.path, meta.artwork_path.as_deref());
-                    track.artwork_path = meta.artwork_path;
-                    self.track_cache.insert(track.path.clone(), track.clone());
-                    self.invalidate_view_caches();
-                    artwork_changed = true;
+                .ok()
+                .and_then(|m| m.artwork_path);
+            if resolved_art.is_none() && is_video {
+                if let Some(existing) = track
+                    .artwork_path
+                    .as_deref()
+                    .filter(|p| Path::new(p).is_file())
+                {
+                    resolved_art = Some(existing.to_string());
+                } else {
+                    resolved_art = native_io::extract_video_thumbnail(
+                        Path::new(&track.path),
+                        &artwork_cache_dir(),
+                    );
                 }
+            }
+            if resolved_art != track.artwork_path {
+                let _ = self
+                    .store
+                    .set_track_artwork(&track.path, resolved_art.as_deref());
+                track.artwork_path = resolved_art;
+                self.track_cache.insert(track.path.clone(), track.clone());
+                self.invalidate_view_caches();
+                artwork_changed = true;
             }
         }
 
@@ -1058,6 +1072,17 @@ impl App {
                 }
             })
             .collect();
+        let mut audio_items = Vec::new();
+        let mut video_items = Vec::new();
+        for item in &items {
+            if item.kind.eq_ignore_ascii_case("Video") {
+                video_items.push(item.clone());
+            } else {
+                audio_items.push(item.clone());
+            }
+        }
+        let audio_all = !audio_items.is_empty() && audio_items.iter().all(|i| i.enabled);
+        let video_all = !video_items.is_empty() && video_items.iter().all(|i| i.enabled);
         let ignored: Vec<SharedString> = self
             .settings
             .ignored_directories()
@@ -1066,6 +1091,10 @@ impl App {
             .collect();
         let state = self.ui.global::<State>();
         state.set_exclusion_extensions(ui_model(items).into());
+        state.set_exclusion_audio_extensions(ui_model(audio_items).into());
+        state.set_exclusion_video_extensions(ui_model(video_items).into());
+        state.set_exclusion_audio_all_enabled(audio_all);
+        state.set_exclusion_video_all_enabled(video_all);
         state.set_ignored_directories(ui_model(ignored).into());
     }
 
@@ -2559,6 +2588,15 @@ impl App {
                 tracks,
                 total,
             } => {
+                if !self
+                    .ui
+                    .global::<State>()
+                    .get_view()
+                    .as_str()
+                    .eq_ignore_ascii_case(&view)
+                {
+                    return;
+                }
                 let playing = self
                     .current
                     .as_ref()

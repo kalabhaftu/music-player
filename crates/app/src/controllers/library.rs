@@ -214,10 +214,27 @@ impl App {
         if index.indexed > 0 || index.removed > 0 {
             self.track_cache.clear();
             self.invalidate_view_caches();
+            if index.removed > 0 {
+                self.prune_removed_media_caches();
+            }
             self.load_roots();
             self.refresh_playlists();
             self.refresh_view();
+            self.publish_about();
         }
+        if index.indexed > 0 && self.artwork_repair_rx.is_none() {
+            self.clear_stale_artwork();
+        }
+    }
+
+    pub(crate) fn prune_removed_media_caches(&mut self) {
+        let _ = music_player_core::metadata::prune_unreferenced_artwork(
+            &artwork_cache_dir(),
+            &self.store,
+        );
+        self.track_cache.clear();
+        self.lyrics_cache.clear();
+        native_io::clear_memory_artwork_caches();
     }
 
     pub(crate) fn on_paths_removed(&mut self, paths: &[PathBuf]) {
@@ -226,11 +243,13 @@ impl App {
             .map(|p| p.to_string_lossy().to_string())
             .collect();
         let _ = self.store.purge_deleted_tracks(&strings);
+        self.prune_removed_media_caches();
         self.invalidate_view_caches();
         self.coordinator.queue_mut().remove_paths(&strings);
         self.save_session();
         self.publish_queue(true);
         self.refresh_view();
+        self.publish_about();
     }
 
     pub(crate) fn on_paths_rescan(&mut self, paths: &[PathBuf], _full: bool) {

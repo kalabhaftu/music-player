@@ -22,24 +22,24 @@ export component ModalHost inherits Rectangle {
         || State.modal == "help";
 
     in property <length> modal-width:
-        State.modal == "edit-lyrics" ? min(680px, root.width - 32px) :
-        State.modal == "details" ? min(660px, root.width - 32px) :
-        State.modal == "help" ? min(620px, root.width - 32px) :
-        State.modal == "find-lyrics" ? min(580px, root.width - 32px) :
-        State.modal == "tags" ? min(580px, root.width - 32px) :
-        State.modal == "folders" || State.modal == "exclusions" || State.modal == "duplicate-locations" ? min(560px, root.width - 32px) :
-        min(520px, root.width - 32px);
+        State.modal == "edit-lyrics" ? min(680px, root.width - 36px) :
+        State.modal == "details" ? min(660px, root.width - 36px) :
+        State.modal == "help" ? min(620px, root.width - 36px) :
+        State.modal == "find-lyrics" ? min(600px, root.width - 36px) :
+        State.modal == "tags" ? min(600px, root.width - 36px) :
+        State.modal == "folders" || State.modal == "exclusions" || State.modal == "duplicate-locations" ? min(580px, root.width - 36px) :
+        min(480px, root.width - 36px);
 
     in property <length> scrollable-height:
-        State.modal == "edit-lyrics" ? min(580px, root.height - 40px) :
-        State.modal == "help" ? min(560px, root.height - 40px) :
-        State.modal == "find-lyrics" ? min(520px, root.height - 40px) :
-        State.modal == "tags" ? min(590px, root.height - 40px) :
-        State.modal == "details" ? min(560px, root.height - 40px) :
-        State.modal == "exclusions" ? min(560px, root.height - 40px) :
-        State.modal == "folders" ? min(440px, root.height - 40px) :
-        State.modal == "add-to-playlist" ? min(400px, root.height - 40px) :
-        min(420px, root.height - 40px);
+        State.modal == "edit-lyrics" ? min(580px, root.height - 48px) :
+        State.modal == "help" ? min(560px, root.height - 48px) :
+        State.modal == "find-lyrics" ? min(520px, root.height - 48px) :
+        State.modal == "tags" ? min(600px, root.height - 48px) :
+        State.modal == "details" ? min(560px, root.height - 48px) :
+        State.modal == "exclusions" ? min(600px, root.height - 48px) :
+        State.modal == "folders" ? min(440px, root.height - 48px) :
+        State.modal == "add-to-playlist" ? min(420px, root.height - 48px) :
+        min(420px, root.height - 48px);
 
     TouchArea {
         clicked => { Actions.close-modal(); }
@@ -47,13 +47,13 @@ export component ModalHost inherits Rectangle {
 
     Rectangle {
         width: root.modal-width;
-        height: root.is-scrollable-modal ? root.scrollable-height : min(modal-layout.preferred-height, root.height - 40px);
+        height: root.is-scrollable-modal ? root.scrollable-height : min(modal-layout.preferred-height, root.height - 48px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         border-radius: 14px;
         background: Palette.panel;
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.border-hover;
         drop-shadow-offset-x: 0px;
         drop-shadow-offset-y: 20px;
         drop-shadow-blur: 60px;
@@ -64,19 +64,19 @@ export component ModalHost inherits Rectangle {
         TouchArea { }
 
         modal-layout := VerticalLayout {
-            // WebUI `.modal header`: padding 11px 14px, 1px bottom border, 14px title + close icon
             HorizontalLayout {
-                height: 48px;
-                padding-left: 14px;
+                height: 52px;
+                padding-left: 18px;
                 padding-right: 12px;
                 spacing: 8px;
                 Text {
                     text: State.modal-title;
                     color: Palette.text;
-                    font-size: 14px;
+                    font-size: 15px;
                     font-weight: 700;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     overflow: elide;
                 }
                 VerticalLayout {
@@ -84,7 +84,9 @@ export component ModalHost inherits Rectangle {
                     IcBtn {
                         icon: @image-url("../../assets/icons/close.svg");
                         icon-size: 13px;
-                        tint: Palette.muted-2;
+                        width: 32px;
+                        height: 32px;
+                        tint: Palette.muted;
                         clicked => { Actions.close-modal(); }
                     }
                 }

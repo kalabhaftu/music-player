@@ -141,13 +141,20 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             if let Some(path) = pick_folder() {
                 let mut app = a.borrow_mut();
                 let mut dirs = app.settings.ignored_directories();
-                if !dirs.contains(&path) {
-                    dirs.push(path);
+                if !dirs.iter().any(|d| d.eq_ignore_ascii_case(&path)) {
+                    dirs.push(path.clone());
                 }
                 app.settings.set_ignored_directories(&dirs);
+                let _ = app.store.purge_tracks_under_directory(&path);
+                app.prune_removed_media_caches();
                 app.publish_exclusions();
                 let roots = app.settings.library_roots();
                 app.reconfigure_watcher(&roots);
+                app.invalidate_view_caches();
+                app.refresh_playlists();
+                app.refresh_view();
+                app.load_roots();
+                app.publish_about();
             }
         });
     }
@@ -159,18 +166,69 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 let mut map = app.settings.extension_enabled();
                 map.insert(ext.to_lowercase(), enabled);
                 app.settings.set_extension_enabled(&map);
-                app.publish_exclusions();
-                let video_exts = app.all_video_extensions();
-                app.engine.set_video_extensions(&video_exts);
-                let roots = app.settings.library_roots();
-                app.reconfigure_watcher(&roots);
-                app.invalidate_view_caches();
-                app.refresh_playlists();
-                app.refresh_view();
-                if enabled && !roots.is_empty() && !app.scan.is_running() {
-                    app.start_scan(&roots, false);
-                }
+                apply_extension_change(&mut app, enabled);
             });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_set_extension_kind_all(move |kind, enabled| {
+                let mut app = a.borrow_mut();
+                let mut map = app.settings.extension_enabled();
+                let kinds = app.settings.extension_types();
+                let target_video = kind.eq_ignore_ascii_case("Video");
+                let mut all_exts: Vec<String> = music_player_core::AUDIO_EXTENSIONS
+                    .iter()
+                    .map(|e| e.to_string())
+                    .collect();
+                for ext in [".mp4", ".m4v", ".mkv", ".avi", ".mov", ".wmv", ".webm"] {
+                    if !all_exts.contains(&ext.to_string()) {
+                        all_exts.push(ext.to_string());
+                    }
+                }
+                for ext in map.keys().chain(kinds.keys()) {
+                    if !all_exts.contains(ext) {
+                        all_exts.push(ext.clone());
+                    }
+                }
+                for ext in all_exts {
+                    let is_video = kinds
+                        .get(&ext)
+                        .map(|k| k.eq_ignore_ascii_case("Video"))
+                        .unwrap_or_else(|| {
+                            music_player_core::settings::is_video_extension_default(&ext)
+                        });
+                    if is_video == target_video {
+                        map.insert(ext, enabled);
+                    }
+                }
+                app.settings.set_extension_enabled(&map);
+                apply_extension_change(&mut app, enabled);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_remove_extension(move |ext| {
+            let mut app = a.borrow_mut();
+            let lower = ext.trim().to_lowercase();
+            let mut map = app.settings.extension_enabled();
+            let mut kinds = app.settings.extension_types();
+            // Built-in extensions can't disappear from default list cleanly unless disabled;
+            // disable built-ins and delete custom entries from maps.
+            let is_builtin = music_player_core::AUDIO_EXTENSIONS
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(&lower))
+                || music_player_core::settings::is_video_extension_default(&lower);
+            if is_builtin {
+                map.insert(lower, false);
+            } else {
+                map.remove(&lower);
+                kinds.remove(&lower);
+            }
+            app.settings.set_extension_enabled(&map);
+            app.settings.set_extension_types(&kinds);
+            apply_extension_change(&mut app, false);
+        });
     }
     {
         let a = app.clone();
@@ -204,14 +262,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             app.settings.set_extension_enabled(&enabled);
             app.settings.set_extension_types(&kinds);
             app.ui.global::<State>().set_exclusion_new_extension(ss(""));
-            app.publish_exclusions();
-            let video_exts = app.all_video_extensions();
-            app.engine.set_video_extensions(&video_exts);
-            let roots = app.settings.library_roots();
-            app.reconfigure_watcher(&roots);
-            if !roots.is_empty() && !app.scan.is_running() {
-                app.start_scan(&roots, false);
-            }
+            apply_extension_change(&mut app, true);
         });
     }
     {
@@ -227,6 +278,11 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                     .collect();
                 app.settings.set_ignored_directories(&dirs);
                 app.publish_exclusions();
+                let roots = app.settings.library_roots();
+                app.reconfigure_watcher(&roots);
+                if !roots.is_empty() && !app.scan.is_running() {
+                    app.start_scan(&roots, false);
+                }
             });
     }
 
@@ -534,5 +590,29 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 }
             }
         });
+    }
+}
+
+fn apply_extension_change(app: &mut App, trigger_scan: bool) {
+    app.publish_exclusions();
+    let video_exts = app.all_video_extensions();
+    app.engine.set_video_extensions(&video_exts);
+    let enabled_exts: Vec<String> = app.extension_set().into_iter().collect();
+    let purged = app
+        .store
+        .purge_tracks_by_disabled_extensions(&enabled_exts)
+        .unwrap_or(0);
+    if purged > 0 {
+        app.prune_removed_media_caches();
+    }
+    let roots = app.settings.library_roots();
+    app.reconfigure_watcher(&roots);
+    app.invalidate_view_caches();
+    app.refresh_playlists();
+    app.refresh_view();
+    app.load_roots();
+    app.publish_about();
+    if trigger_scan && !roots.is_empty() && !app.scan.is_running() {
+        app.start_scan(&roots, false);
     }
 }

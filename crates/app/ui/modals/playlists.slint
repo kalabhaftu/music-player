@@ -22,9 +22,11 @@ export component AddToPlaylistModal inherits Rectangle {
                 font-weight: 650;
             }
 
-            ScrollView {
+            pl-sv := ScrollView {
                 vertical-stretch: 1;
+                content-width: self.visible-width;
                 VerticalLayout {
+                    width: pl-sv.visible-width;
                     spacing: 6px;
                     for name in State.playlist-names : Rectangle {
                         height: 40px;

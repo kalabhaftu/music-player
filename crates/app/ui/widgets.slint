@@ -34,16 +34,19 @@ export global Palette {
     in property <color> row-hover: State.transparent-window
         ? (State.artwork-palette ? State.art-hover.with-alpha(0.32) : (State.light-theme ? #0000000d : #ffffff10))
         : (State.artwork-palette ? State.art-hover : (State.light-theme ? #e5e8e4 : #131613));
-    in property <color> icon-muted: State.artwork-palette-v2 ? State.art-text-muted : (Palette.is-light ? #727a72 : #939a93);
+    in property <color> icon-muted: State.artwork-palette-v2 ? State.art-text-secondary : (Palette.is-light ? #727a72 : #939a93);
     in property <color> disabled: Palette.is-light ? #aab2aa : #3a403a;
-    in property <color> border: Palette.is-light ? #1219121f : #ffffff14;
-    in property <color> border-soft: Palette.is-light ? #12191214 : #ffffff0d;
-    in property <color> border-hover: Palette.is-light ? #1219122b : #ffffff22;
-    in property <color> overlay: Palette.is-light ? #0000000d : #ffffff12;
-    in property <color> overlay-strong: Palette.is-light ? #00000018 : #ffffff1c;
+    in property <color> border: State.artwork-palette-v2 ? State.art-text.with-alpha(0.18) : (Palette.is-light ? #12191224 : #ffffff18);
+    in property <color> border-soft: State.artwork-palette-v2 ? State.art-text.with-alpha(0.10) : (Palette.is-light ? #12191216 : #ffffff0f);
+    in property <color> border-hover: State.artwork-palette-v2 ? State.art-text.with-alpha(0.32) : (Palette.is-light ? #12191234 : #ffffff2a);
+    in property <color> overlay: State.artwork-palette-v2 ? State.art-text.with-alpha(0.08) : (Palette.is-light ? #0000000e : #ffffff12);
+    in property <color> overlay-strong: State.artwork-palette-v2 ? State.art-text.with-alpha(0.14) : (Palette.is-light ? #00000018 : #ffffff1c);
     in property <color> accent-ink: State.accent-ink;
     in property <color> selection: State.selection-color-mode == "Custom" ? State.selection-color-value : State.accent;
     in property <color> selection-ink: State.selection-color-mode == "Custom" ? State.selection-color-ink : State.accent-ink;
+    in property <duration> motion-fast: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 200ms : 110ms);
+    in property <duration> motion-nav: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 300ms : 150ms);
+    in property <duration> motion-slow: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 420ms : 220ms);
 
     public pure function ga(index: int) -> color {
         if (index <= 1) { return #1b1d26; }
@@ -271,7 +274,7 @@ export component SyncedLyricsList inherits Rectangle {
     in property <color> active-color: Palette.text;
     in property <color> inactive-color: Palette.muted;
     in property <float> inactive-opacity: 0.42;
-    in property <color> hover-bg: #ffffff10;
+    in property <color> hover-bg: Palette.overlay;
     in property <color> resume-bg: Palette.raised;
 
     property <length> active-line-y: -1px;
@@ -636,7 +639,7 @@ export component VerticalEqSlider inherits Rectangle {
         width: 15px;
         height: 15px;
         border-radius: 7.5px;
-        background: area.pressed ? State.accent : #ffffff;
+        background: area.pressed ? State.accent : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff);
         border-width: area.has-hover ? 1px : 0px;
         border-color: State.accent;
         drop-shadow-blur: 4px;
@@ -810,12 +813,16 @@ export component ActionBtn inherits Rectangle {
     horizontal-stretch: 0;
     height: 34px;
     border-radius: 999px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: root.danger ? #ff5b7466 : Palette.border;
     background: !root.enabled
         ? Palette.panel-2
         : (root.primary
-            ? (area.has-hover ? #ffffff : #f4f6f3)
+            ? (State.artwork-palette-v2
+                ? (area.has-hover ? State.accent.with-alpha(0.86) : State.accent)
+                : (area.has-hover ? #ffffff : #f4f6f3))
             : (root.danger ? (area.has-hover ? #ff5b7444 : #ff5b7422) : (area.has-hover ? Palette.hover : Palette.control)));
-    opacity: root.enabled ? 1.0 : 0.38;
+    opacity: root.enabled ? 1.0 : 0.42;
     animate background { duration: 100ms; }
 
     area := TouchArea {
@@ -834,12 +841,12 @@ export component ActionBtn inherits Rectangle {
                 source: root.icon;
                 width: 16px;
                 height: 16px;
-                colorize: !root.enabled ? Palette.muted : (root.primary ? Palette.accent-ink : (root.danger ? #ff5b74 : (Palette.is-light ? Palette.text : #ffffff)));
+                colorize: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger ? #ff5b74 : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff)));
             }
         }
         Text {
             text: root.label;
-            color: !root.enabled ? Palette.muted : (root.primary ? Palette.accent-ink : (root.danger ? #ff5b74 : (Palette.is-light ? Palette.text : #ffffff)));
+            color: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger ? #ff5b74 : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff)));
             font-size: 11px;
             font-weight: 700;
             vertical-alignment: center;
@@ -852,19 +859,22 @@ export component CustomToggle inherits Rectangle {
     in property <bool> checked: false;
     callback toggled(bool);
 
-    width: 35px;
+    width: 36px;
     height: 20px;
     border-radius: 10px;
-    background: root.checked ? State.accent.with-alpha(0.3) : Palette.control;
+    border-width: 1px;
+    border-color: root.checked ? State.accent : Palette.border-hover;
+    background: root.checked ? State.accent.with-alpha(0.30) : Palette.control;
     animate background { duration: 140ms; }
+    animate border-color { duration: 140ms; }
 
     thumb := Rectangle {
-        x: root.checked ? 17px : 2px;
-        y: 2px;
-        width: 16px;
-        height: 16px;
-        border-radius: 8px;
-        background: root.checked ? State.accent : (State.artwork-palette ? Palette.muted : #858d84);
+        x: root.checked ? (parent.width - self.width - 3px) : 3px;
+        y: (parent.height - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.checked ? State.accent : (State.artwork-palette-v2 ? Palette.text-subtle : (State.artwork-palette ? Palette.muted : #858d84));
         animate x { duration: 140ms; }
         animate background { duration: 140ms; }
     }
@@ -921,14 +931,16 @@ export component TrackRow inherits Rectangle {
     in property <bool> show-plays: false;
     in property <bool> show-remove: false;
 
+    property <bool> active-playing: root.track.is-playing || (root.track.id != "" && root.track.id == State.current-id);
+
     callback play();
     callback favorite();
     callback context(int, int);
     callback remove();
 
     height: 58px;
-    background: area.pressed ? Palette.hover : (area.has-hover ? Palette.row-hover : (root.track.is-playing ? Palette.panel-2 : transparent));
-    animate background { duration: 120ms; }
+    background: area.pressed ? Palette.hover : (area.has-hover ? Palette.row-hover : (root.active-playing ? Palette.panel-2 : transparent));
+    animate background { duration: Palette.motion-fast; }
 
     Rectangle {
         y: parent.height - 1px;
@@ -959,7 +971,7 @@ export component TrackRow inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 colorize: Palette.text;
             }
-            if !area.has-hover && root.track.is-playing : Image {
+            if !area.has-hover && root.active-playing : Image {
                 source: @image-url("../assets/icons/music.svg");
                 width: 15px;
                 height: 15px;
@@ -967,7 +979,7 @@ export component TrackRow inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 colorize: State.accent;
             }
-            if !area.has-hover && !root.track.is-playing : Text {
+            if !area.has-hover && !root.active-playing : Text {
                 text: "\{root.index}";
                 color: root.track.unavailable ? #ff5b74 : Palette.muted-2;
                 font-size: 11px;
@@ -1013,11 +1025,11 @@ export component TrackRow inherits Rectangle {
                 Text {
                     min-width: 0px;
                     text: root.track.unavailable ? "\{root.track.title} (unavailable)" : root.track.title;
-                    color: root.track.is-playing ? State.accent : (root.track.unavailable ? #ff5b74 : Palette.text-strong);
+                    color: root.active-playing ? State.accent : (root.track.unavailable ? #ff5b74 : Palette.text-strong);
                     font-size: 12px;
                     font-weight: 650;
                     overflow: elide;
-                    animate color { duration: 150ms; }
+                    animate color { duration: Palette.motion-fast; }
                 }
                 if State.show-list-artist : Text {
                     min-width: 0px;

@@ -13,26 +13,38 @@ pub(crate) struct VideoHost {
 impl VideoHost {
     pub(crate) fn create() -> Result<Self, String> {
         let window = VideoWindow::new().map_err(|e| format!("Failed to create video window: {e}"))?;
-        // Show/realize the Slint window before reading its Win32 HWND so
-        // `parent_hwnd` is valid and `create_child_surface` succeeds.
         let _ = window.show();
-        let parent_hwnd = window
-            .window()
-            .window_handle()
-            .window_handle()
-            .ok()
-            .and_then(|h| match h.as_raw() {
-                RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
-                _ => None,
-            })
-            .unwrap_or(0);
-        let surface_hwnd = create_child_surface(parent_hwnd);
+        let parent_hwnd = read_parent_hwnd(&window);
+        let surface_hwnd = if parent_hwnd != 0 {
+            enable_clip_children(parent_hwnd);
+            create_child_surface(parent_hwnd)
+        } else {
+            0
+        };
         Ok(Self {
             window,
             surface_hwnd,
             repeat_current: false,
             owner_closing: false,
         })
+    }
+
+    pub(crate) fn ensure_surface_from_parent(&mut self, parent_hwnd: isize) -> isize {
+        if self.surface_hwnd != 0 {
+            return self.surface_hwnd;
+        }
+        if parent_hwnd == 0 {
+            return 0;
+        }
+        enable_clip_children(parent_hwnd);
+        self.surface_hwnd = create_child_surface(parent_hwnd);
+        let scale = self.window.window().scale_factor().max(1.0);
+        let phys = self.window.window().size();
+        let transport_phys = (96.0 * scale).round() as i32;
+        let w = (phys.width as i32).max(1);
+        let h = ((phys.height as i32) - transport_phys).max(1);
+        position_child_surface(self.surface_hwnd, w, h);
+        self.surface_hwnd
     }
 
     pub(crate) fn sync_state(&self, is_playing: bool, progress: f32, cur: &str, total: &str, vol: u32, speed: f32) {
@@ -138,6 +150,55 @@ pub(crate) fn sanitized_screenshot_stem(track_path: &str) -> String {
     }
 }
 
+fn read_parent_hwnd(window: &VideoWindow) -> isize {
+    use slint::winit_030::WinitWindowAccessor;
+    if let Some(hwnd) = window
+        .window()
+        .with_winit_window(|win| {
+            win.window_handle()
+                .ok()
+                .and_then(|h| match h.as_raw() {
+                    RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                    _ => None,
+                })
+                .unwrap_or(0)
+        })
+        .filter(|&h| h != 0)
+    {
+        return hwnd;
+    }
+    window
+        .window()
+        .window_handle()
+        .window_handle()
+        .ok()
+        .and_then(|h| match h.as_raw() {
+            RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+fn enable_clip_children(parent_hwnd: isize) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_STYLE, WS_CLIPCHILDREN,
+    };
+    if parent_hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let style = GetWindowLongPtrW(parent_hwnd as HWND, GWL_STYLE);
+        if (style & (WS_CLIPCHILDREN as isize)) == 0 {
+            SetWindowLongPtrW(parent_hwnd as HWND, GWL_STYLE, style | (WS_CLIPCHILDREN as isize));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn enable_clip_children(_parent_hwnd: isize) {}
+
 #[cfg(windows)]
 fn create_child_surface(parent_hwnd: isize) -> isize {
     use windows_sys::Win32::Foundation::HWND;
@@ -215,9 +276,13 @@ fn destroy_child_surface(_surface_hwnd: isize) {}
 
 impl App {
     pub(crate) fn ensure_video_window(&mut self, track: &Track) -> isize {
-        if let Some(ref host) = self.video_host {
+        if let Some(ref mut host) = self.video_host {
             let _ = host.window.show();
             host.set_track(track, self.engine.video_rate());
+            if host.surface_hwnd == 0 {
+                let parent = read_parent_hwnd(&host.window);
+                host.ensure_surface_from_parent(parent);
+            }
             return host.surface_hwnd;
         }
         let Ok(host) = VideoHost::create() else {
@@ -341,27 +406,111 @@ impl App {
         let surface_hwnd = host.surface_hwnd;
         host.set_track(track, self.engine.video_rate());
         let _ = host.window.show();
-        host.resize_surface(960, 524);
+        if surface_hwnd != 0 {
+            host.resize_surface(960, 524);
+        }
         self.video_host = Some(host);
         self.sync_video_window();
         surface_hwnd
     }
 
+    /// Waits for `winit` to realize the native Win32 HWND on the next event-loop
+    /// tick, creates the clipped `STATIC` child surface, attaches it to LibVLC,
+    /// and starts playing `video_path`.
+    pub(crate) fn schedule_video_surface_attach(&mut self, video_path: String) {
+        use slint::winit_030::WinitWindowAccessor;
+        self.video_attach_gen += 1;
+        let gen = self.video_attach_gen;
+        self.pending_video_path = Some(video_path);
+        let Some(ref host) = self.video_host else {
+            return;
+        };
+        let win = host.window.clone_strong();
+        let _ = slint::spawn_local(async move {
+            let parent_hwnd = match win.window().winit_window().await {
+                Ok(winit_win) => winit_win
+                    .window_handle()
+                    .ok()
+                    .and_then(|h| match h.as_raw() {
+                        RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                        _ => None,
+                    })
+                    .unwrap_or(0),
+                Err(_) => 0,
+            };
+            crate::with_app(|app| {
+                app.complete_video_window_attach(gen, parent_hwnd);
+            });
+        });
+    }
+
+    pub(crate) fn complete_video_window_attach(&mut self, gen: u64, parent_hwnd: isize) {
+        if self.video_attach_gen != gen {
+            return;
+        }
+        let Some(path) = self.pending_video_path.take() else {
+            return;
+        };
+        let surface_hwnd = if let Some(ref mut host) = self.video_host {
+            let hw = host.ensure_surface_from_parent(parent_hwnd);
+            let _ = host.window.show();
+            hw
+        } else {
+            0
+        };
+        if surface_hwnd == 0 {
+            LocalAppLog::shared().warning(
+                "video",
+                "Could not obtain child HWND for VideoWindow; aborting detached VLC playback.",
+            );
+            self.show_notice(
+                "Could not embed video inside the Video Window.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
+        self.engine.set_video_surface_handle(surface_hwnd);
+        if let Err(err) = self.engine.play_track(&path) {
+            self.show_notice(
+                format!(
+                    "Could not play {}. See Settings → Open log folder for details.",
+                    file_name(&path)
+                ),
+                NoticeSeverity::Error,
+            );
+            LocalAppLog::shared().error("playback", "play_track failed", Some(&err));
+            return;
+        }
+        self.listening.reset_for_track();
+        if let Some(track) = self.resolve_track(&path) {
+            if let Some(ref host) = self.video_host {
+                host.set_track(&track, self.engine.video_rate());
+            }
+        }
+        self.sync_video_window();
+        self.publish_playback();
+    }
+
     pub(crate) fn handle_video_window_closed_by_user(&mut self) {
+        self.video_attach_gen += 1;
+        self.pending_video_path = None;
         let Some(mut host) = self.video_host.take() else {
             return;
         };
         let owner_closing = host.owner_closing;
-        if !owner_closing && self.engine.is_video_mode() && self.engine.is_playing() {
+        if !owner_closing && self.engine.is_video_mode() {
+            let _ = self.engine.stop();
             let current = self.current.clone();
-            let result = self.coordinator.pause(current.as_ref());
-            self.apply_result(result);
+            let _ = self.coordinator.pause(current.as_ref());
         }
         self.engine.set_video_surface_handle(0);
         host.close_from_owner();
+        self.publish_playback();
     }
 
     pub(crate) fn close_video_window(&mut self, pause_video: bool) {
+        self.video_attach_gen += 1;
+        self.pending_video_path = None;
         let Some(mut host) = self.video_host.take() else {
             return;
         };

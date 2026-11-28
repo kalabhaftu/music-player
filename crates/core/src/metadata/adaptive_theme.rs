@@ -34,12 +34,11 @@ pub struct ThemeConfig {
     pub sample_size: u32,
     pub k: usize,
     pub iterations: usize,
-    pub primary_contrast: f64,
+    pub target_contrast: f64,
     pub secondary_contrast: f64,
     pub muted_contrast: f64,
-    pub saturation_boost: f64,
-    pub bg_min_lightness: f64,
-    pub bg_max_lightness: f64,
+    pub accent_chroma_threshold: f64,
+    pub allow_light_themes: bool,
 }
 
 impl Default for ThemeConfig {
@@ -48,12 +47,11 @@ impl Default for ThemeConfig {
             sample_size: 64,
             k: 8,
             iterations: 12,
-            primary_contrast: 7.0,
-            secondary_contrast: 4.5,
-            muted_contrast: 2.0,
-            saturation_boost: 1.0,
-            bg_min_lightness: 0.14,
-            bg_max_lightness: 0.80,
+            target_contrast: 6.0,
+            secondary_contrast: 4.2,
+            muted_contrast: 3.1,
+            accent_chroma_threshold: 0.25,
+            allow_light_themes: true,
         }
     }
 }
@@ -62,7 +60,6 @@ impl Default for ThemeConfig {
 pub struct Cluster {
     pub color: Rgb,
     pub share: f64,
-    pub border_ratio: f64,
     lab: Lab,
     hsl: Hsl,
 }
@@ -81,145 +78,154 @@ pub struct AdaptiveTheme {
 }
 
 struct SamplePixel {
-    lab: Lab,
-    is_border: bool,
+    r: u8,
+    g: u8,
+    b: u8,
+    l: f64,
+    a: f64,
+    b_lab: f64,
 }
 
-struct XorShift64(u64);
+/// Deterministic Mulberry32 PRNG matching the HTML reference 1:1.
+struct Mulberry32(u32);
 
-impl XorShift64 {
-    fn new(seed: u64) -> Self {
+impl Mulberry32 {
+    fn new(seed: u32) -> Self {
         Self(seed)
     }
 
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
     fn next_f64(&mut self) -> f64 {
-        (self.next_u64() >> 11) as f64 * (1.0 / ((1u64 << 53) as f64))
+        self.0 = self.0.wrapping_add(0x6D2B_79F5);
+        let a = self.0;
+        let mut t = (a ^ (a >> 15)).wrapping_mul(1 | a);
+        t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
+        ((t ^ (t >> 14)) as f64) / 4_294_967_296.0
     }
 }
 
-/// Extracts an adaptive theme from a packed 8-bit RGBA buffer (`rgba.len() >= width * height * 4`).
+/// Extracts an adaptive theme from a packed 8-bit RGBA buffer (`rgba.len() >= width * height * 4`),
+/// matching `extractAdaptiveTheme` in `album_art_adaptive_theme_sampler.html` 1:1.
 pub fn extract_adaptive_theme(
     rgba: &[u8],
     width: u32,
     height: u32,
     config: &ThemeConfig,
 ) -> AdaptiveTheme {
-    let samples = sample_center_crop(rgba, width, height, config.sample_size);
-    if samples.is_empty() {
-        return monochrome_fallback(Vec::new(), config);
+    let (mut pixels, hash_seed) = sample_center_crop_area(rgba, width, height, config.sample_size);
+    if pixels.is_empty() {
+        let fallback_lab = rgb_to_lab(Rgb::new(44, 44, 44));
+        pixels.push(SamplePixel {
+            r: 44,
+            g: 44,
+            b: 44,
+            l: fallback_lab.l,
+            a: fallback_lab.a,
+            b_lab: fallback_lab.b,
+        });
     }
 
-    let palette = kmeans_plus_plus(&samples, config.k, config.iterations);
-    if palette.is_empty() {
-        return monochrome_fallback(palette, config);
+    let k = config.k.min(pixels.len()).max(1);
+    let clusters = kmeans_plus_plus(&pixels, k, config.iterations, hash_seed ^ 0x5EED_1234);
+    if clusters.is_empty() {
+        return monochrome_theme(Vec::new(), config);
     }
 
-    // Monochrome detection via share-weighted Lab chroma
-    let weighted_chroma: f64 = palette
-        .iter()
-        .map(|c| c.share * lab_chroma(c.lab))
-        .sum();
+    // Monochrome detection matching HTML: weightedAvgSat < 0.12 || !hasChromaticCluster
+    let weighted_avg_sat: f64 = clusters.iter().map(|c| c.share * c.hsl.s).sum();
+    let has_chromatic = clusters.iter().any(|c| c.share > 0.05 && c.hsl.s > 0.15);
+    let is_monochrome = weighted_avg_sat < 0.12 || !has_chromatic;
 
-    let low_chroma_share: f64 = palette
-        .iter()
-        .filter(|c| lab_chroma(c.lab) < 12.0)
-        .map(|c| c.share)
-        .sum();
-
-    if weighted_chroma < 10.0 || low_chroma_share > 0.92 {
-        return monochrome_fallback(palette, config);
+    if is_monochrome {
+        return monochrome_theme(clusters, config);
     }
 
-    // Score clusters for background suitability, penalizing extremes and borders
-    let bg_index = palette
-        .iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| {
-            score_background_cluster(a).total_cmp(&score_background_cluster(b))
-        })
-        .map(|(i, _)| i)
-        .unwrap_or(0);
-
-    let bg_cluster = &palette[bg_index];
-    let background = normalize_background(bg_cluster.hsl, config);
-    let bg_hsl = rgb_to_hsl(background);
-    let is_light = relative_luminance(background) > 0.32;
-
-    // Search for a hue-distinct vibrant accent cluster for Primary foreground
-    let accent_candidate = palette
-        .iter()
-        .enumerate()
-        .filter(|(i, c)| {
-            *i != bg_index
-                && c.share >= 0.03
-                && c.hsl.s >= 0.30
-                && hue_distance(c.hsl.h, bg_hsl.h) >= 35.0
-        })
-        .max_by(|(_, a), (_, b)| {
-            let sa = a.share.sqrt() * a.hsl.s * (hue_distance(a.hsl.h, bg_hsl.h) / 180.0);
-            let sb = b.share.sqrt() * b.hsl.s * (hue_distance(b.hsl.h, bg_hsl.h) / 180.0);
-            sa.total_cmp(&sb)
-        })
-        .map(|(_, c)| c.hsl);
-
-    let primary_seed = match accent_candidate {
-        Some(mut accent) => {
-            if !is_light {
-                // Keep dark-mode accents luminous and crisp rather than muddy
-                accent.s = accent.s.min(0.65);
-            }
-            accent
+    // Score clusters for background suitability matching HTML
+    let mut bg_index = 0usize;
+    let mut best_score = -1.0f64;
+    for (idx, c) in clusters.iter().enumerate() {
+        let s = c.hsl.s;
+        let l = c.hsl.l;
+        let lightness_penalty = if l > 0.90 && s < 0.18 {
+            0.03
+        } else if l > 0.85 && s < 0.16 {
+            0.10
+        } else if l < 0.06 {
+            0.04
+        } else if l < 0.11 && s < 0.18 {
+            0.18
+        } else {
+            1.0
+        };
+        let score = c.share * (0.45 + 1.35 * s) * lightness_penalty;
+        if score > best_score {
+            best_score = score;
+            bg_index = idx;
         }
-        None => Hsl {
-            h: bg_hsl.h,
-            s: (bg_hsl.s * 0.25).min(0.20),
-            l: bg_hsl.l,
-        },
+    }
+
+    let winner = &clusters[bg_index];
+    let mut bg_h = winner.hsl.h;
+    let mut bg_s = winner.hsl.s;
+    let mut bg_l = winner.hsl.l;
+    if !config.allow_light_themes {
+        bg_l = bg_l.clamp(0.14, 0.28);
+        bg_s = bg_s.min(0.78);
+    } else if bg_l < 0.50 {
+        bg_l = bg_l.clamp(0.13, 0.36);
+        bg_s = bg_s.min(0.82);
+    } else {
+        bg_l = bg_l.clamp(0.68, 0.84);
+        bg_s = bg_s.min(0.72);
+    }
+    let _ = &mut bg_h;
+    let background = hsl_to_rgb(Hsl { h: bg_h, s: bg_s, l: bg_l });
+    let bg_hsl = rgb_to_hsl(background);
+    let bg_lab = rgb_to_lab(background);
+
+    let contrast_black = contrast_ratio(background, Rgb::new(0, 0, 0));
+    let contrast_white = contrast_ratio(background, Rgb::new(255, 255, 255));
+    let is_light = contrast_black > contrast_white;
+
+    // Hue-distinct vibrant accent cluster
+    let mut accent_idx: Option<usize> = None;
+    let mut best_accent_score = -1.0f64;
+    for (idx, c) in clusters.iter().enumerate() {
+        if idx == bg_index {
+            continue;
+        }
+        let h_dist = hue_distance(c.hsl.h, bg_hsl.h);
+        let d_e = lab_dist_sq(c.lab, bg_lab).sqrt();
+        if h_dist >= 38.0 && d_e >= 22.0 && c.hsl.s >= config.accent_chroma_threshold && c.share >= 0.025 {
+            let hue_distance_weight = 0.55 + (h_dist / 180.0) * 0.75;
+            let score = c.hsl.s * c.share.sqrt() * hue_distance_weight;
+            if score > best_accent_score {
+                best_accent_score = score;
+                accent_idx = Some(idx);
+            }
+        }
+    }
+
+    let primary = if let Some(idx) = accent_idx {
+        let accent = &clusters[idx];
+        let accent_sat = accent.hsl.s.clamp(0.48, if is_light { 0.85 } else { 0.82 });
+        solve_lightness_for_contrast(accent.hsl.h, accent_sat, background, is_light, config.target_contrast)
+    } else {
+        let tint_sat = (bg_hsl.s * 0.18).min(0.16);
+        let base_l = if is_light { 0.08 } else { 0.96 };
+        let base_rgb = hsl_to_rgb(Hsl { h: bg_hsl.h, s: tint_sat, l: base_l });
+        if contrast_ratio(base_rgb, background) >= config.target_contrast {
+            base_rgb
+        } else {
+            solve_lightness_for_contrast(bg_hsl.h, tint_sat, background, is_light, config.target_contrast)
+        }
     };
 
-    let primary = solve_contrast_color(
-        primary_seed,
-        background,
-        config.primary_contrast,
-        is_light,
-        accent_candidate.is_some(),
-    );
+    let sec_sat = (bg_hsl.s * 0.52).clamp(0.14, 0.42);
+    let sec_target = config.secondary_contrast.min(config.target_contrast - 0.6);
+    let secondary = solve_lightness_for_contrast(bg_hsl.h, sec_sat, background, is_light, sec_target);
 
-    // Monochromatic secondary & muted tokens derived from background hue
-    let secondary_seed = Hsl {
-        h: bg_hsl.h,
-        s: (bg_hsl.s * 0.45).min(0.40),
-        l: bg_hsl.l,
-    };
-    let secondary = solve_contrast_color(
-        secondary_seed,
-        background,
-        config.secondary_contrast,
-        is_light,
-        false,
-    );
-
-    let muted_seed = Hsl {
-        h: bg_hsl.h,
-        s: (bg_hsl.s * 0.35).min(0.30),
-        l: bg_hsl.l,
-    };
-    let muted = solve_contrast_color(
-        muted_seed,
-        background,
-        config.muted_contrast,
-        is_light,
-        false,
-    );
+    let muted_sat = (bg_hsl.s * 0.38).clamp(0.08, 0.32);
+    let muted = solve_lightness_for_contrast(bg_hsl.h, muted_sat, background, is_light, config.muted_contrast);
 
     AdaptiveTheme {
         background,
@@ -230,32 +236,29 @@ pub fn extract_adaptive_theme(
         is_monochrome: false,
         contrast_primary: contrast_ratio(primary, background),
         contrast_secondary: contrast_ratio(secondary, background),
-        palette,
+        palette: clusters,
     }
 }
 
-/// Shifts an RGB color's HSL lightness by `delta` (clamped to [0.02, 0.98])
-/// for deriving layered UI surfaces (sidebar, panel, raised, hover, control).
-pub(crate) fn shift_surface_lightness(rgb: Rgb, delta: f64) -> Rgb {
-    let mut hsl = rgb_to_hsl(rgb);
-    hsl.l = (hsl.l + delta).clamp(0.02, 0.98);
-    hsl_to_rgb(hsl)
-}
-
-fn monochrome_fallback(palette: Vec<Cluster>, config: &ThemeConfig) -> AdaptiveTheme {
-    let background = Rgb::new(0x2C, 0x2C, 0x2C);
-    let base = Hsl { h: 0.0, s: 0.0, l: 0.17 };
-
-    let primary = solve_contrast_color(base, background, config.primary_contrast, false, false);
-    let secondary = solve_contrast_color(base, background, config.secondary_contrast, false, false);
-    let muted = solve_contrast_color(base, background, config.muted_contrast, false, false);
+fn monochrome_theme(palette: Vec<Cluster>, config: &ThemeConfig) -> AdaptiveTheme {
+    let background = Rgb::new(44, 44, 44);
+    let is_light = false;
+    let base_rgb = hsl_to_rgb(Hsl { h: 0.0, s: 0.0, l: 0.96 });
+    let primary = if contrast_ratio(base_rgb, background) >= config.target_contrast {
+        base_rgb
+    } else {
+        solve_lightness_for_contrast(0.0, 0.0, background, is_light, config.target_contrast)
+    };
+    let sec_target = config.secondary_contrast.min(config.target_contrast - 0.6);
+    let secondary = solve_lightness_for_contrast(0.0, 0.0, background, is_light, sec_target);
+    let muted = solve_lightness_for_contrast(0.0, 0.0, background, is_light, config.muted_contrast);
 
     AdaptiveTheme {
         background,
         primary,
         secondary,
         muted,
-        is_light: false,
+        is_light,
         is_monochrome: true,
         contrast_primary: contrast_ratio(primary, background),
         contrast_secondary: contrast_ratio(secondary, background),
@@ -263,259 +266,277 @@ fn monochrome_fallback(palette: Vec<Cluster>, config: &ThemeConfig) -> AdaptiveT
     }
 }
 
-fn sample_center_crop(rgba: &[u8], width: u32, height: u32, size: u32) -> Vec<SamplePixel> {
+/// Shifts an RGB color's HSL lightness by `delta` (clamped to [0.02, 0.98])
+/// for deriving layered UI surfaces.
+pub(crate) fn shift_surface_lightness(rgb: Rgb, delta: f64) -> Rgb {
+    let mut hsl = rgb_to_hsl(rgb);
+    hsl.l = (hsl.l + delta).clamp(0.02, 0.98);
+    hsl_to_rgb(hsl)
+}
+
+/// Center-crops to a square and box-averages down to `size x size` when `width != size || height != size`,
+/// matching `<canvas>drawImage(img, sx, sy, cropDim, cropDim, 0, 0, 64, 64)</canvas>`.
+fn sample_center_crop_area(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    size: u32,
+) -> (Vec<SamplePixel>, u32) {
+    let mut hash_seed = 0x811C_9DC5u32;
     if width == 0 || height == 0 || size == 0 {
-        return Vec::new();
+        return (Vec::new(), hash_seed);
     }
     let expected = (width as usize) * (height as usize) * 4;
     if rgba.len() < expected {
-        return Vec::new();
+        return (Vec::new(), hash_seed);
     }
 
     let side = width.min(height);
     let ox = (width - side) / 2;
     let oy = (height - side) / 2;
-    let border_margin = (size / 10).max(2);
 
-    let mut samples = Vec::with_capacity((size * size) as usize);
+    let mut pixels = Vec::with_capacity((size * size) as usize);
 
     for dy in 0..size {
-        let sy = oy + (((dy as f64 + 0.5) * side as f64) / size as f64) as u32;
-        let sy = sy.min(height - 1);
-
+        let y0 = oy + (dy * side) / size;
+        let y1 = (oy + ((dy + 1) * side) / size).max(y0 + 1).min(height);
         for dx in 0..size {
-            let sx = ox + (((dx as f64 + 0.5) * side as f64) / size as f64) as u32;
-            let sx = sx.min(width - 1);
+            let x0 = ox + (dx * side) / size;
+            let x1 = (ox + ((dx + 1) * side) / size).max(x0 + 1).min(width);
 
-            let idx = ((sy as usize) * (width as usize) + (sx as usize)) * 4;
-            if rgba[idx + 3] < 128 {
+            let (r, g, b, a) = if width == size && height == size {
+                let idx = ((dy as usize) * (width as usize) + (dx as usize)) * 4;
+                (rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3])
+            } else {
+                let mut sr = 0u64;
+                let mut sg = 0u64;
+                let mut sb = 0u64;
+                let mut sa = 0u64;
+                let mut cnt = 0u64;
+                for sy in y0..y1 {
+                    let row = (sy as usize) * (width as usize);
+                    for sx in x0..x1 {
+                        let idx = (row + (sx as usize)) * 4;
+                        sr += rgba[idx] as u64;
+                        sg += rgba[idx + 1] as u64;
+                        sb += rgba[idx + 2] as u64;
+                        sa += rgba[idx + 3] as u64;
+                        cnt += 1;
+                    }
+                }
+                let cnt = cnt.max(1);
+                (
+                    (sr / cnt) as u8,
+                    (sg / cnt) as u8,
+                    (sb / cnt) as u8,
+                    (sa / cnt) as u8,
+                )
+            };
+
+            if a < 128 {
                 continue;
             }
-
-            let rgb = Rgb::new(rgba[idx], rgba[idx + 1], rgba[idx + 2]);
-            let is_border = dx < border_margin
-                || dx >= size - border_margin
-                || dy < border_margin
-                || dy >= size - border_margin;
-
-            samples.push(SamplePixel {
-                lab: rgb_to_lab(rgb),
-                is_border,
+            let lab = rgb_to_lab(Rgb::new(r, g, b));
+            pixels.push(SamplePixel {
+                r,
+                g,
+                b,
+                l: lab.l,
+                a: lab.a,
+                b_lab: lab.b,
             });
+            let packed = ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+            hash_seed = (hash_seed ^ packed).wrapping_mul(0x0100_0193);
         }
     }
 
-    samples
+    (pixels, hash_seed)
 }
 
-fn kmeans_plus_plus(samples: &[SamplePixel], k: usize, iterations: usize) -> Vec<Cluster> {
-    let k = k.min(samples.len()).max(1);
-    let mut rng = XorShift64::new(0x9E37_79B9_7F4A_7C15);
+fn kmeans_plus_plus(
+    pixels: &[SamplePixel],
+    k: usize,
+    iterations: usize,
+    seed: u32,
+) -> Vec<Cluster> {
+    let cluster_count = k.min(pixels.len()).max(1);
+    let mut rng = Mulberry32::new(seed);
 
-    // Deterministic K-Means++ initialization
-    let mut centroids = Vec::with_capacity(k);
-    centroids.push(samples[samples.len() / 2].lab);
+    let mut centroids: Vec<Lab> = Vec::with_capacity(cluster_count);
+    let first_idx = ((rng.next_f64() * pixels.len() as f64).floor() as usize).min(pixels.len() - 1);
+    centroids.push(Lab {
+        l: pixels[first_idx].l,
+        a: pixels[first_idx].a,
+        b: pixels[first_idx].b_lab,
+    });
 
-    let mut min_dist_sq = vec![f64::INFINITY; samples.len()];
-
-    for _ in 1..k {
-        let last = *centroids.last().unwrap();
-        let mut total_dist = 0.0;
-
-        for (i, s) in samples.iter().enumerate() {
-            let d = lab_dist_sq(s.lab, last);
-            if d < min_dist_sq[i] {
-                min_dist_sq[i] = d;
+    let mut min_dist_sq = vec![f64::INFINITY; pixels.len()];
+    for c in 1..cluster_count {
+        let last = centroids[c - 1];
+        let mut total_dist_sq = 0.0;
+        for (i, p) in pixels.iter().enumerate() {
+            let dl = p.l - last.l;
+            let da = p.a - last.a;
+            let db = p.b_lab - last.b;
+            let d_sq = dl * dl + da * da + db * db;
+            if d_sq < min_dist_sq[i] {
+                min_dist_sq[i] = d_sq;
             }
-            total_dist += min_dist_sq[i];
+            total_dist_sq += min_dist_sq[i];
         }
 
-        if total_dist <= 1e-9 {
-            break;
+        if total_dist_sq <= 1e-6 {
+            let fallback = &pixels[(c * 97) % pixels.len()];
+            centroids.push(Lab {
+                l: fallback.l,
+                a: fallback.a,
+                b: fallback.b_lab,
+            });
+            continue;
         }
 
-        let mut threshold = rng.next_f64() * total_dist;
-        let mut chosen = samples.len() - 1;
+        let mut threshold = rng.next_f64() * total_dist_sq;
+        let mut chosen_idx = pixels.len() - 1;
         for (i, &d) in min_dist_sq.iter().enumerate() {
             threshold -= d;
             if threshold <= 0.0 {
-                chosen = i;
+                chosen_idx = i;
                 break;
             }
         }
-        centroids.push(samples[chosen].lab);
+        let chosen = &pixels[chosen_idx];
+        centroids.push(Lab {
+            l: chosen.l,
+            a: chosen.a,
+            b: chosen.b_lab,
+        });
     }
 
-    let k = centroids.len();
-    let mut assignments = vec![0usize; samples.len()];
-
+    let mut assignments = vec![0usize; pixels.len()];
     for _ in 0..iterations {
-        let mut sum_l = vec![0.0; k];
-        let mut sum_a = vec![0.0; k];
-        let mut sum_b = vec![0.0; k];
-        let mut counts = vec![0usize; k];
-        let mut changed = false;
+        let mut sum_l = vec![0.0; cluster_count];
+        let mut sum_a = vec![0.0; cluster_count];
+        let mut sum_b = vec![0.0; cluster_count];
+        let mut counts = vec![0usize; cluster_count];
 
-        for (i, s) in samples.iter().enumerate() {
+        for (i, p) in pixels.iter().enumerate() {
             let mut best_c = 0;
             let mut best_d = f64::INFINITY;
-
-            for (c_idx, &cent) in centroids.iter().enumerate() {
-                let d = lab_dist_sq(s.lab, cent);
-                if d < best_d {
-                    best_d = d;
-                    best_c = c_idx;
+            for (c, cen) in centroids.iter().enumerate() {
+                let dl = p.l - cen.l;
+                let da = p.a - cen.a;
+                let db = p.b_lab - cen.b;
+                let d_sq = dl * dl + da * da + db * db;
+                if d_sq < best_d {
+                    best_d = d_sq;
+                    best_c = c;
                 }
             }
-
-            if assignments[i] != best_c {
-                assignments[i] = best_c;
-                changed = true;
-            }
-
-            sum_l[best_c] += s.lab.l;
-            sum_a[best_c] += s.lab.a;
-            sum_b[best_c] += s.lab.b;
+            assignments[i] = best_c;
+            sum_l[best_c] += p.l;
+            sum_a[best_c] += p.a;
+            sum_b[best_c] += p.b_lab;
             counts[best_c] += 1;
         }
 
-        for c in 0..k {
+        for c in 0..cluster_count {
             if counts[c] > 0 {
                 let n = counts[c] as f64;
-                centroids[c] = Lab {
-                    l: sum_l[c] / n,
-                    a: sum_a[c] / n,
-                    b: sum_b[c] / n,
-                };
+                centroids[c].l = sum_l[c] / n;
+                centroids[c].a = sum_a[c] / n;
+                centroids[c].b = sum_b[c] / n;
             }
-        }
-
-        if !changed {
-            break;
         }
     }
 
-    let mut counts = vec![0usize; k];
-    let mut border_counts = vec![0usize; k];
+    // Aggregate exact RGB averages per cluster (matching HTML JS 1:1)
+    let mut sum_r = vec![0.0; cluster_count];
+    let mut sum_g = vec![0.0; cluster_count];
+    let mut sum_bl = vec![0.0; cluster_count];
+    let mut counts = vec![0usize; cluster_count];
+
     for (i, &c) in assignments.iter().enumerate() {
+        sum_r[c] += pixels[i].r as f64;
+        sum_g[c] += pixels[i].g as f64;
+        sum_bl[c] += pixels[i].b as f64;
         counts[c] += 1;
-        if samples[i].is_border {
-            border_counts[c] += 1;
-        }
     }
 
-    let total = samples.len() as f64;
-    let mut clusters: Vec<Cluster> = centroids
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| counts[*i] > 0)
-        .map(|(i, lab)| {
-            let color = lab_to_rgb(lab);
-            Cluster {
-                color,
-                share: counts[i] as f64 / total,
-                border_ratio: border_counts[i] as f64 / counts[i] as f64,
-                lab,
-                hsl: rgb_to_hsl(color),
-            }
-        })
-        .collect();
+    let total = pixels.len() as f64;
+    let mut clusters = Vec::with_capacity(cluster_count);
+    for c in 0..cluster_count {
+        if counts[c] == 0 {
+            continue;
+        }
+        let n = counts[c] as f64;
+        let color = Rgb::new(
+            (sum_r[c] / n).round().clamp(0.0, 255.0) as u8,
+            (sum_g[c] / n).round().clamp(0.0, 255.0) as u8,
+            (sum_bl[c] / n).round().clamp(0.0, 255.0) as u8,
+        );
+        clusters.push(Cluster {
+            color,
+            share: n / total,
+            lab: rgb_to_lab(color),
+            hsl: rgb_to_hsl(color),
+        });
+    }
 
     clusters.sort_by(|a, b| b.share.total_cmp(&a.share));
     clusters
 }
 
-fn score_background_cluster(c: &Cluster) -> f64 {
-    let chroma = lab_chroma(c.lab);
-
-    let extreme_penalty = if c.hsl.l < 0.08 || c.hsl.l > 0.90 {
-        0.15
-    } else if c.hsl.l < 0.12 || c.hsl.l > 0.84 {
-        0.55
-    } else {
-        1.0
-    };
-
-    let border_penalty = if c.border_ratio > 0.55 && (c.hsl.l < 0.12 || c.hsl.l > 0.85) {
-        0.25
-    } else if c.border_ratio > 0.65 {
-        0.60
-    } else {
-        1.0
-    };
-
-    let chroma_weight = 0.40 + 0.60 * (chroma / 55.0).min(1.5);
-    c.share * chroma_weight * extreme_penalty * border_penalty
-}
-
-fn normalize_background(mut hsl: Hsl, config: &ThemeConfig) -> Rgb {
-    hsl.s = (hsl.s * config.saturation_boost).clamp(0.0, 1.0);
-
-    if hsl.l > 0.58 && hsl.s > 0.25 {
-        // Light pastel surface (e.g. bright teal/mint covers)
-        hsl.l = hsl.l.clamp(0.68, config.bg_max_lightness);
-        hsl.s = hsl.s.clamp(0.32, 0.72);
-    } else {
-        // Rich dark / midtone surface
-        hsl.l = hsl.l.clamp(config.bg_min_lightness, 0.36);
-        hsl.s = hsl.s.clamp(0.22, 0.78);
-    }
-
-    hsl_to_rgb(hsl)
-}
-
-/// Binary searches HSL lightness to meet `target_contrast` while preserving hue/saturation.
-fn solve_contrast_color(
-    seed: Hsl,
+fn solve_lightness_for_contrast(
+    h: f64,
+    s: f64,
     bg: Rgb,
-    target_contrast: f64,
     is_light_bg: bool,
-    keep_if_passing: bool,
+    target_ratio: f64,
 ) -> Rgb {
-    if keep_if_passing {
-        let initial = hsl_to_rgb(seed);
-        if contrast_ratio(initial, bg) >= target_contrast {
-            return initial;
+    let bg_l = rgb_to_hsl(bg).l;
+    let mut low = if is_light_bg { 0.02 } else { bg_l };
+    let mut high = if is_light_bg { bg_l } else { 0.98 };
+    let mut best_rgb = hsl_to_rgb(Hsl {
+        h,
+        s,
+        l: if is_light_bg { low } else { high },
+    });
+    let mut best_diff = (contrast_ratio(best_rgb, bg) - target_ratio).abs();
+
+    for _ in 0..18 {
+        let mid = (low + high) * 0.5;
+        let cand = hsl_to_rgb(Hsl { h, s, l: mid });
+        let ratio = contrast_ratio(cand, bg);
+        let diff = (ratio - target_ratio).abs();
+        if diff < best_diff {
+            best_diff = diff;
+            best_rgb = cand;
+        }
+
+        if is_light_bg {
+            if ratio < target_ratio {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        } else if ratio < target_ratio {
+            low = mid;
+        } else {
+            high = mid;
         }
     }
 
-    if is_light_bg {
-        let mut lo = 0.0;
-        let mut hi = seed.l.clamp(0.0, 1.0);
-
-        if contrast_ratio(hsl_to_rgb(Hsl { l: 0.0, ..seed }), bg) < target_contrast {
-            return Rgb::new(0, 0, 0);
-        }
-
-        for _ in 0..24 {
-            let mid = (lo + hi) * 0.5;
-            let candidate = hsl_to_rgb(Hsl { l: mid, ..seed });
-            if contrast_ratio(candidate, bg) >= target_contrast {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        hsl_to_rgb(Hsl { l: lo, ..seed })
-    } else {
-        let mut lo = seed.l.clamp(0.0, 1.0);
-        let mut hi = 1.0;
-
-        if contrast_ratio(hsl_to_rgb(Hsl { l: 1.0, ..seed }), bg) < target_contrast {
-            return Rgb::new(255, 255, 255);
-        }
-
-        for _ in 0..24 {
-            let mid = (lo + hi) * 0.5;
-            let candidate = hsl_to_rgb(Hsl { l: mid, ..seed });
-            if contrast_ratio(candidate, bg) >= target_contrast {
-                hi = mid;
-            } else {
-                lo = mid;
-            }
-        }
-        hsl_to_rgb(Hsl { l: hi, ..seed })
+    let endpoint = hsl_to_rgb(Hsl {
+        h,
+        s,
+        l: if is_light_bg { 0.02 } else { 0.98 },
+    });
+    if contrast_ratio(best_rgb, bg) < target_ratio - 0.15
+        && contrast_ratio(endpoint, bg) > contrast_ratio(best_rgb, bg)
+    {
+        return endpoint;
     }
+    best_rgb
 }
 
 // --- Color Math ---
@@ -529,14 +550,13 @@ fn srgb_to_linear(v: u8) -> f64 {
     }
 }
 
-fn linear_to_srgb(c: f64) -> u8 {
-    let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.0031308 {
-        12.92 * c
+fn srgb_to_linear_wcag(v: u8) -> f64 {
+    let c = v as f64 / 255.0;
+    if c <= 0.03928 {
+        c / 12.92
     } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
-    (s * 255.0).round().clamp(0.0, 255.0) as u8
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn rgb_to_lab(rgb: Rgb) -> Lab {
@@ -567,40 +587,11 @@ fn rgb_to_lab(rgb: Rgb) -> Lab {
     }
 }
 
-fn lab_to_rgb(lab: Lab) -> Rgb {
-    let fy = (lab.l + 16.0) / 116.0;
-    let fx = lab.a / 500.0 + fy;
-    let fz = fy - lab.b / 200.0;
-
-    let inv = |t: f64| {
-        let t3 = t * t * t;
-        if t3 > 0.008856 {
-            t3
-        } else {
-            (t - 16.0 / 116.0) / 7.787
-        }
-    };
-
-    let x = 0.95047 * inv(fx);
-    let y = 1.00000 * inv(fy);
-    let z = 1.08883 * inv(fz);
-
-    let r = 3.2404542 * x - 1.5371385 * y - 0.4985314 * z;
-    let g = -0.9692660 * x + 1.8760108 * y + 0.0415560 * z;
-    let b = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z;
-
-    Rgb::new(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b))
-}
-
 fn lab_dist_sq(a: Lab, b: Lab) -> f64 {
     let dl = a.l - b.l;
     let da = a.a - b.a;
     let db = a.b - b.b;
     dl * dl + da * da + db * db
-}
-
-fn lab_chroma(lab: Lab) -> f64 {
-    (lab.a * lab.a + lab.b * lab.b).sqrt()
 }
 
 fn rgb_to_hsl(rgb: Rgb) -> Hsl {
@@ -636,18 +627,23 @@ fn rgb_to_hsl(rgb: Rgb) -> Hsl {
 }
 
 fn hsl_to_rgb(hsl: Hsl) -> Rgb {
+    let h = hsl.h.rem_euclid(360.0);
     let c = (1.0 - (2.0 * hsl.l - 1.0).abs()) * hsl.s;
-    let h_prime = hsl.h.rem_euclid(360.0) / 60.0;
-    let x = c * (1.0 - (h_prime % 2.0 - 1.0).abs());
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
     let m = hsl.l - c * 0.5;
 
-    let (r, g, b) = match h_prime as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
+    let (r, g, b) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
     };
 
     Rgb::new(
@@ -663,9 +659,9 @@ fn hue_distance(h1: f64, h2: f64) -> f64 {
 }
 
 pub fn relative_luminance(rgb: Rgb) -> f64 {
-    0.2126 * srgb_to_linear(rgb.r)
-        + 0.7152 * srgb_to_linear(rgb.g)
-        + 0.0722 * srgb_to_linear(rgb.b)
+    0.2126 * srgb_to_linear_wcag(rgb.r)
+        + 0.7152 * srgb_to_linear_wcag(rgb.g)
+        + 0.0722 * srgb_to_linear_wcag(rgb.b)
 }
 
 pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {

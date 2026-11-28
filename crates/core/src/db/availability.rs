@@ -168,6 +168,32 @@ pub fn purge_tracks_under_directory(conn: &Connection, dir_prefix: &str) -> Resu
     purge_tracks_under_directories(conn, std::slice::from_ref(&dir_prefix.to_string()))
 }
 
+/// Purges all indexed tracks whose file extension is not in `enabled_extensions`.
+pub fn purge_tracks_by_disabled_extensions(
+    conn: &Connection,
+    enabled_extensions: &[String],
+) -> Result<usize> {
+    let mut to_purge: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT path FROM tracks")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        for path in rows.flatten() {
+            let ext = std::path::Path::new(&path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| format!(".{}", e.to_ascii_lowercase()))
+                .unwrap_or_default();
+            if !enabled_extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)) {
+                to_purge.push(path);
+            }
+        }
+    }
+    if to_purge.is_empty() {
+        return Ok(0);
+    }
+    purge_deleted_tracks(conn, &to_purge)
+}
+
 /// Removes rows indexed by older builds under cache, build, or hidden
 /// application folders (`PurgeTracksInDefaultExcludedDirectories`).
 pub fn purge_tracks_in_default_excluded_directories(conn: &Connection) -> Result<usize> {

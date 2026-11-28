@@ -292,27 +292,35 @@ impl App {
                     self.refresh_view();
                 }
                 let is_video = self.is_video_path(&path);
+                let mut waiting_for_video_hwnd = false;
                 if is_video {
                     let resolved = self
                         .resolve_track(&path)
                         .unwrap_or_else(|| Track::unavailable_placeholder(&path));
                     let surface = self.ensure_video_window(&resolved);
-                    self.engine.set_video_surface_handle(surface);
+                    if surface != 0 {
+                        self.engine.set_video_surface_handle(surface);
+                    } else {
+                        waiting_for_video_hwnd = true;
+                        self.schedule_video_surface_attach(path.clone());
+                    }
                 } else {
                     self.close_video_window(false);
                 }
-                if let Err(err) = self.engine.play_track(&path) {
-                    self.show_notice(
-                        format!(
-                            "Could not play {}. See Settings → Open log folder for details.",
-                            file_name(&path)
-                        ),
-                        NoticeSeverity::Error,
-                    );
-                    LocalAppLog::shared().error("playback", "play_track failed", Some(&err));
-                    return;
+                if !waiting_for_video_hwnd {
+                    if let Err(err) = self.engine.play_track(&path) {
+                        self.show_notice(
+                            format!(
+                                "Could not play {}. See Settings → Open log folder for details.",
+                                file_name(&path)
+                            ),
+                            NoticeSeverity::Error,
+                        );
+                        LocalAppLog::shared().error("playback", "play_track failed", Some(&err));
+                        return;
+                    }
+                    self.listening.reset_for_track();
                 }
-                self.listening.reset_for_track();
                 if let Some(track) = self.resolve_track(&path) {
                     self.update_current_track(&track);
                     if is_video {
@@ -338,13 +346,26 @@ impl App {
             }
             K::Resumed => {
                 self.ensure_audio_engine_ready();
-                if self.engine.is_video_mode() && self.video_host.is_none() {
+                let current_is_video = self
+                    .current
+                    .as_ref()
+                    .map(|t| self.is_video_path(&t.path))
+                    .unwrap_or(false);
+                if (self.engine.is_video_mode() || current_is_video) && self.video_host.is_none() {
                     if let Some(track) = self.current.clone() {
                         let surface = self.ensure_video_window(&track);
-                        self.engine.set_video_surface_handle(surface);
+                        if surface != 0 {
+                            self.engine.set_video_surface_handle(surface);
+                            if self.engine.resume().is_err() {
+                                let _ = self.engine.play_track(&track.path);
+                            }
+                        } else {
+                            self.schedule_video_surface_attach(track.path.clone());
+                        }
                     }
+                } else {
+                    let _ = self.engine.resume();
                 }
-                let _ = self.engine.resume();
                 self.listening
                     .mark_resumed(self.engine.position_ms() as i64);
                 self.publish_playback();
@@ -482,22 +503,44 @@ impl App {
             CrossfadeOutcome::Rejected => {
                 self.crossfade_in_progress = false;
                 self.crossfade_source_index = None;
-                if let Err(err) = self.engine.play_track(path) {
-                    self.show_notice(
-                        format!(
-                            "Could not play {}. See Settings → Open log folder for details.",
-                            title
-                        ),
-                        NoticeSeverity::Error,
-                    );
-                    LocalAppLog::shared().error(
-                        "playback",
-                        "crossfade fallback failed",
-                        Some(&err),
-                    );
+                let is_video = self.is_video_path(path);
+                let mut waiting = false;
+                if is_video {
+                    let resolved = self
+                        .resolve_track(path)
+                        .unwrap_or_else(|| Track::unavailable_placeholder(path));
+                    let surface = self.ensure_video_window(&resolved);
+                    if surface != 0 {
+                        self.engine.set_video_surface_handle(surface);
+                    } else {
+                        waiting = true;
+                        self.schedule_video_surface_attach(path.to_string());
+                    }
+                } else {
+                    self.close_video_window(false);
+                }
+                if !waiting {
+                    if let Err(err) = self.engine.play_track(path) {
+                        self.show_notice(
+                            format!(
+                                "Could not play {}. See Settings → Open log folder for details.",
+                                title
+                            ),
+                            NoticeSeverity::Error,
+                        );
+                        LocalAppLog::shared().error(
+                            "playback",
+                            "crossfade fallback failed",
+                            Some(&err),
+                        );
+                    } else if let Some(track) = self.resolve_track(path) {
+                        self.update_current_track(&track);
+                        self.listening.reset_for_track();
+                        self.prefetch_upcoming_tracks();
+                        self.save_session();
+                    }
                 } else if let Some(track) = self.resolve_track(path) {
                     self.update_current_track(&track);
-                    self.listening.reset_for_track();
                     self.prefetch_upcoming_tracks();
                     self.save_session();
                 }

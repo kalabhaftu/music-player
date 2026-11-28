@@ -102,14 +102,31 @@ impl App {
             != Some("true");
         let (tx, rx) = mpsc::channel();
         self.artwork_repair_rx = Some(rx);
+        let video_exts: HashSet<String> = self
+            .all_video_extensions()
+            .into_iter()
+            .map(|e| e.to_ascii_lowercase())
+            .collect();
         std::thread::spawn(move || {
             let _guard = music_player_core::ArtworkOperationGuard::new();
             let engine = music_player_core::HybridMetadataEngine::new();
             let mut repaired = 0usize;
+            let is_video_ext = |p: &str| {
+                Path::new(p)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| {
+                        let dotted = format!(".{}", e.to_ascii_lowercase());
+                        video_exts.contains(&dotted)
+                            || music_player_core::settings::is_video_extension_default(&dotted)
+                    })
+                    .unwrap_or(false)
+            };
 
             // One-time cleanup: clear any track artwork_path entries that were
             // inherited from other tracks (e.g. "Unknown Album" / shared folders)
             // when the file itself embeds no artwork or embeds a different cover.
+            // Preserve valid video thumbnails since video containers don't always carry tags.
             if verify_embedded {
                 if let Ok(existing) = store.tracks_with_artwork() {
                     let mut to_clear: Vec<String> = Vec::new();
@@ -118,9 +135,16 @@ impl App {
                         if !Path::new(&path).is_file() {
                             continue;
                         }
+                        if is_video_ext(&path) && Path::new(&recorded).is_file() {
+                            continue;
+                        }
                         if let Ok(tags) = engine.read_metadata(Path::new(&path), Some(&cache)) {
                             match tags.artwork_path {
-                                None => to_clear.push(path),
+                                None => {
+                                    if !is_video_ext(&path) {
+                                        to_clear.push(path);
+                                    }
+                                }
                                 Some(real) if !real.eq_ignore_ascii_case(&recorded) => {
                                     to_fix.push((path, real));
                                 }
@@ -192,7 +216,11 @@ impl App {
                 let tags = engine
                     .read_metadata(Path::new(&path), Some(&cache))
                     .unwrap_or_default();
-                if let Some(artwork) = tags.artwork_path {
+                let mut artwork = tags.artwork_path;
+                if artwork.is_none() && is_video_ext(&path) {
+                    artwork = crate::native_io::extract_video_thumbnail(Path::new(&path), &cache);
+                }
+                if let Some(artwork) = artwork {
                     batch.push((path, artwork));
                     if batch.len() >= 64 {
                         if let Ok(count) = store.set_track_artworks(&batch) {

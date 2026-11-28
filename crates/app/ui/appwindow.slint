@@ -39,7 +39,20 @@ export component AppWindow inherits Window {
     preferred-width: 1024px;
     preferred-height: 640px;
     background: State.transparent-window ? #00000000 : Palette.canvas;
-    animate background { duration: 350ms; easing: ease-in-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
+
+    property <string> _focus-sync-track: State.current-id;
+    property <string> _focus-sync-view: State.view;
+    changed _focus-sync-track => {
+        if (topbar.search-has-focus) {
+            key-handler.focus();
+        }
+    }
+    changed _focus-sync-view => {
+        if (State.view != "Search" && State.view != "Settings" && topbar.search-has-focus) {
+            key-handler.focus();
+        }
+    }
 
     changed width => {
         State.window-width = round(self.width / 1px);
@@ -220,7 +233,7 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         clip: true;
                         background: Palette.surface;
-                        animate background { duration: 350ms; easing: ease-in-out; }
+                        animate background { duration: Palette.motion-slow; easing: ease-in-out; }
                         ContentArea { width: 100%; height: 100%; }
                     }
                 }

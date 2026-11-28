@@ -24,24 +24,24 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_pick_artwork(move || {
             if let Some(path) = pick_file("Images (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg") {
-                {
-                    let app = a.borrow();
-                    let state = app.ui.global::<State>();
-                    state.set_tags_artwork_name(ss(file_name(&path)));
-                    state.set_tags_has_artwork(true);
-                }
-                let app = a.borrow_mut();
-                if let Some(target) = app.tags_target.clone() {
-                    let _ = TagEditor::new(tag_backups_dir()).save(
-                        &target,
-                        &TagEdit {
-                            artwork_path: Some(path),
-                            ..TagEdit::default()
-                        },
-                    );
-                }
+                let mut app = a.borrow_mut();
+                let state = app.ui.global::<State>();
+                state.set_tags_artwork_name(ss(file_name(&path)));
+                state.set_tags_has_artwork(true);
+                drop(state);
+                app.tags_pending_artwork = Some(path);
             }
         });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_edit_tags_from_details(move || a.borrow_mut().edit_tags_from_details());
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_save_track_artwork(move |id| a.borrow_mut().save_track_artwork(&id));
     }
     {
         let a = app.clone();

@@ -769,6 +769,200 @@ pub fn prewarm_artwork_assets(path: &Path) {
     let _ = load_blurred_backdrop(path);
 }
 
+/// Clears all in-memory artwork, detail hero, blurred backdrop, and palette caches
+/// (used after editing/replacing artwork or removing library folders/extensions).
+pub fn clear_memory_artwork_caches() {
+    bump_artwork_generation();
+    if let Ok(mut guard) = artwork_cache().lock() {
+        guard.entries.clear();
+        guard.order.clear();
+        guard.bytes = 0;
+    }
+    if let Ok(mut guard) = detail_cache().lock() {
+        guard.entries.clear();
+        guard.order.clear();
+    }
+    if let Ok(mut guard) = blurred_cache().lock() {
+        guard.entries.clear();
+        guard.order.clear();
+    }
+    if let Some(cache) = PALETTE_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.clear();
+        }
+    }
+    let loader = artwork_loader();
+    if let Ok(mut guard) = loader.failed.lock() {
+        guard.clear();
+    }
+    if let Ok(mut guard) = loader.requested.lock() {
+        guard.clear();
+    }
+}
+
+/// Extracts a video frame thumbnail using Windows Shell (`IShellItemImageFactory`)
+/// and saves it as a PNG into `cache_dir`. Returns the cached path on success.
+#[cfg(windows)]
+pub fn extract_video_thumbnail(video_path: &Path, cache_dir: &Path) -> Option<String> {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
+    };
+    use windows::Win32::UI::Shell::{
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
+        SIIGBF_THUMBNAILONLY,
+    };
+
+    if !video_path.is_file() {
+        return None;
+    }
+    let clean = music_player_core::normalize_windows_path(video_path);
+    let wide: Vec<u16> = clean
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let rgba_opt: Option<(Vec<u8>, u32, u32)> = unsafe {
+        let _com = ComApartment::enter();
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(windows::core::PCWSTR(wide.as_ptr()), None).ok()?;
+        let hbmp = factory
+            .GetImage(
+                SIZE { cx: 512, cy: 512 },
+                SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
+            )
+            .ok()?;
+
+        let mut bmp: BITMAP = std::mem::zeroed();
+        let got = GetObjectW(
+            HGDIOBJ(hbmp.0),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some((&mut bmp as *mut BITMAP).cast()),
+        );
+        if got == 0 || bmp.bmWidth <= 0 || bmp.bmHeight <= 0 {
+            let _ = DeleteObject(HGDIOBJ(hbmp.0));
+            return None;
+        }
+        let w = bmp.bmWidth as u32;
+        let h = bmp.bmHeight.unsigned_abs();
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: bmp.bmWidth,
+                biHeight: -(h as i32), // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..std::mem::zeroed()
+            },
+            bmiColors: [Default::default(); 1],
+        };
+        let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+        let hdc = CreateCompatibleDC(None);
+        let lines = GetDIBits(
+            hdc,
+            hbmp,
+            0,
+            h,
+            Some(bgra.as_mut_ptr().cast()),
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteDC(hdc);
+        let _ = DeleteObject(HGDIOBJ(hbmp.0));
+        if lines == 0 {
+            None
+        } else {
+            for px in bgra.chunks_exact_mut(4) {
+                px.swap(0, 2); // BGRA -> RGBA
+                if px[3] == 0 {
+                    px[3] = 255;
+                }
+            }
+            Some((bgra, w, h))
+        }
+    };
+
+    let (rgba, w, h) = rgba_opt?;
+    let mut png_bytes = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
+    use image::ImageEncoder;
+    encoder
+        .write_image(&rgba, w, h, image::ExtendedColorType::Rgba8)
+        .ok()?;
+    let saved = music_player_core::metadata::save_artwork_to_cache_in(cache_dir, &png_bytes).ok()?;
+    Some(saved.to_string_lossy().to_string())
+}
+
+#[cfg(not(windows))]
+pub fn extract_video_thumbnail(_video_path: &Path, _cache_dir: &Path) -> Option<String> {
+    None
+}
+
+/// Saves a track's artwork bytes to `Documents\Music Player\Artwork\<Title>.<ext>`.
+pub fn save_artwork_to_documents(
+    title: &str,
+    cached_artwork_path: &Path,
+) -> std::io::Result<PathBuf> {
+    let bytes = std::fs::read(cached_artwork_path)?;
+    let ext = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "jpg"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "webp"
+    } else {
+        cached_artwork_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| !e.is_empty())
+            .unwrap_or("jpg")
+    };
+    let docs_dir = directories::UserDirs::new()
+        .and_then(|dirs| {
+            dirs.document_dir()
+                .map(|d| d.to_path_buf())
+                .or_else(|| Some(dirs.home_dir().join("Documents")))
+        })
+        .unwrap_or_else(|| PathBuf::from("Documents"));
+    let target_dir = docs_dir.join("Music Player").join("Artwork");
+    std::fs::create_dir_all(&target_dir)?;
+
+    let mut clean: String = title
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    clean = clean.trim().trim_end_matches('.').to_string();
+    if clean.len() > 96 {
+        clean.truncate(96);
+        clean = clean.trim().to_string();
+    }
+    if clean.is_empty() {
+        clean = "Artwork".to_string();
+    }
+
+    let mut candidate = target_dir.join(format!("{clean}.{ext}"));
+    let mut counter = 2u32;
+    while candidate.exists() {
+        if std::fs::read(&candidate).map(|b| b == bytes).unwrap_or(false) {
+            return Ok(candidate);
+        }
+        candidate = target_dir.join(format!("{clean} ({counter}).{ext}"));
+        counter += 1;
+    }
+    std::fs::write(&candidate, &bytes)?;
+    Ok(candidate)
+}
+
 pub fn save_window_placement(hwnd: isize, store: &music_player_core::LibraryStore) {
     if hwnd == 0 {
         return;

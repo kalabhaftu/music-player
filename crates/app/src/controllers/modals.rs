@@ -112,6 +112,11 @@ impl App {
 
     pub(crate) fn open_context_menu(&mut self, id: &str, x: i32, y: i32) {
         self.context_target = Some(id.to_string());
+        let has_art = self
+            .track_by_id(id)
+            .and_then(|t| t.artwork_path)
+            .map(|p| Path::new(&p).is_file())
+            .unwrap_or(false);
 
         let menu_defs = vec![
             ("Play", false, false, true),
@@ -129,6 +134,7 @@ impl App {
             ("Restore previous tags", false, false, true),
             ("Track details", false, false, true),
             ("Show in File Explorer", false, false, true),
+            ("Save artwork to Documents", false, false, has_art),
         ];
 
         let items: Vec<ContextMenuItem> = menu_defs
@@ -248,6 +254,7 @@ impl App {
                     open_in_explorer(&t.path);
                 }
             }
+            15 => self.save_track_artwork(&id),
             _ => {}
         }
     }
@@ -390,12 +397,102 @@ impl App {
                 label: ss(file_name(&b.backup_path)),
             })
             .collect();
+        let has_art = track
+            .artwork_path
+            .as_deref()
+            .map(|p| Path::new(p).is_file())
+            .unwrap_or(false);
         let state = self.ui.global::<State>();
         state.set_detail_rows(ui_model(rows).into());
         state.set_detail_additional(ui_model(additional).into());
         state.set_detail_custom(ui_model(custom).into());
         state.set_detail_backups(ui_model(backups).into());
+        state.set_details_has_artwork(has_art);
         self.open_modal("details");
+    }
+
+    pub(crate) fn edit_tags_from_details(&mut self) {
+        let Some(path) = self.details_target.clone() else {
+            return;
+        };
+        let id = music_player_core::track_id_for_path(&path);
+        self.id_to_path.insert(id.clone(), path);
+        self.open_tags(&id);
+    }
+
+    pub(crate) fn save_track_artwork(&mut self, id: &str) {
+        let track = if !id.is_empty() {
+            self.track_by_id(id)
+        } else if self.ui.global::<State>().get_modal() == "tags" {
+            self.tags_target
+                .clone()
+                .and_then(|p| self.resolve_track(&p))
+        } else if let Some(path) = self.details_target.clone() {
+            self.resolve_track(&path)
+        } else {
+            self.current.clone()
+        };
+        let Some(track) = track else {
+            return;
+        };
+        let mut art_file: Option<PathBuf> = if self.ui.global::<State>().get_modal() == "tags" {
+            self.tags_pending_artwork
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+        } else {
+            None
+        };
+        if art_file.is_none() {
+            art_file = track
+                .artwork_path
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_file());
+        }
+        if art_file.is_none() {
+            if let Ok(meta) = self
+                .metadata_engine
+                .read_metadata(Path::new(&track.path), Some(&artwork_cache_dir()))
+            {
+                art_file = meta
+                    .artwork_path
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_file());
+            }
+        }
+        if art_file.is_none() && self.is_video_path(&track.path) {
+            art_file =
+                native_io::extract_video_thumbnail(Path::new(&track.path), &artwork_cache_dir())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_file());
+        }
+        let Some(src) = art_file else {
+            self.show_notice(
+                "This track does not have embedded or cached artwork to save.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        };
+        match native_io::save_artwork_to_documents(&track.title, &src) {
+            Ok(dest) => {
+                let name = dest
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("artwork");
+                self.show_notice(
+                    format!("Saved artwork to Documents\\Music Player\\Artwork\\{name}"),
+                    NoticeSeverity::Success,
+                );
+            }
+            Err(err) => {
+                LocalAppLog::shared().error("artwork", "save to Documents failed", Some(&err.to_string()));
+                self.show_notice(
+                    "Could not save artwork to Documents\\Music Player\\Artwork.",
+                    NoticeSeverity::Error,
+                );
+            }
+        }
     }
 
     pub(crate) fn open_tags(&mut self, id: &str) {
@@ -403,6 +500,7 @@ impl App {
             return;
         };
         self.tags_target = Some(track.path.clone());
+        self.tags_pending_artwork = None;
         let tags = self
             .metadata_engine
             .read_metadata(Path::new(&track.path), Some(&artwork_cache_dir()))
@@ -425,12 +523,17 @@ impl App {
         } else {
             String::new()
         }));
-        state.set_tags_artwork_name(ss(tags
-            .artwork_path
+        let effective_artwork = tags.artwork_path.or_else(|| {
+            track
+                .artwork_path
+                .clone()
+                .filter(|p| Path::new(p).is_file())
+        });
+        state.set_tags_artwork_name(ss(effective_artwork
             .as_deref()
             .map(file_name)
             .unwrap_or_default()));
-        state.set_tags_has_artwork(tags.artwork_path.is_some());
+        state.set_tags_has_artwork(effective_artwork.is_some());
         state.set_tags_format_note(ss(music_player_core::custom_field_format(Path::new(
             &track.path,
         ))
@@ -507,6 +610,7 @@ impl App {
             } else {
                 Some(additional)
             },
+            artwork_path: self.tags_pending_artwork.take(),
             ..TagEdit::default()
         };
         let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
@@ -545,17 +649,21 @@ impl App {
                     &snapshot,
                     Some(&backup.backup_path),
                 );
+                if edit.artwork_path.is_some() {
+                    native_io::clear_memory_artwork_caches();
+                }
+                self.sync_track_after_tag_change(path, Some(edit));
                 self.invalidate_view_caches();
                 self.show_notice(
                     "Tags saved. A backup of the original was kept.",
                     NoticeSeverity::Success,
                 );
-                if let Ok(Some(track)) = self.store.get_track(path) {
-                    self.track_cache.insert(path.to_string(), track.clone());
-                    self.update_current_track(&track);
-                }
                 self.close_modal();
+                self.publish_queue(true);
+                self.refresh_playlists();
                 self.refresh_view();
+                self.load_roots();
+                self.publish_about();
             }
             Err(err) => {
                 LocalAppLog::shared().error("tags", "save failed", Some(&err));
@@ -592,15 +700,97 @@ impl App {
                     "{}",
                     Some(&restored.backup_path),
                 );
+                native_io::clear_memory_artwork_caches();
+                self.sync_track_after_tag_change(&target, None);
                 self.invalidate_view_caches();
                 self.show_notice("Tag backup restored.", NoticeSeverity::Success);
                 self.close_modal();
+                self.publish_queue(true);
+                self.refresh_playlists();
                 self.refresh_view();
             }
             Err(err) => {
                 LocalAppLog::shared().error("tags", "restore failed", Some(&err));
                 self.show_notice("Could not restore the tag backup.", NoticeSeverity::Error);
             }
+        }
+    }
+
+    /// Refreshes SQLite, in-memory track/artwork caches, currently-playing UI,
+    /// and the active v1/v2 theme immediately after tags or artwork change.
+    pub(crate) fn sync_track_after_tag_change(&mut self, path: &str, edit: Option<&TagEdit>) {
+        let mut updated = self
+            .store
+            .get_track(path)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| Track::unavailable_placeholder(path));
+        if let Some(e) = edit {
+            if let Some(v) = &e.title {
+                updated.title = v.clone();
+            }
+            if let Some(v) = &e.artist {
+                updated.artist = v.clone();
+            }
+            if let Some(v) = &e.album {
+                updated.album = v.clone();
+            }
+            if let Some(v) = &e.album_artist {
+                updated.album_artist = v.clone();
+            }
+            if let Some(v) = &e.genre {
+                updated.genre = v.clone();
+            }
+            if let Some(y) = e.year {
+                updated.year = y;
+            }
+            if let Some(n) = e.track_number {
+                updated.track_number = n;
+            }
+        }
+        if let Ok(fresh) = self
+            .metadata_engine
+            .read_metadata(Path::new(path), Some(&artwork_cache_dir()))
+        {
+            if edit.is_none() {
+                if let Some(v) = fresh.title {
+                    updated.title = v;
+                }
+                if let Some(v) = fresh.artist {
+                    updated.artist = v;
+                }
+                if let Some(v) = fresh.album {
+                    updated.album = v;
+                }
+                if let Some(v) = fresh.album_artist {
+                    updated.album_artist = v;
+                }
+                if let Some(v) = fresh.genre {
+                    updated.genre = v;
+                }
+                if fresh.year > 0 {
+                    updated.year = fresh.year;
+                }
+                if fresh.track_number > 0 {
+                    updated.track_number = fresh.track_number;
+                }
+            }
+            if fresh.artwork_path.is_some() || !self.is_video_path(path) {
+                updated.artwork_path = fresh.artwork_path;
+            }
+            updated.has_lyrics = fresh.has_lyrics;
+        }
+        let _ = self.store.upsert_track(&updated);
+        self.track_cache.insert(path.to_string(), updated.clone());
+        let is_current = self
+            .current
+            .as_ref()
+            .map(|c| c.path.eq_ignore_ascii_case(path))
+            .unwrap_or(false);
+        if is_current {
+            self.update_current_track(&updated);
+            self.publish_playback();
+            self.publish_appearance();
         }
     }
 
@@ -880,11 +1070,14 @@ impl App {
                     .filter(|r| !r.eq_ignore_ascii_case(&path))
                     .collect();
                 let _ = self.store.purge_tracks_under_directory(&path);
+                self.prune_removed_media_caches();
                 self.invalidate_view_caches();
                 self.settings.set_library_roots(&roots);
                 roots.retain(|r| Path::new(r).exists());
                 self.load_roots();
+                self.refresh_playlists();
                 self.refresh_view();
+                self.publish_about();
             }
             ConfirmAction::DeletePlaylist(id) => self.delete_playlist(&id),
             ConfirmAction::RestoreBackup(path) => self.restore_backup(&path),

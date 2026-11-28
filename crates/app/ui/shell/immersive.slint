@@ -21,7 +21,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
     property <length> content-gap: root.height <= 800px ? 10px : clamp(root.height * 0.016, 12px, 18px);
 
     background: root.v2-adaptive ? State.art-background : #10110f;
-    animate background { duration: 400ms; easing: ease-in-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
     clip: true;
 
     // Blurred cover backdrop matching WebUI CSS: blur(20px) brightness(.72) saturate(1.25) transform: scale(1.18)

@@ -374,6 +374,14 @@ impl LibraryStore {
         self.write(move |conn| availability::purge_tracks_under_directories(conn, &prefixes))
     }
 
+    pub fn purge_tracks_by_disabled_extensions(
+        &self,
+        enabled_extensions: &[String],
+    ) -> Result<usize> {
+        let enabled = enabled_extensions.to_vec();
+        self.write(move |conn| availability::purge_tracks_by_disabled_extensions(conn, &enabled))
+    }
+
     pub fn purge_tracks_in_default_excluded_directories(&self) -> Result<usize> {
         self.write(move |conn| availability::purge_tracks_in_default_excluded_directories(conn))
     }

@@ -32,7 +32,7 @@ component NavEntryRow inherits Rectangle {
             height: 38px;
             border-radius: 8px;
             background: nav-area.pressed ? Palette.hover : (nav-area.has-hover ? #ffffff0d : (State.view == root.view ? Palette.raised : transparent));
-            animate background { duration: 120ms; }
+            animate background { duration: Palette.motion-fast; }
 
             nav-area := TouchArea {
                 clicked => { Actions.set-view(root.view, "", "", ""); }
@@ -62,7 +62,7 @@ component NavEntryRow inherits Rectangle {
                         width: 20px;
                         height: 20px;
                         colorize: State.view == root.view ? Palette.text : (nav-area.has-hover ? Palette.text : Palette.muted);
-                        animate colorize { duration: 120ms; }
+                        animate colorize { duration: Palette.motion-fast; }
                         vertical-alignment: center;
                     }
                 }
@@ -91,7 +91,8 @@ component NavEntryRow inherits Rectangle {
 export component NavRail inherits Rectangle {
     width: State.navigation-collapsed ? 0px : State.navigation-width * 1px;
     background: Palette.surface;
-    animate background { duration: 350ms; easing: ease-in-out; }
+    animate width { duration: Palette.motion-nav; easing: ease-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
     clip: true;
 
     // 1px right border matching original CSS

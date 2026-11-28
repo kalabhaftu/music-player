@@ -178,6 +178,7 @@ export global State {
     in property <[DetailRowItem]> detail-additional;
     in property <[DetailRowItem]> detail-custom;
     in property <[BackupItem]> detail-backups;
+    in property <bool> details-has-artwork: false;
     in property <string> tags-format-note: "";
     in property <[TagFieldItem]> tags-additional;
     in property <[TagFieldItem]> tags-custom;
@@ -292,6 +293,10 @@ export global State {
     in-out property <bool> reset-playback: false;
     in-out property <bool> reset-library: false;
     in property <[ExtensionItem]> exclusion-extensions;
+    in property <[ExtensionItem]> exclusion-audio-extensions;
+    in property <[ExtensionItem]> exclusion-video-extensions;
+    in property <bool> exclusion-audio-all-enabled: true;
+    in property <bool> exclusion-video-all-enabled: false;
     in-out property <string> exclusion-new-extension: "";
     in-out property <string> exclusion-new-kind: "Audio";
     in property <[string]> ignored-directories;
@@ -478,8 +483,12 @@ export global Actions {
     callback pick-library-root();
     callback pick-ignored-directory();
     callback set-extension-enabled(string, bool);
+    callback set-extension-kind-all(string, bool);
+    callback remove-extension(string);
     callback add-extension();
     callback remove-ignored-directory(string);
+    callback edit-tags-from-details();
+    callback save-track-artwork(string);
     callback rate-track(int);
     callback open-file-location-at(string);
     callback open-release();

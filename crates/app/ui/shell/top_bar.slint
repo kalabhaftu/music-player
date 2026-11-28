@@ -101,17 +101,19 @@ export component TopBar inherits Rectangle {
                         }
                     }
 
-                    Rectangle {
+                    search-flick := Flickable {
                         horizontal-stretch: 1;
                         min-width: 0px;
                         height: 38px;
-                        clip: true;
+                        interactive: search-input.preferred-width > self.width;
+                        content-width: max(self.width, search-input.preferred-width);
+                        content-height: self.height;
 
                         if State.view-search == "" : Text {
                             x: 0px;
                             y: 0px;
-                            width: 100%;
-                            height: parent.height;
+                            width: search-flick.width;
+                            height: search-flick.height;
                             text: State.view == "Settings" ? "Search settings…" : "Search songs, artists, albums, playlists…";
                             color: Palette.muted-2;
                             font-size: 13px;
@@ -122,15 +124,29 @@ export component TopBar inherits Rectangle {
                         search-input := TextInput {
                             x: 0px;
                             y: 0px;
-                            width: 100%;
-                            height: parent.height;
+                            width: max(search-flick.width, self.preferred-width);
+                            height: search-flick.height;
                             text <=> State.view-search;
                             color: Palette.text;
                             font-size: 13px;
                             single-line: true;
                             vertical-alignment: center;
-                            edited => { Actions.search-input(self.text); }
+                            edited => {
+                                if (self.preferred-width <= search-flick.width) {
+                                    search-flick.content-x = 0px;
+                                } else if (search-flick.content-x < search-flick.width - self.preferred-width) {
+                                    search-flick.content-x = search-flick.width - self.preferred-width;
+                                }
+                                Actions.search-input(self.text);
+                            }
                             accepted => { if (State.view != "Settings") { Actions.save-recent-search(self.text); } }
+                            cursor-position-changed(cpos) => {
+                                if (cpos.x + search-flick.content-x < 4px) {
+                                    search-flick.content-x = min(0px, max(search-flick.width - self.width, -cpos.x + 4px));
+                                } else if (cpos.x + search-flick.content-x > search-flick.width - 6px) {
+                                    search-flick.content-x = min(0px, max(search-flick.width - self.width, search-flick.width - cpos.x - 6px));
+                                }
+                            }
                         }
                     }
 

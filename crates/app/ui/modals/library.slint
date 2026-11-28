@@ -1,101 +1,347 @@
 import { State, Actions } from "../state.slint";
-import { Palette, ActionBtn, CustomSelect, CustomToggle } from "../widgets.slint";
+import { Palette, IcBtn, ActionBtn, CustomSelect, CustomToggle } from "../widgets.slint";
 import { ScrollView } from "std-widgets.slint";
 import { ModalInput, ModalFooterBar } from "common.slint";
+
+component ExtensionRow inherits Rectangle {
+    in property <string> extension;
+    in property <string> kind;
+    in property <bool> enabled;
+
+    min-height: 44px;
+    HorizontalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 12px;
+        alignment: center;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 2px;
+            alignment: center;
+            Text {
+                text: root.extension;
+                color: Palette.text;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            Text {
+                text: root.enabled ? "\{root.kind} format · included in scans" : "\{root.kind} format · excluded from scans";
+                color: Palette.muted;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            CustomToggle {
+                checked: root.enabled;
+                toggled(v) => { Actions.set-extension-enabled(root.extension, v); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            IcBtn {
+                icon: @image-url("../../assets/icons/close.svg");
+                icon-size: 11px;
+                width: 28px;
+                height: 28px;
+                tint: Palette.muted-2;
+                hover-tint: #ff5b74;
+                tooltip: "Disable or remove format";
+                clicked => { Actions.remove-extension(root.extension); }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Palette.border-soft;
+    }
+}
+
+export component FolderRootsPanel inherits VerticalLayout {
+    spacing: 10px;
+
+    VerticalLayout {
+        spacing: 0px;
+        for rootEntry in State.folder-roots : Rectangle {
+            min-height: 54px;
+            background: transparent;
+
+            HorizontalLayout {
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 14px;
+                alignment: center;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    Text {
+                        text: rootEntry.is-available
+                            ? "\{rootEntry.name} · Available"
+                            : "\{rootEntry.name} · Unavailable";
+                        color: rootEntry.is-available ? Palette.text : Palette.muted;
+                        font-size: 12px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: rootEntry.is-available
+                            ? "\{rootEntry.path} · \{rootEntry.track-count} tracks"
+                            : "\{rootEntry.path} · \{rootEntry.track-count} tracks · Reconnect this drive, then rescan.";
+                        color: rootEntry.is-available ? Palette.muted : #ff5b74;
+                        font-size: 10px;
+                        overflow: elide;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    ActionBtn {
+                        label: "Remove";
+                        clicked => { Actions.confirm-remove-root(rootEntry.path); }
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Palette.border;
+            }
+        }
+
+        if State.folder-roots.length == 0 : Rectangle {
+            height: 64px;
+            Text {
+                text: "No music folders added yet.";
+                color: Palette.muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        ActionBtn {
+            label: "Add folder…";
+            primary: true;
+            clicked => { Actions.pick-library-root(); }
+        }
+        ActionBtn {
+            label: "Rescan library";
+            clicked => { Actions.scan-library(); }
+        }
+    }
+}
+
+export component ExclusionsPanel inherits VerticalLayout {
+    spacing: 14px;
+
+    Text {
+        text: "Toggle formats individually or use Select all. Changes take effect immediately: newly enabled formats trigger a scan, and disabled formats are removed from the library and cache.";
+        color: Palette.muted;
+        font-size: 11px;
+        wrap: word-wrap;
+    }
+
+    // Audio formats section
+    Rectangle {
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Palette.border;
+        background: Palette.panel-2;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            HorizontalLayout {
+                height: 30px;
+                spacing: 10px;
+                Text {
+                    text: "Audio formats (\{State.exclusion-audio-extensions.length})";
+                    color: Palette.text;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "Select all";
+                    color: Palette.muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    CustomToggle {
+                        checked: State.exclusion-audio-all-enabled;
+                        toggled(v) => { Actions.set-extension-kind-all("Audio", v); }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Palette.border; }
+            for ext in State.exclusion-audio-extensions : ExtensionRow {
+                extension: ext.extension;
+                kind: ext.kind;
+                enabled: ext.enabled;
+            }
+        }
+    }
+
+    // Video formats section
+    Rectangle {
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Palette.border;
+        background: Palette.panel-2;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            HorizontalLayout {
+                height: 30px;
+                spacing: 10px;
+                Text {
+                    text: "Video formats (\{State.exclusion-video-extensions.length})";
+                    color: Palette.text;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "Select all";
+                    color: Palette.muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    CustomToggle {
+                        checked: State.exclusion-video-all-enabled;
+                        toggled(v) => { Actions.set-extension-kind-all("Video", v); }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Palette.border; }
+            for ext in State.exclusion-video-extensions : ExtensionRow {
+                extension: ext.extension;
+                kind: ext.kind;
+                enabled: ext.enabled;
+            }
+        }
+    }
+
+    // Add custom extension row
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        ModalInput {
+            horizontal-stretch: 1;
+            height: 34px;
+            placeholder: ".opus or .mkv";
+            text <=> State.exclusion-new-extension;
+            accepted(_) => { Actions.add-extension(); }
+        }
+        CustomSelect {
+            width: 110px;
+            height: 34px;
+            options: ["Audio", "Video"];
+            current-value: State.exclusion-new-kind;
+            selected(value) => { State.exclusion-new-kind = value; }
+        }
+        ActionBtn {
+            label: "Add format";
+            primary: true;
+            clicked => { Actions.add-extension(); }
+        }
+    }
+
+    // Ignored folders section
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: "Ignored folders";
+            color: Palette.text;
+            font-size: 12px;
+            font-weight: 700;
+        }
+        Text {
+            text: "Windows and common cache locations are skipped automatically. Adding an ignored folder removes its indexed items immediately.";
+            color: Palette.muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+
+        VerticalLayout {
+            spacing: 0px;
+            for dir in State.ignored-directories : Rectangle {
+                min-height: 44px;
+                HorizontalLayout {
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 12px;
+                    alignment: center;
+                    Text {
+                        text: dir;
+                        color: Palette.text-subtle;
+                        font-size: 11px;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ActionBtn {
+                            label: "Remove";
+                            clicked => { Actions.remove-ignored-directory(dir); }
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Palette.border;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-top: 4px;
+            alignment: start;
+            ActionBtn {
+                label: "Add ignored folder…";
+                clicked => { Actions.pick-ignored-directory(); }
+            }
+        }
+    }
+}
 
 export component FoldersModal inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        // Body
-        VerticalLayout {
+        folders-sv := ScrollView {
             vertical-stretch: 1;
-            padding-left: 14px;
-            padding-right: 14px;
-            padding-top: 14px;
-            padding-bottom: 14px;
-            spacing: 12px;
-
-            ScrollView {
-                vertical-stretch: 1;
-                VerticalLayout {
-                    spacing: 0px;
-                    for rootEntry in State.folder-roots : Rectangle {
-                        min-height: 54px;
-                        background: transparent;
-
-                        HorizontalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 14px;
-                            alignment: center;
-
-                            VerticalLayout {
-                                alignment: center;
-                                spacing: 3px;
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                Text {
-                                    text: rootEntry.is-available
-                                        ? "\{rootEntry.name} · Available"
-                                        : "\{rootEntry.name} · Unavailable";
-                                    color: rootEntry.is-available ? Palette.text : Palette.muted;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: rootEntry.is-available
-                                        ? "\{rootEntry.path} · \{rootEntry.track-count} tracks"
-                                        : "\{rootEntry.path} · \{rootEntry.track-count} tracks · Reconnect this drive, then rescan the library.";
-                                    color: rootEntry.is-available ? Palette.muted : #ff5b74;
-                                    font-size: 10px;
-                                    overflow: elide;
-                                }
-                            }
-
-                            VerticalLayout {
-                                alignment: center;
-                                ActionBtn {
-                                    label: "Remove";
-                                    clicked => { Actions.confirm-remove-root(rootEntry.path); }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            y: parent.height - 1px;
-                            width: parent.width;
-                            height: 1px;
-                            background: Palette.border;
-                        }
-                    }
-
-                    if State.folder-roots.length == 0 : Rectangle {
-                        height: 80px;
-                        Text {
-                            text: "No music folders added yet.";
-                            color: Palette.muted;
-                            font-size: 12px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-            }
-
-            // `.toolbar.modal-action-row`
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                ActionBtn {
-                    label: "Add folder…";
-                    clicked => { Actions.pick-library-root(); }
-                }
-                ActionBtn {
-                    label: "Rescan library";
-                    clicked => { Actions.scan-library(); }
-                }
+            content-width: self.visible-width;
+            VerticalLayout {
+                width: folders-sv.visible-width;
+                padding: 18px;
+                FolderRootsPanel { }
             }
         }
 
@@ -103,6 +349,7 @@ export component FoldersModal inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             ActionBtn {
                 label: "Close";
+                primary: true;
                 clicked => { Actions.close-modal(); }
             }
         }
@@ -113,156 +360,13 @@ export component ExclusionsModal inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        ScrollView {
+        excl-sv := ScrollView {
             vertical-stretch: 1;
+            content-width: self.visible-width;
             VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 10px;
-
-                Text {
-                    text: "File extensions";
-                    color: Palette.text;
-                    font-size: 12px;
-                    font-weight: 700;
-                }
-                Text {
-                    text: "Audio types are included by default. Video types are off until enabled. Enabled video files open in a separate Music Player window and use the media engine already included with the app; playback still depends on the file’s codec.";
-                    color: Palette.muted;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                }
-
-                VerticalLayout {
-                    spacing: 0px;
-                    for ext in State.exclusion-extensions : Rectangle {
-                        min-height: 46px;
-                        HorizontalLayout {
-                            padding-top: 6px;
-                            padding-bottom: 6px;
-                            spacing: 12px;
-                            alignment: center;
-
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 2px;
-                                alignment: center;
-                                Text {
-                                    text: ext.extension;
-                                    color: Palette.text;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                }
-                                Text {
-                                    text: ext.enabled ? "\{ext.kind} file · included in scans" : "\{ext.kind} file · excluded from scans";
-                                    color: Palette.muted;
-                                    font-size: 10px;
-                                }
-                            }
-
-                            VerticalLayout {
-                                alignment: center;
-                                CustomToggle {
-                                    checked: ext.enabled;
-                                    toggled(v) => { Actions.set-extension-enabled(ext.extension, v); }
-                                }
-                            }
-                        }
-                        Rectangle {
-                            y: parent.height - 1px;
-                            width: parent.width;
-                            height: 1px;
-                            background: Palette.border;
-                        }
-                    }
-                }
-
-                // Inline add-extension control row matching WebUI `.field` + `.select` + `.action`
-                HorizontalLayout {
-                    padding-top: 4px;
-                    padding-bottom: 6px;
-                    spacing: 8px;
-                    alignment: start;
-
-                    ModalInput {
-                        width: 130px;
-                        height: 34px;
-                        placeholder: ".mkv";
-                        text <=> State.exclusion-new-extension;
-                        accepted(_) => { Actions.add-extension(); }
-                    }
-                    CustomSelect {
-                        width: 110px;
-                        height: 34px;
-                        options: ["Audio", "Video"];
-                        current-value: State.exclusion-new-kind;
-                        selected(value) => { State.exclusion-new-kind = value; }
-                    }
-                    ActionBtn {
-                        label: "Add and enable";
-                        clicked => { Actions.add-extension(); }
-                    }
-                }
-
-                Rectangle { height: 4px; }
-
-                Text {
-                    text: "Folders";
-                    color: Palette.text;
-                    font-size: 12px;
-                    font-weight: 700;
-                }
-                Text {
-                    text: "Windows and common app/cache locations are skipped automatically. Excluding a folder also excludes its subfolders.";
-                    color: Palette.muted;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                }
-
-                VerticalLayout {
-                    spacing: 0px;
-                    for dir in State.ignored-directories : Rectangle {
-                        min-height: 46px;
-                        HorizontalLayout {
-                            padding-top: 6px;
-                            padding-bottom: 6px;
-                            spacing: 12px;
-                            alignment: center;
-                            Text {
-                                text: dir;
-                                color: Palette.muted;
-                                font-size: 11px;
-                                horizontal-stretch: 1;
-                                overflow: elide;
-                                vertical-alignment: center;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                ActionBtn {
-                                    label: "Remove";
-                                    clicked => { Actions.remove-ignored-directory(dir); }
-                                }
-                            }
-                        }
-                        Rectangle {
-                            y: parent.height - 1px;
-                            width: parent.width;
-                            height: 1px;
-                            background: Palette.border;
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    padding-top: 4px;
-                    alignment: start;
-                    ActionBtn {
-                        label: "Add ignored folder…";
-                        clicked => { Actions.pick-ignored-directory(); }
-                    }
-                }
+                width: excl-sv.visible-width;
+                padding: 18px;
+                ExclusionsPanel { }
             }
         }
 
@@ -270,6 +374,7 @@ export component ExclusionsModal inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             ActionBtn {
                 label: "Close";
+                primary: true;
                 clicked => { Actions.close-modal(); }
             }
         }
@@ -280,13 +385,12 @@ export component LocationsModal inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        ScrollView {
+        loc-sv := ScrollView {
             vertical-stretch: 1;
+            content-width: self.visible-width;
             VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 10px;
-                padding-bottom: 10px;
+                width: loc-sv.visible-width;
+                padding: 18px;
                 spacing: 0px;
 
                 for location in State.duplicate-locations : Rectangle {
@@ -301,6 +405,7 @@ export component LocationsModal inherits Rectangle {
                             color: Palette.text-subtle;
                             font-size: 11px;
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             wrap: word-wrap;
                             vertical-alignment: center;
                         }
@@ -326,6 +431,7 @@ export component LocationsModal inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             ActionBtn {
                 label: "Close";
+                primary: true;
                 clicked => { Actions.close-modal(); }
             }
         }

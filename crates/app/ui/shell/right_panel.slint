@@ -144,7 +144,8 @@ component PanelTab inherits Rectangle {
 export component RightPanel inherits Rectangle {
     width: State.right-panel-open ? State.right-panel-width * 1px : 0px;
     background: Palette.surface;
-    animate background { duration: 350ms; easing: ease-in-out; }
+    animate width { duration: Palette.motion-nav; easing: ease-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
     clip: true;
 
     // 1px left border matching original CSS
@@ -328,11 +329,11 @@ export component RightPanel inherits Rectangle {
                                 width: more-text.preferred-width + 12px;
                                 height: 20px;
                                 border-radius: 4px;
-                                background: more-area.has-hover ? #ffffff14 : transparent;
+                                background: more-area.has-hover ? Palette.overlay : transparent;
                                 animate background { duration: 120ms; }
                                 more-text := Text {
                                     text: "\{State.queue-panel-more-count} more in Queue";
-                                    color: more-area.has-hover ? #ffffff : Palette.muted;
+                                    color: more-area.has-hover ? Palette.text : Palette.muted;
                                     font-size: 10px;
                                     font-weight: 600;
                                     vertical-alignment: center;

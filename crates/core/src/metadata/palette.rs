@@ -202,33 +202,38 @@ pub fn extract_palette(image_path: &Path) -> ArtworkPalette {
     }
 }
 
-/// Extracts an adaptive v2 palette from `image_path` using CIE Lab K-Means++
-/// clustering, light/dark surface normalization, and WCAG 2.1 contrast-solved
-/// primary, secondary, and muted foreground tokens.
+/// Extracts an adaptive v2 palette from `image_path` matching the HTML adaptive
+/// sampler 1:1 (64x64 center-cropped downsample, CIE Lab K-Means++, light/dark
+/// surface normalization, and WCAG contrast-solved primary/secondary/muted tokens).
 pub fn extract_palette_v2(image_path: &Path) -> ArtworkPalette {
     let img = match image::open(image_path) {
         Ok(i) => i.to_rgba8(),
         Err(_) => return ArtworkPalette::default_dark(),
     };
-    let (width, height) = img.dimensions();
-    let theme = extract_adaptive_theme(img.as_raw(), width, height, &ThemeConfig::default());
+    let (w, h) = img.dimensions();
+    let side = w.min(h).max(1);
+    let ox = (w - side) / 2;
+    let oy = (h - side) / 2;
+    let cropped = image::imageops::crop_imm(&img, ox, oy, side, side).to_image();
+    let resized = image::imageops::resize(&cropped, 64, 64, image::imageops::FilterType::Triangle);
+    let theme = extract_adaptive_theme(resized.as_raw(), 64, 64, &ThemeConfig::default());
     let bg = theme.background;
 
     let (sidebar, panel, raised, hover, control) = if theme.is_light {
         (
-            shift_surface_lightness(bg, -0.035),
             shift_surface_lightness(bg, -0.045),
-            shift_surface_lightness(bg, -0.065),
-            shift_surface_lightness(bg, -0.095),
-            shift_surface_lightness(bg, -0.075),
+            shift_surface_lightness(bg, 0.045),
+            shift_surface_lightness(bg, -0.06),
+            shift_surface_lightness(bg, -0.105),
+            shift_surface_lightness(bg, -0.08),
         )
     } else {
         (
-            shift_surface_lightness(bg, -0.025),
-            shift_surface_lightness(bg, 0.030),
-            shift_surface_lightness(bg, 0.055),
+            shift_surface_lightness(bg, -0.03),
+            shift_surface_lightness(bg, 0.035),
+            shift_surface_lightness(bg, 0.06),
+            shift_surface_lightness(bg, 0.10),
             shift_surface_lightness(bg, 0.085),
-            shift_surface_lightness(bg, 0.105),
         )
     };
 
