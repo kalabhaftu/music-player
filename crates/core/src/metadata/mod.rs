@@ -1,3 +1,4 @@
+pub mod adaptive_theme;
 pub mod adapter;
 pub mod artwork;
 pub mod composite;
@@ -9,6 +10,10 @@ pub mod tag_reader;
 
 use std::path::PathBuf;
 
+pub use adaptive_theme::{
+    contrast_ratio, extract_adaptive_theme, relative_luminance, AdaptiveTheme, Cluster, Rgb,
+    ThemeConfig,
+};
 pub use adapter::MetadataAdapter;
 pub use composite::HybridMetadataEngine;
 pub use lofty_adapter::LoftyAdapter;
@@ -18,7 +23,7 @@ pub use artwork::{
     ARTWORK_OPERATIONS_IN_FLIGHT,
 };
 pub use dff::{dff_id3_payload, read_dff_duration_ms};
-pub use palette::{extract_palette, ArtworkPalette, RgbColor};
+pub use palette::{extract_palette, extract_palette_v2, ArtworkPalette, RgbColor};
 pub use tag_editor::{
     backup_directory_stats, clean_stale_temp_files, clear_backup_directory,
     prune_backup_directory_to_bytes, TagEditor,

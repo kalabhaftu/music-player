@@ -23,11 +23,12 @@ pub use lyrics::{format_lrc, has_sidecar, parse_lrc, plain_text, read_sidecar, w
 pub use log::LocalAppLog;
 pub use metadata::{
     artwork_cache_dir, backup_directory_stats, clean_stale_temp_files, clear_backup_directory,
-    custom_field_format, extract_palette, hash_artwork, inspect_file,
-    prune_backup_directory_to_bytes, read_tags, read_tags_in_cache, resolve_cached_artwork,
-    save_artwork_to_cache, tag_backups_dir, ArtworkOperationGuard, HybridMetadataEngine,
-    LoftyAdapter, MetadataAdapter, ADDITIONAL_STANDARD_FIELDS, ArtworkPalette, ExtractedTags,
-    RgbColor, TagEditor, TrackDetails,
+    contrast_ratio, custom_field_format, extract_adaptive_theme, extract_palette,
+    extract_palette_v2, hash_artwork, inspect_file, prune_backup_directory_to_bytes, read_tags,
+    read_tags_in_cache, relative_luminance, resolve_cached_artwork, save_artwork_to_cache,
+    tag_backups_dir, AdaptiveTheme, ArtworkOperationGuard, ArtworkPalette, Cluster, ExtractedTags,
+    HybridMetadataEngine, LoftyAdapter, MetadataAdapter, Rgb, RgbColor, TagEditor, ThemeConfig,
+    TrackDetails, ADDITIONAL_STANDARD_FIELDS,
 };
 
 /// Strips Windows verbatim path prefixes (`\\?\` and `\\?\UNC\`) and trims

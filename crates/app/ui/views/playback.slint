@@ -407,8 +407,8 @@ export component AudioView inherits Rectangle {
                             minimum: 0.0;
                             maximum: 100.0;
                             value: State.volume;
-                            fill-color: State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1);
-                            track-color: State.artwork-palette ? #ffffff38 : (State.light-theme ? #c7cec6 : #2e332f);
+                            fill-color: State.artwork-palette-v2 ? Palette.text : (State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1));
+                            track-color: State.artwork-palette-v2 ? Palette.text.with-alpha(0.22) : (State.artwork-palette ? #ffffff38 : (State.light-theme ? #c7cec6 : #2e332f));
                             scroll-step: 4.0;
                             changed(val) => { Actions.volume-changed(round(val)); }
                         }
@@ -434,8 +434,8 @@ export component AudioView inherits Rectangle {
                         minimum: 0.0;
                         maximum: 100.0;
                         value: State.volume;
-                        fill-color: State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1);
-                        track-color: State.artwork-palette ? #ffffff38 : (State.light-theme ? #c7cec6 : #2e332f);
+                        fill-color: State.artwork-palette-v2 ? Palette.text : (State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1));
+                        track-color: State.artwork-palette-v2 ? Palette.text.with-alpha(0.22) : (State.artwork-palette ? #ffffff38 : (State.light-theme ? #c7cec6 : #2e332f));
                         scroll-step: 4.0;
                         changed(val) => { Actions.volume-changed(round(val)); }
                     }

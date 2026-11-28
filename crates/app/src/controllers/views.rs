@@ -17,16 +17,27 @@ impl App {
             .settings
             .raw(k::ACCENT_MODE)
             .unwrap_or_else(|| "Artwork".into());
-        let manual = self.settings.bool_or(k::ACCENT_MANUAL, false);
+        let is_v2 = accent_mode == "ArtworkV2";
+        let immersive_v2_style = self
+            .settings
+            .raw(k::IMMERSIVE_V2_STYLE)
+            .unwrap_or_else(|| "Adaptive".into());
+        let manual = !is_v2 && self.settings.bool_or(k::ACCENT_MANUAL, false);
         let manual_hex = self
             .settings
             .raw(k::ACCENT_COLOR)
             .unwrap_or_else(|| "#b7ff2d".into());
-        let artwork_palette = if accent_mode == "Artwork" {
+        let artwork_palette = if accent_mode == "Artwork" || is_v2 {
             self.current
                 .as_ref()
                 .and_then(|track| track.artwork_path.as_deref())
-                .and_then(|path| crate::native_io::extract_artwork_palette(Path::new(path)))
+                .and_then(|path| {
+                    if is_v2 {
+                        crate::native_io::extract_artwork_palette_v2(Path::new(path))
+                    } else {
+                        crate::native_io::extract_artwork_palette(Path::new(path))
+                    }
+                })
         } else {
             None
         };
@@ -43,6 +54,7 @@ impl App {
         state.set_theme(ss(theme));
         state.set_light_theme(light);
         state.set_accent_mode(ss(&accent_mode));
+        state.set_immersive_v2_style(ss(&immersive_v2_style));
         state.set_accent_manual_enabled(manual);
         state.set_accent_manual(parse_hex_color(
             &self
@@ -51,6 +63,7 @@ impl App {
                 .unwrap_or_else(|| "#b7ff2d".into()),
         ));
         state.set_artwork_palette(artwork_palette.is_some());
+        state.set_artwork_palette_v2(is_v2 && artwork_palette.is_some());
         if let Some(palette) = &artwork_palette {
             state.set_art_background(parse_hex_color(&palette.background.hex()));
             state.set_art_sidebar(parse_hex_color(&palette.sidebar.hex()));
@@ -59,6 +72,12 @@ impl App {
             state.set_art_raised(parse_hex_color(&palette.raised.hex()));
             state.set_art_hover(parse_hex_color(&palette.hover.hex()));
             state.set_art_control(parse_hex_color(&palette.control.hex()));
+            state.set_art_text(parse_hex_color(&palette.text_primary.hex()));
+            state.set_art_text_secondary(parse_hex_color(&palette.text_secondary.hex()));
+            state.set_art_text_muted(parse_hex_color(&palette.text_muted.hex()));
+            state.set_art_is_light(is_v2 && palette.is_light);
+        } else {
+            state.set_art_is_light(false);
         }
         state.set_accent(parse_hex_color(&accent_hex));
         state.set_accent_ink(contrasting_ink(&accent_hex));
@@ -71,14 +90,30 @@ impl App {
         };
         state.set_accent_preset_name(ss(accent_preset));
 
-        let custom_caption = if self.ui.global::<State>().get_immersive_player_open() {
-            Some((0x10, 0x11, 0x0f))
-        } else if accent_mode == "Artwork" {
+        let immersive_open = self.ui.global::<State>().get_immersive_player_open();
+        let custom_caption = if immersive_open {
+            if is_v2 && immersive_v2_style == "Adaptive" {
+                artwork_palette
+                    .as_ref()
+                    .map(|p| (p.background.r, p.background.g, p.background.b))
+                    .or(Some((0x10, 0x11, 0x0f)))
+            } else {
+                Some((0x10, 0x11, 0x0f))
+            }
+        } else if accent_mode == "Artwork" || is_v2 {
             artwork_palette
                 .as_ref()
                 .map(|p| (p.sidebar.r, p.sidebar.g, p.sidebar.b))
         } else {
             None
+        };
+        let effective_light = if is_v2 {
+            artwork_palette
+                .as_ref()
+                .map(|p| p.is_light)
+                .unwrap_or(light)
+        } else {
+            light
         };
         let hwnd = self
             .ui
@@ -91,7 +126,7 @@ impl App {
                 _ => None,
             });
         if let Some(hwnd) = hwnd {
-            self.sync_titlebar_theme(hwnd, light, custom_caption);
+            self.sync_titlebar_theme(hwnd, effective_light, custom_caption);
         }
     }
 

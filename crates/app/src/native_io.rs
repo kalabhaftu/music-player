@@ -716,30 +716,46 @@ pub fn load_blurred_backdrop(path: &Path) -> Option<slint::Image> {
 
 pub use music_player_core::ArtworkPalette;
 
-static PALETTE_CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, ArtworkPalette>>> =
-    std::sync::OnceLock::new();
+static PALETTE_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<(PathBuf, bool), ArtworkPalette>>,
+> = std::sync::OnceLock::new();
 
-/// Extracts an artwork color palette for the given image path. Results are
-/// cached because the title bar/sidebar palette is recomputed on every track
-/// change and view refresh.
-pub fn extract_artwork_palette(path: &Path) -> Option<ArtworkPalette> {
+fn extract_artwork_palette_with_mode(path: &Path, v2: bool) -> Option<ArtworkPalette> {
     if !path.is_file() {
         return None;
     }
+    let key = (path.to_path_buf(), v2);
     let cache = PALETTE_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some(palette) = guard.get(path) {
+        if let Some(palette) = guard.get(&key) {
             return Some(palette.clone());
         }
     }
-    let palette = music_player_core::extract_palette(path);
+    let palette = if v2 {
+        music_player_core::extract_palette_v2(path)
+    } else {
+        music_player_core::extract_palette(path)
+    };
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 128 {
+        if guard.len() >= 256 {
             guard.clear();
         }
-        guard.insert(path.to_path_buf(), palette.clone());
+        guard.insert(key, palette.clone());
     }
     Some(palette)
+}
+
+/// Extracts an artwork color palette (v1) for the given image path. Results are
+/// cached because the title bar/sidebar palette is recomputed on every track
+/// change and view refresh.
+pub fn extract_artwork_palette(path: &Path) -> Option<ArtworkPalette> {
+    extract_artwork_palette_with_mode(path, false)
+}
+
+/// Extracts an adaptive v2 artwork palette (CIE Lab K-Means++ with WCAG 2.1
+/// contrast-solved text tokens) for the given image path.
+pub fn extract_artwork_palette_v2(path: &Path) -> Option<ArtworkPalette> {
+    extract_artwork_palette_with_mode(path, true)
 }
 
 /// Pre-computes both the dominant palette and blurred backdrop into memory caches
@@ -749,6 +765,7 @@ pub fn prewarm_artwork_assets(path: &Path) {
         return;
     }
     let _ = extract_artwork_palette(path);
+    let _ = extract_artwork_palette_v2(path);
     let _ = load_blurred_backdrop(path);
 }
 

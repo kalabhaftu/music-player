@@ -287,8 +287,8 @@ component SettingRangeRow inherits Rectangle {
                     minimum: root.minimum;
                     maximum: root.maximum;
                     value: root.value;
-                    fill-color: slider.hovered ? State.accent : (State.light-theme && !State.artwork-palette ? Palette.text-subtle : #e2e6e1);
-                    track-color: State.light-theme && !State.artwork-palette ? #00000024 : #ffffff24;
+                    fill-color: slider.hovered ? State.accent : (Palette.is-light ? Palette.text-subtle : #e2e6e1);
+                    track-color: Palette.is-light ? #00000024 : #ffffff24;
                     changed(v) => {
                         if root.enabled {
                             root.value = round(v);
@@ -720,28 +720,46 @@ export component SettingsView inherits Rectangle {
                         }
                         row-accent := SettingComboRow {
                             label: "Accent style";
-                            description: "Keep the Music Player lime or let album artwork color the whole interface.";
-                            keywords: "color colour artwork theme palette";
+                            description: "Keep the Music Player lime or let album artwork color the interface (v2 also adapts text with WCAG contrast).";
+                            keywords: "color colour artwork theme palette v2 adaptive";
                             search-query: root.search-query;
-                            options: ["Lime", "Album artwork"];
-                            value: State.accent-mode == "Native" ? "Lime" : "Album artwork";
-                            changed(value) => { Actions.set-setting("accent-mode", value == "Lime" ? "Native" : "Artwork"); }
+                            options: ["Lime", "Album artwork", "Album artwork v2"];
+                            value: State.accent-mode == "Native" ? "Lime" : (State.accent-mode == "ArtworkV2" ? "Album artwork v2" : "Album artwork");
+                            changed(value) => {
+                                Actions.set-setting("accent-mode", value == "Lime" ? "Native" : (value == "Album artwork v2" ? "ArtworkV2" : "Artwork"));
+                            }
+                        }
+                        if State.accent-mode == "ArtworkV2" : SettingComboRow {
+                            label: "Immersive player style";
+                            description: "Use adaptive v2 solid colors or keep the blurred album artwork backdrop.";
+                            keywords: "immersive background blurred adaptive v2";
+                            search-query: root.search-query;
+                            options: ["Adaptive colors", "Blurred artwork"];
+                            value: State.immersive-v2-style == "Blurred" ? "Blurred artwork" : "Adaptive colors";
+                            changed(value) => {
+                                Actions.set-setting("immersive-v2-style", value == "Blurred artwork" ? "Blurred" : "Adaptive");
+                            }
                         }
                         row-custom-accent := SettingSwitchRow {
                             label: "Use a custom accent";
-                            description: "Choose a color for active controls.";
+                            description: State.accent-mode == "ArtworkV2" ? "Disabled while Album artwork v2 is active." : "Choose a color for active controls.";
                             keywords: "color colour theme highlight";
                             search-query: root.search-query;
                             checked: State.accent-manual-enabled;
-                            toggled(value) => { Actions.set-setting("accent-manual", value ? "true" : "false"); }
+                            opacity: State.accent-mode == "ArtworkV2" ? 0.42 : (root.search-query == "" || self.is-match ? 1.0 : 0.45);
+                            toggled(value) => {
+                                if (State.accent-mode != "ArtworkV2") {
+                                    Actions.set-setting("accent-manual", value ? "true" : "false");
+                                }
+                            }
                         }
                         row-accent-color := SettingColorRow {
                             label: "Custom accent color";
-                            description: "Applied to controls when enabled; artwork still colors the interface.";
+                            description: State.accent-mode == "ArtworkV2" ? "Unavailable with Album artwork v2." : "Applied to controls when enabled; artwork still colors the interface.";
                             keywords: "colour swatch palette";
                             search-query: root.search-query;
                             swatch: State.accent-manual;
-                            enabled: State.accent-manual-enabled;
+                            enabled: State.accent-manual-enabled && State.accent-mode != "ArtworkV2";
                             setting: "accent-color";
                         }
                         row-sel-mode := SettingComboRow {
@@ -797,12 +815,12 @@ export component SettingsView inherits Rectangle {
                             background: self.is-match ? State.accent.with-alpha(0.11) : transparent;
                             border-width: self.is-match ? 1.5px : 0px;
                             border-color: self.is-match ? State.accent : transparent;
-                            opacity: root.search-query == "" || self.is-match ? 1.0 : 0.45;
+                            opacity: State.accent-mode == "ArtworkV2" ? 0.42 : (root.search-query == "" || self.is-match ? 1.0 : 0.45);
                             HorizontalLayout {
                                 padding-left: row-presets.is-match ? 12px : 0px;
                                 padding-right: row-presets.is-match ? 8px : 0px;
                                 spacing: 18px;
-                                SettingRow { label: "Accent presets"; description: "Quick choices for the custom accent."; highlighted: row-presets.is-match; horizontal-stretch: 1; }
+                                SettingRow { label: "Accent presets"; description: State.accent-mode == "ArtworkV2" ? "Unavailable with Album artwork v2." : "Quick choices for the custom accent."; highlighted: row-presets.is-match; horizontal-stretch: 1; }
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 0;
@@ -816,7 +834,10 @@ export component SettingsView inherits Rectangle {
                                             border-width: State.accent-preset-name == preset ? 2px : 0px;
                                             border-color: #ffffff;
                                             background: preset == "Sky" ? #59d7ff : (preset == "Violet" ? #a878ff : (preset == "Rose" ? #ff6e91 : (preset == "Amber" ? #ffb04a : #b7ff2d)));
-                                            TouchArea { clicked => { Actions.set-accent-preset(preset); } }
+                                            TouchArea {
+                                                enabled: State.accent-mode != "ArtworkV2";
+                                                clicked => { Actions.set-accent-preset(preset); }
+                                            }
                                         }
                                     }
                                 }

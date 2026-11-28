@@ -10,6 +10,7 @@ pub mod keys {
     // Web-editable keys (web name -> store key is 1:1 below).
     pub const THEME: &str = "theme";
     pub const ACCENT_MODE: &str = "accent-mode";
+    pub const IMMERSIVE_V2_STYLE: &str = "immersive-v2-style";
     pub const ACCENT_MANUAL: &str = "accent-manual";
     pub const ACCENT_COLOR: &str = "accent-color";
     pub const SELECTION_COLOR_MODE: &str = "selection-color-mode";
@@ -216,11 +217,19 @@ impl PlayerSettings {
             }
             "accentMode" => {
                 let v = value.as_str().unwrap_or("Artwork");
-                if !matches!(v, "Native" | "Artwork") {
+                if !matches!(v, "Native" | "Artwork" | "ArtworkV2") {
                     return Err(format!("The setting '{}' is invalid.", name));
                 }
                 self.set_raw(keys::ACCENT_MODE, v);
                 keys::ACCENT_MODE
+            }
+            "immersiveV2Style" => {
+                let v = value.as_str().unwrap_or("Adaptive");
+                if !matches!(v, "Adaptive" | "Blurred") {
+                    return Err(format!("The setting '{}' is invalid.", name));
+                }
+                self.set_raw(keys::IMMERSIVE_V2_STYLE, v);
+                keys::IMMERSIVE_V2_STYLE
             }
             "accentManual" | "transparentWindow" | "hideDuplicates" | "autoplaySimilar"
             | "autoOpenPanel" | "autoLoadLyrics" | "seekFromLyrics" | "showArtwork"
@@ -408,6 +417,7 @@ impl PlayerSettings {
                 "appearance" => {
                     self.set_raw(keys::THEME, "System");
                     self.set_raw(keys::ACCENT_MODE, "Artwork");
+                    self.set_raw(keys::IMMERSIVE_V2_STYLE, "Adaptive");
                     self.set_raw(keys::ACCENT_MANUAL, "false");
                     self.set_raw(keys::ACCENT_COLOR, keys::DEFAULT_ACCENT);
                     self.set_raw(keys::SELECTION_COLOR_MODE, "Theme");

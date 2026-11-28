@@ -94,6 +94,8 @@ export global State {
     in property <color> accent-ink: #101210;
     in property <bool> light-theme: false;
     in property <bool> artwork-palette: false;
+    in property <bool> artwork-palette-v2: false;
+    in property <bool> art-is-light: false;
     in property <color> art-background: #070807;
     in property <color> art-sidebar: #090a09;
     in property <color> art-main: #090a09;
@@ -101,6 +103,9 @@ export global State {
     in property <color> art-raised: #171917;
     in property <color> art-hover: #212421;
     in property <color> art-control: #242724;
+    in property <color> art-text: #f7f6f2;
+    in property <color> art-text-secondary: #e0dfd8;
+    in property <color> art-text-muted: #aaa9a2;
 
     // ---- Detail hero ----
     in property <string> hero-subtitle: "";
@@ -221,6 +226,7 @@ export global State {
     // ---- Settings (subset bound to switches) ----
     in-out property <string> theme: "Dark";
     in-out property <string> accent-mode: "Artwork";
+    in-out property <string> immersive-v2-style: "Adaptive";
     in-out property <color> accent-manual: #b7ff2d;
     in-out property <bool> accent-manual-enabled: false;
     in-out property <bool> tools-menu-open: false;

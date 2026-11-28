@@ -51,7 +51,7 @@ export component PlayerBar inherits Rectangle {
                 width: State.window-width <= 650 ? 34px : 36px;
                 height: State.window-width <= 650 ? 34px : 36px;
                 border-radius: self.width / 2;
-                background: play-area.has-hover ? (State.light-theme ? Palette.text-subtle : #ffffff) : (State.light-theme ? Palette.text : #f4f6f3);
+                background: play-area.has-hover ? (Palette.is-light || State.artwork-palette-v2 ? Palette.text-subtle : #ffffff) : (Palette.is-light || State.artwork-palette-v2 ? Palette.text : #f4f6f3);
                 animate background { duration: 100ms; }
                 play-area := TouchArea {
                     clicked => { Actions.toggle-play(); }
@@ -62,7 +62,7 @@ export component PlayerBar inherits Rectangle {
                     height: 17px;
                     x: (parent.width - self.width) / 2 + (State.is-playing ? 0px : 1px);
                     y: (parent.height - self.height) / 2;
-                    colorize: #0a0b0a;
+                    colorize: State.artwork-palette-v2 || Palette.is-light ? Palette.canvas : #0a0b0a;
                 }
                 DelayedTooltip {
                     text: State.is-playing ? "Pause (Space)" : "Play (Space)";
@@ -184,8 +184,8 @@ export component PlayerBar inherits Rectangle {
                     minimum: 0.0;
                     maximum: 1.0;
                     value: State.progress;
-                    fill-color: State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1);
-                    track-color: State.artwork-palette ? #ffffff38 : (State.light-theme ? #00000024 : #ffffff24);
+                    fill-color: State.artwork-palette-v2 ? Palette.text : (State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1));
+                    track-color: State.artwork-palette-v2 ? Palette.text.with-alpha(0.22) : (State.artwork-palette ? #ffffff38 : (State.light-theme ? #00000024 : #ffffff24));
                     thumb-color: State.artwork-palette || State.light-theme ? Palette.text : #ffffff;
                     preview(val) => { Actions.preview-seek-fraction(val); }
                     finished(val) => { Actions.seek-fraction(val); }
@@ -419,8 +419,8 @@ export component PlayerBar inherits Rectangle {
                             minimum: 0.0;
                             maximum: 100.0;
                             value: State.volume;
-                            fill-color: State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1);
-                            track-color: State.artwork-palette ? #ffffff38 : (State.light-theme ? #00000024 : #ffffff24);
+                            fill-color: State.artwork-palette-v2 ? Palette.text : (State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1));
+                            track-color: State.artwork-palette-v2 ? Palette.text.with-alpha(0.22) : (State.artwork-palette ? #ffffff38 : (State.light-theme ? #00000024 : #ffffff24));
                             thumb-color: State.artwork-palette || State.light-theme ? Palette.text : #ffffff;
                             scrollable: true;
                             scroll-step: 4.0;

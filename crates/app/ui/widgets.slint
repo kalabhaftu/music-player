@@ -6,6 +6,7 @@ import { ListView, ScrollView } from "std-widgets.slint";
 
 // Gradient classes c1..c10 from the original components.css.
 export global Palette {
+    in property <bool> is-light: State.artwork-palette-v2 ? State.art-is-light : (State.light-theme && !State.artwork-palette);
     in property <float> background-opacity: State.transparent-window ? 1.0 - State.window-transparency * 0.01 : 1.0;
     in property <float> popup-opacity: State.transparent-window ? max(0.90, background-opacity) : 1.0;
     in property <color> canvas: (State.artwork-palette ? State.art-background : (State.light-theme ? #f0f2ef : #070807)).with-alpha(background-opacity);
@@ -25,21 +26,21 @@ export global Palette {
     in property <color> control: State.transparent-window
         ? (State.artwork-palette ? State.art-control.with-alpha(0.34) : (State.light-theme ? #0000000f : #ffffff12))
         : (State.artwork-palette ? State.art-control : (State.light-theme ? #dfe3de : #242724));
-    in property <color> text: State.artwork-palette ? #f7f6f2 : (State.light-theme ? #191d19 : #f7f8f6);
-    in property <color> text-strong: State.artwork-palette ? #f7f6f2 : (State.light-theme ? #191d19 : #f2f4f1);
-    in property <color> text-subtle: State.artwork-palette ? #e0dfd8 : (State.light-theme ? #343b34 : #cdd2cc);
-    in property <color> muted: State.artwork-palette ? #d1d0c9 : (State.light-theme ? #545c54 : #a0a79f);
-    in property <color> muted-2: State.artwork-palette ? #aaa9a2 : (State.light-theme ? #747c74 : #717970);
+    in property <color> text: State.artwork-palette-v2 ? State.art-text : (State.artwork-palette ? #f7f6f2 : (State.light-theme ? #191d19 : #f7f8f6));
+    in property <color> text-strong: State.artwork-palette-v2 ? State.art-text : (State.artwork-palette ? #f7f6f2 : (State.light-theme ? #191d19 : #f2f4f1));
+    in property <color> text-subtle: State.artwork-palette-v2 ? State.art-text-secondary : (State.artwork-palette ? #e0dfd8 : (State.light-theme ? #343b34 : #cdd2cc));
+    in property <color> muted: State.artwork-palette-v2 ? State.art-text-secondary : (State.artwork-palette ? #d1d0c9 : (State.light-theme ? #545c54 : #a0a79f));
+    in property <color> muted-2: State.artwork-palette-v2 ? State.art-text-muted : (State.artwork-palette ? #aaa9a2 : (State.light-theme ? #747c74 : #717970));
     in property <color> row-hover: State.transparent-window
         ? (State.artwork-palette ? State.art-hover.with-alpha(0.32) : (State.light-theme ? #0000000d : #ffffff10))
         : (State.artwork-palette ? State.art-hover : (State.light-theme ? #e5e8e4 : #131613));
-    in property <color> icon-muted: State.light-theme && !State.artwork-palette ? #727a72 : #939a93;
-    in property <color> disabled: State.light-theme && !State.artwork-palette ? #aab2aa : #3a403a;
-    in property <color> border: State.light-theme && !State.artwork-palette ? #1219121f : #ffffff14;
-    in property <color> border-soft: State.light-theme && !State.artwork-palette ? #12191214 : #ffffff0d;
-    in property <color> border-hover: State.light-theme && !State.artwork-palette ? #1219122b : #ffffff22;
-    in property <color> overlay: State.light-theme && !State.artwork-palette ? #0000000d : #ffffff12;
-    in property <color> overlay-strong: State.light-theme && !State.artwork-palette ? #00000018 : #ffffff1c;
+    in property <color> icon-muted: State.artwork-palette-v2 ? State.art-text-muted : (Palette.is-light ? #727a72 : #939a93);
+    in property <color> disabled: Palette.is-light ? #aab2aa : #3a403a;
+    in property <color> border: Palette.is-light ? #1219121f : #ffffff14;
+    in property <color> border-soft: Palette.is-light ? #12191214 : #ffffff0d;
+    in property <color> border-hover: Palette.is-light ? #1219122b : #ffffff22;
+    in property <color> overlay: Palette.is-light ? #0000000d : #ffffff12;
+    in property <color> overlay-strong: Palette.is-light ? #00000018 : #ffffff1c;
     in property <color> accent-ink: State.accent-ink;
     in property <color> selection: State.selection-color-mode == "Custom" ? State.selection-color-value : State.accent;
     in property <color> selection-ink: State.selection-color-mode == "Custom" ? State.selection-color-ink : State.accent-ink;
@@ -833,12 +834,12 @@ export component ActionBtn inherits Rectangle {
                 source: root.icon;
                 width: 16px;
                 height: 16px;
-                colorize: !root.enabled ? Palette.muted : (root.primary ? #0a0b0a : (root.danger ? #ff5b74 : (State.light-theme && !State.artwork-palette ? Palette.text : #ffffff)));
+                colorize: !root.enabled ? Palette.muted : (root.primary ? Palette.accent-ink : (root.danger ? #ff5b74 : (Palette.is-light ? Palette.text : #ffffff)));
             }
         }
         Text {
             text: root.label;
-            color: !root.enabled ? Palette.muted : (root.primary ? #0a0b0a : (root.danger ? #ff5b74 : (State.light-theme && !State.artwork-palette ? Palette.text : #ffffff)));
+            color: !root.enabled ? Palette.muted : (root.primary ? Palette.accent-ink : (root.danger ? #ff5b74 : (Palette.is-light ? Palette.text : #ffffff)));
             font-size: 11px;
             font-weight: 700;
             vertical-alignment: center;
@@ -1656,7 +1657,7 @@ export component HeroDetail inherits Rectangle {
     clip: true;
     background: State.transparent-window
         ? Palette.raised
-        : (State.light-theme && !State.artwork-palette ? Palette.panel : #0e100e);
+        : (Palette.is-light ? Palette.panel : #0e100e);
     animate background { duration: 400ms; easing: ease-in-out; }
 
     // Blurred artwork backdrop behind the hero card (like immersive player & WebUI)
@@ -1667,14 +1668,14 @@ export component HeroDetail inherits Rectangle {
         width: parent.width * 1.25;
         height: parent.height * 1.45;
         image-fit: ImageFit.cover;
-        opacity: State.light-theme && !State.artwork-palette ? 0.14 : 0.26;
+        opacity: Palette.is-light ? 0.14 : 0.26;
     }
     if !root.has-cover : Rectangle {
         width: 100%;
         height: 100%;
         background: State.transparent-window
             ? @linear-gradient(135deg, State.accent.with-alpha(0.16) 0%, transparent 65%)
-            : @linear-gradient(135deg, State.accent.with-alpha(0.24) 0%, (State.light-theme && !State.artwork-palette ? #e4e8e3 : #151815) 60%, (State.light-theme && !State.artwork-palette ? #dde2dc : #0e100e) 100%);
+            : @linear-gradient(135deg, State.accent.with-alpha(0.24) 0%, (Palette.is-light ? #e4e8e3 : #151815) 60%, (Palette.is-light ? #dde2dc : #0e100e) 100%);
     }
 
     // Gradient overlay to keep text fully legible and contrast crisp
@@ -1682,9 +1683,9 @@ export component HeroDetail inherits Rectangle {
         width: 100%;
         height: 100%;
         background: @linear-gradient(90deg,
-            (State.light-theme && !State.artwork-palette ? #ffffffea : #0e100ef2) 0%,
-            (State.light-theme && !State.artwork-palette ? #ffffffd0 : #0e100ec0) 50%,
-            (State.light-theme && !State.artwork-palette ? #ffffff98 : #0e100e70) 100%
+            (Palette.is-light ? #ffffffea : #0e100ef2) 0%,
+            (Palette.is-light ? #ffffffd0 : #0e100ec0) 50%,
+            (Palette.is-light ? #ffffff98 : #0e100e70) 100%
         );
     }
 

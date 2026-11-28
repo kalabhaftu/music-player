@@ -395,3 +395,115 @@ fn test_settings_crossfade_eq_and_lyrics_mode_persist_on_reopen() {
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
 }
+
+#[test]
+fn test_adaptive_theme_v2_monochrome_light_and_dark_contrast() {
+    use music_player_core::{contrast_ratio, extract_adaptive_theme, Rgb, ThemeConfig};
+
+    let cfg = ThemeConfig::default();
+
+    // 1. Monochrome grayscale buffer -> #2C2C2C fallback with >=7.0:1 primary contrast
+    let mut mono = vec![0u8; 64 * 64 * 4];
+    for px in mono.chunks_exact_mut(4) {
+        px[0] = 140;
+        px[1] = 140;
+        px[2] = 140;
+        px[3] = 255;
+    }
+    let mono_theme = extract_adaptive_theme(&mono, 64, 64, &cfg);
+    assert!(mono_theme.is_monochrome);
+    assert!(!mono_theme.is_light);
+    assert_eq!(mono_theme.background, Rgb::new(0x2C, 0x2C, 0x2C));
+    assert!(mono_theme.contrast_primary >= 7.0 - 0.05);
+    assert!(mono_theme.contrast_secondary >= 4.5 - 0.05);
+
+    // 2. Light pastel mint buffer with a vibrant coral accent patch
+    let mut pastel = vec![0u8; 64 * 64 * 4];
+    for (idx, px) in pastel.chunks_exact_mut(4).enumerate() {
+        let x = idx % 64;
+        let y = idx / 64;
+        if (20..36).contains(&x) && (20..36).contains(&y) {
+            px[0] = 225;
+            px[1] = 75;
+            px[2] = 95;
+        } else {
+            px[0] = 158;
+            px[1] = 232;
+            px[2] = 212;
+        }
+        px[3] = 255;
+    }
+    let light_theme = extract_adaptive_theme(&pastel, 64, 64, &cfg);
+    assert!(!light_theme.is_monochrome);
+    assert!(light_theme.is_light);
+    assert!(
+        contrast_ratio(light_theme.primary, light_theme.background) >= 7.0 - 0.05,
+        "primary contrast {} < 7.0",
+        light_theme.contrast_primary
+    );
+    assert!(
+        contrast_ratio(light_theme.secondary, light_theme.background) >= 4.5 - 0.05,
+        "secondary contrast {} < 4.5",
+        light_theme.contrast_secondary
+    );
+
+    // 3. Rich dark navy buffer with warm gold accent patch
+    let mut dark = vec![0u8; 64 * 64 * 4];
+    for (idx, px) in dark.chunks_exact_mut(4).enumerate() {
+        let x = idx % 64;
+        let y = idx / 64;
+        if (22..38).contains(&x) && (22..38).contains(&y) {
+            px[0] = 240;
+            px[1] = 180;
+            px[2] = 45;
+        } else {
+            px[0] = 22;
+            px[1] = 36;
+            px[2] = 88;
+        }
+        px[3] = 255;
+    }
+    let dark_theme = extract_adaptive_theme(&dark, 64, 64, &cfg);
+    assert!(!dark_theme.is_monochrome);
+    assert!(!dark_theme.is_light);
+    assert!(dark_theme.contrast_primary >= 7.0 - 0.05);
+    assert!(dark_theme.contrast_secondary >= 4.5 - 0.05);
+}
+
+#[test]
+fn test_settings_artwork_v2_and_immersive_style_persist() {
+    let db_path = std::env::temp_dir().join(format!("mp_v2_settings_{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+    {
+        let store = LibraryStore::open(&db_path).unwrap();
+        let settings = PlayerSettings::new(store.clone());
+        assert!(settings
+            .update_web_setting("accentMode", &serde_json::json!("ArtworkV2"))
+            .is_ok());
+        assert!(settings
+            .update_web_setting("immersiveV2Style", &serde_json::json!("Blurred"))
+            .is_ok());
+        assert!(settings
+            .update_web_setting("accentMode", &serde_json::json!("InvalidMode"))
+            .is_err());
+        assert!(settings
+            .update_web_setting("immersiveV2Style", &serde_json::json!("InvalidStyle"))
+            .is_err());
+        store.checkpoint_wal().unwrap();
+    }
+    {
+        let store = LibraryStore::open(&db_path).unwrap();
+        let settings = PlayerSettings::new(store);
+        assert_eq!(
+            settings.raw(keys::ACCENT_MODE).as_deref(),
+            Some("ArtworkV2")
+        );
+        assert_eq!(
+            settings.raw(keys::IMMERSIVE_V2_STYLE).as_deref(),
+            Some("Blurred")
+        );
+    }
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}

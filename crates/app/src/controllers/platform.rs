@@ -777,6 +777,7 @@ impl App {
         let web_name = match name {
             "theme" => "theme",
             "accent-mode" => "accentMode",
+            "immersive-v2-style" => "immersiveV2Style",
             "accent-manual" => "accentManual",
             "accent-color" => "accentColor",
             "selection-color-mode" => "selectionColorMode",
@@ -815,7 +816,8 @@ impl App {
             json!(value)
         };
         match web_name {
-            "theme" | "accentMode" | "accentManual" | "accentColor" | "windowTransparency"
+            "theme" | "accentMode" | "immersiveV2Style" | "accentManual" | "accentColor"
+            | "windowTransparency"
             | "selectionColorMode" | "selectionColor" | "navigationWidth" | "browseWidth"
             | "motionStyle" | "transparentWindow" | "hideDuplicates" | "autoplaySimilar"
             | "autoOpenPanel" | "autoLoadLyrics" | "seekFromLyrics" | "showArtwork"

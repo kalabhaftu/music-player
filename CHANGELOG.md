@@ -4,6 +4,7 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- **Album Artwork v2 Adaptive Theme Engine:** Added a 3rd **Album artwork v2** option in Settings → Appearance → Accent style powered by CIE Lab K-Means++ clustering, automatic light/dark surface normalization, and WCAG 2.1 contrast-solved text tokens (`primary`, `secondary`, `muted`), plus a persistent **Immersive player style** selector (**Adaptive colors** default or **Blurred artwork**) when v2 is active.
 - **Inverted Lyrics Auto-Fetch Fallback:** When online lyrics auto-fetching and queue prefetch find no match for a track, automatically retry with swapped artist/title fields (checking existing `?q=` results first and sending at most one targeted fallback query) so songs with inverted tags still resolve lyrics.
 - **Unavailable Queue Cleanup:** Clean stale or missing tracks from the active queue whenever playing a queue entry reports it unavailable instead of leaving the unplayable item stuck in the queue list.
 - **Immersive Lyrics Continuity & Player Bar Toggles:** Opening Immersive Player while Lyrics are open in the main view now keeps Lyrics visible in Immersive mode, and clicking Lyrics, Queue, or Equalizer in the player bar while already on that view toggles it closed.

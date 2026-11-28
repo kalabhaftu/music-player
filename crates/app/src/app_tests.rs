@@ -77,6 +77,27 @@ fn test_compare_versions_no_eligible_or_invalid() {
 #[test]
 fn test_extract_artwork_palette_nonexistent() {
     assert!(extract_artwork_palette(Path::new("nonexistent_test_art.jpg")).is_none());
+    assert!(crate::native_io::extract_artwork_palette_v2(Path::new("nonexistent_test_art.jpg")).is_none());
+}
+
+#[test]
+fn test_extract_artwork_palette_v2_generated_image() {
+    let temp_dir = std::env::temp_dir().join(format!("art_v2_test_{}", std::process::id()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let test_art = temp_dir.join("test_v2_cover.png");
+    let img = image::RgbaImage::from_fn(64, 64, |x, y| {
+        if (20..36).contains(&x) && (20..36).contains(&y) {
+            image::Rgba([245, 170, 50, 255])
+        } else {
+            image::Rgba([28, 42, 92, 255])
+        }
+    });
+    img.save_with_format(&test_art, image::ImageFormat::Png).unwrap();
+    let palette = crate::native_io::extract_artwork_palette_v2(&test_art)
+        .expect("v2 palette should extract from valid PNG");
+    assert_eq!(palette.accent, palette.text_primary);
+    assert!(!palette.is_light);
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[test]

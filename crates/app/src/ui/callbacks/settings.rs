@@ -81,6 +81,15 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>().on_set_accent_preset(move |name| {
+            let mut app = a.borrow_mut();
+            if app
+                .settings
+                .raw(music_player_core::settings::keys::ACCENT_MODE)
+                .as_deref()
+                == Some("ArtworkV2")
+            {
+                return;
+            }
             let color = match name.as_str() {
                 "Sky" => "#59d7ff",
                 "Violet" => "#a878ff",
@@ -88,7 +97,6 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 "Amber" => "#ffb04a",
                 _ => "#b7ff2d",
             };
-            let mut app = a.borrow_mut();
             app.settings
                 .set_raw(music_player_core::settings::keys::ACCENT_COLOR, color);
             app.settings
