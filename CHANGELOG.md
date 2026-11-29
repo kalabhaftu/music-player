@@ -4,6 +4,21 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- **Compact player and Windows shell controls:** Added a compact always-on-top player that can be used for Explorer launches and expanded back to the full library; added taskbar favorite and repeat buttons; and kept artwork palettes out of native acrylic transparency mode.
+- **Listening and library care:** Added editable smart-playlist rules, local listening statistics, review of possible duplicate recordings, and CUE sheet chapter indexing.
+- **Lyrics providers:** Added Lokal-compatible provider choices and TTML lyrics parsing, including timed words, backing vocals, and available translations.
+
+- **Library browsing and immersive player:** Organize albums by recognized release type with untagged releases under Unknown, show genre icons, choose visible song columns, and use an optional V2 immersive layout with larger artwork and lyrics. Track menus now include action icons.
+
+- **Lyrics:** Keep automatically fetched and manually selected lyrics in a durable local cache, offer an optional lyrics.ovh fallback, and support a word-by-word display for enhanced LRC files with word timestamps.
+
+- **Sleep timer:** Pause playback after a selected time from Playback settings; the timer is cleared when the app closes.
+
+- **Auto DJ:** Keep the queue playing with more varied local tracks, avoid repeating recent and upcoming songs when alternatives exist, and retain the existing autoplay setting.
+- **Drag-and-drop routing:** Dropping files or folders now presents distinct Play now and Add to queue targets. Queue drops default to Play next and can be changed to End of queue in Playback settings.
+
+- **Audio conversion:** Convert a track to FLAC, MP3, WAV, or Opus from its context menu using a selected or locally installed FFmpeg executable. Conversion runs in the background and never overwrites an existing file.
+
 - **Artwork v2 matching and startup:** Sample centered artwork with canvas-style interpolation before palette clustering, show the window before restoring the previous session, and avoid preparing unused upcoming artwork palettes.
 
 - **Navigation Motion, Search Stability, Lyrics Title Cleanup & Input Polish:** Wired **Navigation motion** (`Off`, `Subtle`, `Expressive`) into view transitions, panels, and chrome animations; preserved active Search results with live playing-row state and search focus release on play; enabled horizontal cursor-following scroll in single-line modal and top search inputs (`FindLyricsModal`, `ModalInput`, top search bar); centered toggle switch thumbs and modal footer action bars; and expanded lyrics search normalization to strip edition/release/bitrate suffixes such as `- Album Version (Edited)`, `- Single Version`, `- Bonus Track`, `- From "..."`, `[Prod. ...]`, and `(128k)`.

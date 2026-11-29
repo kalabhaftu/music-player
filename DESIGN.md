@@ -84,3 +84,17 @@ When artwork is missing, player surfaces use the Music Player headphones fallbac
 - **Tooltips:** `DelayedTooltip` uses a `500ms` hover delay (`widgets.slint`) and cancels immediately on press.
 - **Keyboard Navigation:** Global `FocusScope` in `AppWindow` handles `Space`, `Ctrl+K` (search), `F11` (fullscreen), `F1` / `?` (Help & Shortcuts modal), `Esc` (dismiss context menu -> modal -> immersive -> fullscreen -> scan drawer), plus arrow-key seeking/volume and `M`/`S`/`R`/`L`/`I`.
 - **Error & Empty States:** Missing files, empty libraries, scan errors, empty queues, and unavailable audio endpoints render inline actionable states within the active view.
+
+## 4. Track conversion
+
+Track context menus offer conversion to FLAC, MP3, WAV, and Opus. The native file dialogs choose FFmpeg when it is not available beside the app or on PATH, then choose an output file. Conversion runs in the background and reports the result through the existing notice system. Outputs must have a new name; the converter does not overwrite files.
+
+Dragging supported files, folders, CUE sheets, or M3U playlists over the window replaces the normal content with two full-height targets: **Play now** and **Add to queue**. The active half uses `Palette.selection`; all other colors and geometry use existing palette tokens. Queue drops use the persisted Playback setting (**Play next** by default or **End of queue**).
+
+## 5. Library and immersive listening
+
+Albums are presented in Albums, EPs, Singles, and Unknown sections using recognized release-type tags. Genre cards use stable genre-family icons over the existing card gradients, with deterministic icon assignment for uncommon genre names. The Songs toolbar exposes a compact column chooser using the same persistent settings as Layout. Track action menus pair their existing commands with icons and keep their scrollable, keyboard-dismissable overlay.
+
+Appearance settings select either the classic immersive layout or V2 independently from the artwork background setting. The wide V2 layout places artwork, seek bar, and centered metadata at left with larger, left-aligned lyrics at right; narrow layouts use the compact stacked arrangement. Lyrics settings select classic lines or word-by-word highlighting when an enhanced LRC supplies timing, with line timing used for other lyrics. The optional lyrics.ovh provider is disclosed in Playback settings and is disabled by default.
+
+Smart playlists have a rule editor for matching all or any rules, sorting and an optional limit. Listening stats are accessible from Home and show locally recorded play history and listening time. Duplicate review shows comparable copies and their audio and metadata details. Playback settings provide individual lyrics provider choices and a combined Lokal provider mode.
