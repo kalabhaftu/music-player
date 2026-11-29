@@ -53,14 +53,60 @@ const SYSTEM_FOLDERS: &[&str] = &[
 ];
 
 const GENERATED_OR_APPLICATION_FOLDERS: &[&str] = &[
-    ".git", ".hg", ".svn", ".vs", ".idea", ".vscode",
-    "node_modules", "bin", "obj", "build", "dist", "target", "packages", "testresults",
-    "__pycache__", ".pytest_cache", ".mypy_cache", ".tox", ".venv",
-    ".cache", ".npm", ".bun", ".cargo", ".rustup", ".pnpm", ".yarn", ".docker", ".conda",
-    ".gemini", ".antigravity", ".local", ".config", ".dotnet", ".nuget", ".gradle", ".obsidian",
-    ".trash", ".subversion", ".metadata", "temp", "tmp", "caches", "crashdumps",
-    "inetcache", "temporary internet files", "microsoftedgebackups", "package cache",
-    "games", "gamelibrary", "gameslibrary", "steamlibrary", "steamapps", "xboxgames", "epic games",
+    ".git",
+    ".hg",
+    ".svn",
+    ".vs",
+    ".idea",
+    ".vscode",
+    "node_modules",
+    "bin",
+    "obj",
+    "build",
+    "dist",
+    "target",
+    "packages",
+    "testresults",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".tox",
+    ".venv",
+    ".cache",
+    ".npm",
+    ".bun",
+    ".cargo",
+    ".rustup",
+    ".pnpm",
+    ".yarn",
+    ".docker",
+    ".conda",
+    ".gemini",
+    ".antigravity",
+    ".local",
+    ".config",
+    ".dotnet",
+    ".nuget",
+    ".gradle",
+    ".obsidian",
+    ".trash",
+    ".subversion",
+    ".metadata",
+    "temp",
+    "tmp",
+    "caches",
+    "crashdumps",
+    "inetcache",
+    "temporary internet files",
+    "microsoftedgebackups",
+    "package cache",
+    "games",
+    "gamelibrary",
+    "gameslibrary",
+    "steamlibrary",
+    "steamapps",
+    "xboxgames",
+    "epic games",
 ];
 
 /// A first-run scan starts with the user's music collection only.
@@ -75,10 +121,7 @@ pub fn default_roots() -> Vec<PathBuf> {
 fn directories_next_user_music() -> Option<PathBuf> {
     directories::UserDirs::new()
         .and_then(|dirs| dirs.audio_dir().map(|p| p.to_path_buf()))
-        .or_else(|| {
-            directories::UserDirs::new()
-                .map(|u| u.home_dir().join("Music"))
-        })
+        .or_else(|| directories::UserDirs::new().map(|u| u.home_dir().join("Music")))
 }
 
 fn reparse_point(meta: &std::fs::Metadata) -> bool {
@@ -117,8 +160,14 @@ pub fn is_default_ignored_directory(path: &Path) -> bool {
             let parent = path.parent().map(|p| p.to_path_buf());
             let root = path.ancestors().last().map(|p| p.to_path_buf());
             if let (Some(parent), Some(root)) = (parent, root) {
-                let parent_norm = parent.to_string_lossy().trim_end_matches(['/', '\\']).to_lowercase();
-                let root_norm = root.to_string_lossy().trim_end_matches(['/', '\\']).to_lowercase();
+                let parent_norm = parent
+                    .to_string_lossy()
+                    .trim_end_matches(['/', '\\'])
+                    .to_lowercase();
+                let root_norm = root
+                    .to_string_lossy()
+                    .trim_end_matches(['/', '\\'])
+                    .to_lowercase();
                 return parent_norm == root_norm;
             }
             return false;
@@ -132,8 +181,14 @@ pub fn is_default_ignored_directory(path: &Path) -> bool {
     let parent = path.parent().map(|p| p.to_path_buf());
     if let Some(parent) = parent {
         let root = path.ancestors().last().unwrap_or(Path::new(""));
-        let parent_norm = parent.to_string_lossy().trim_end_matches(['/', '\\']).to_lowercase();
-        let root_norm = root.to_string_lossy().trim_end_matches(['/', '\\']).to_lowercase();
+        let parent_norm = parent
+            .to_string_lossy()
+            .trim_end_matches(['/', '\\'])
+            .to_lowercase();
+        let root_norm = root
+            .to_string_lossy()
+            .trim_end_matches(['/', '\\'])
+            .to_lowercase();
         return parent_norm == root_norm;
     }
     false
@@ -191,9 +246,7 @@ pub fn is_ignored_path(path: &Path, ignored: &[PathBuf]) -> bool {
 
 /// Case-insensitive path equality with separators trimmed (PathsEqual).
 pub fn paths_equal(left: &Path, right: &Path) -> bool {
-    normalize_path(left)
-        .to_string_lossy()
-        .to_lowercase()
+    normalize_path(left).to_string_lossy().to_lowercase()
         == normalize_path(right).to_string_lossy().to_lowercase()
 }
 
@@ -264,12 +317,7 @@ where
 {
     let extensions: HashSet<String> = supported_extensions
         .cloned()
-        .unwrap_or_else(|| {
-            AUDIO_EXTENSIONS
-                .iter()
-                .map(|e| format!(".{}", e))
-                .collect()
-        });
+        .unwrap_or_else(|| AUDIO_EXTENSIONS.iter().map(|e| format!(".{}", e)).collect());
     let extensions: HashSet<String> = extensions
         .into_iter()
         .map(|e| {
@@ -294,24 +342,27 @@ where
         let root = normalize_path(supplied_root);
         let mut complete_root = true;
         let mut root_unavailable_reported = false;
-        let report_root_unavailable = |root: &Path,
-                                           complete_root: &mut bool,
-                                           reported: &mut bool,
-                                           cb: &mut ScanCallbacks| {
-            if !*reported {
-                *reported = true;
-                *complete_root = false;
-                if let Some(cb) = cb.root_unavailable.as_mut() {
-                    cb(root);
+        let report_root_unavailable =
+            |root: &Path, complete_root: &mut bool, reported: &mut bool, cb: &mut ScanCallbacks| {
+                if !*reported {
+                    *reported = true;
+                    *complete_root = false;
+                    if let Some(cb) = cb.root_unavailable.as_mut() {
+                        cb(root);
+                    }
                 }
-            }
-        };
+            };
 
         if !root.exists() {
             if let Some(cb) = callbacks.root_completed.as_mut() {
                 cb(&root, false);
             }
-            report_root_unavailable(&root, &mut complete_root, &mut root_unavailable_reported, callbacks);
+            report_root_unavailable(
+                &root,
+                &mut complete_root,
+                &mut root_unavailable_reported,
+                callbacks,
+            );
             continue;
         }
 
@@ -328,7 +379,12 @@ where
             };
             let Some(meta) = meta else {
                 if paths_equal(&directory, &root) {
-                    report_root_unavailable(&root, &mut complete_root, &mut root_unavailable_reported, callbacks);
+                    report_root_unavailable(
+                        &root,
+                        &mut complete_root,
+                        &mut root_unavailable_reported,
+                        callbacks,
+                    );
                 } else if let Some(cb) = callbacks.path_incomplete.as_mut() {
                     cb(&directory);
                 }
@@ -357,7 +413,12 @@ where
                 Ok(entries) => entries,
                 Err(_) => {
                     if paths_equal(&directory, &root) {
-                        report_root_unavailable(&root, &mut complete_root, &mut root_unavailable_reported, callbacks);
+                        report_root_unavailable(
+                            &root,
+                            &mut complete_root,
+                            &mut root_unavailable_reported,
+                            callbacks,
+                        );
                     } else if let Some(cb) = callbacks.path_incomplete.as_mut() {
                         cb(&directory);
                     }
@@ -413,7 +474,7 @@ where
                         .and_then(|e| e.to_str())
                         .map(|e| format!(".{}", e.to_ascii_lowercase()))
                         .unwrap_or_default();
-                    if extensions.contains(&ext) {
+                    if extensions.contains(&ext) || ext == ".cue" {
                         on_audio_file(&entry_path);
                         files_found += 1;
                         if next_progress.elapsed() >= std::time::Duration::from_millis(250) {
@@ -436,7 +497,12 @@ where
 
             if !complete_directory {
                 if paths_equal(&directory, &root) {
-                    report_root_unavailable(&root, &mut complete_root, &mut root_unavailable_reported, callbacks);
+                    report_root_unavailable(
+                        &root,
+                        &mut complete_root,
+                        &mut root_unavailable_reported,
+                        callbacks,
+                    );
                 } else if let Some(cb) = callbacks.path_incomplete.as_mut() {
                     cb(&directory);
                 }

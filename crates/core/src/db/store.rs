@@ -125,6 +125,22 @@ impl LibraryStore {
         }
     }
 
+    pub fn cached_lyrics(&self, path: &str) -> Result<Option<super::lyrics::CachedLyrics>> {
+        let conn = self.read_conn()?;
+        super::lyrics::get(&conn, path)
+    }
+
+    pub fn cache_lyrics(&self, path: &str, lyrics: &super::lyrics::CachedLyrics) -> Result<()> {
+        let path = path.to_string();
+        let lyrics = lyrics.clone();
+        self.write(move |conn| super::lyrics::put(conn, &path, &lyrics))
+    }
+
+    pub fn clear_cached_lyrics(&self, path: &str) -> Result<()> {
+        let path = path.to_string();
+        self.write(move |conn| super::lyrics::clear(conn, &path))
+    }
+
     // --- Track Operations ---
     pub fn upsert_track(&self, track: &Track) -> Result<()> {
         let track = track.clone();
@@ -213,7 +229,16 @@ impl LibraryStore {
 
     pub fn record_play(&self, path: &str) -> Result<()> {
         let path = path.to_string();
-        self.write(move |conn| tracks::record_play(conn, &path))
+        self.write(move |conn| super::listening::record_play(conn, &path))
+    }
+
+    pub fn listening_profile(&self) -> Result<super::listening::ListeningProfile> {
+        let conn = self.read_conn()?;
+        super::listening::profile(&conn)
+    }
+
+    pub fn add_listening_time(&self, heard_ms: u64) -> Result<()> {
+        self.write(move |conn| super::listening::add_heard(conn, heard_ms))
     }
 
     // --- Search ---
@@ -231,6 +256,22 @@ impl LibraryStore {
         let id = id.to_string();
         let name = name.to_string();
         self.write(move |conn| playlists::create_playlist(conn, &id, &name))
+    }
+
+    pub fn smart_playlist(&self, id: &str) -> Result<Option<super::smart::SmartPlaylist>> {
+        let conn = self.read_conn()?;
+        super::smart::definition(&conn, id)
+    }
+
+    pub fn save_smart_playlist(
+        &self,
+        id: &str,
+        name: &str,
+        rules: super::smart::SmartPlaylist,
+    ) -> Result<()> {
+        let id = id.to_string();
+        let name = name.to_string();
+        self.write(move |conn| super::smart::save(conn, &id, &name, &rules))
     }
 
     pub fn get_playlists(&self) -> Result<Vec<PlaylistSummary>> {
@@ -516,6 +557,16 @@ impl LibraryStore {
 
     pub fn prepare_duplicate_fingerprints(&self) -> Result<usize> {
         self.write(|conn| crate::duplicates::DuplicateDetector::prepare_fingerprints(conn))
+    }
+
+    pub fn get_recording_groups(&self) -> Result<Vec<crate::duplicates::ExactDuplicateGroup>> {
+        let conn = self.read_conn()?;
+        crate::duplicates::review::groups(&conn)
+    }
+
+    pub fn get_recording_candidates(&self, track: &Track) -> Result<Vec<Track>> {
+        let conn = self.read_conn()?;
+        crate::duplicates::review::candidates(&conn, track)
     }
 
     pub fn get_duplicate_groups(

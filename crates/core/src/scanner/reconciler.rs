@@ -100,7 +100,7 @@ impl TrackAvailabilityService {
                         unavailable += 1;
                         continue;
                     }
-                    if Path::new(path).exists() {
+                    if crate::cue::playable_exists(path) {
                         if self.store.reinstate_track(path).unwrap_or(false) {
                             recovered += 1;
                         }
@@ -143,7 +143,7 @@ impl TrackAvailabilityService {
                 excluded_prefixes
                     .iter()
                     .any(|prefix| is_ancestor_directory(prefix, path))
-                    || (!Path::new(path).exists()
+                    || (!crate::cue::playable_exists(path)
                         && !protected_prefixes
                             .iter()
                             .any(|prefix| is_ancestor_directory(prefix, path))
@@ -253,7 +253,7 @@ impl TrackAvailabilityService {
         let mut confirmed_missing: Vec<String> = Vec::new();
         for path in &candidates {
             // Rename/delete notifications can race a replacement at the same path.
-            if Path::new(path).exists() || !self.is_confirmed_missing_file(path) {
+            if crate::cue::playable_exists(path) || !self.is_confirmed_missing_file(path) {
                 continue;
             }
             let _ = self.store.set_track_unavailable(path, true);
@@ -293,6 +293,17 @@ impl TrackAvailabilityService {
         if path.trim().is_empty() {
             return false;
         }
+        let source;
+        let path = if let Some((sheet, _)) = crate::cue::entry_identity(path) {
+            if let Some(chapter) = crate::cue::resolve_entry(path) {
+                source = chapter.source;
+                source.to_str().unwrap_or(path)
+            } else {
+                sheet.to_str().unwrap_or(path)
+            }
+        } else {
+            path
+        };
         let full = normalized_full_path(path);
 
         // A ready host volume is not proof that a path below a mounted folder
@@ -305,12 +316,13 @@ impl TrackAvailabilityService {
         let parent = full.parent();
         let parent_available = parent.is_some_and(|p| p.is_dir());
         let accessible_configured_root_contains_path = !parent_available
-            && self
-                .library_roots()
-                .iter()
-                .any(|root| is_ancestor_directory(root, &full.to_string_lossy()) && Path::new(root).is_dir());
+            && self.library_roots().iter().any(|root| {
+                is_ancestor_directory(root, &full.to_string_lossy()) && Path::new(root).is_dir()
+            });
         let storage_volume_available = Self::is_storage_volume_available(&full);
-        if !parent_available && !accessible_configured_root_contains_path && !storage_volume_available
+        if !parent_available
+            && !accessible_configured_root_contains_path
+            && !storage_volume_available
         {
             return false;
         }

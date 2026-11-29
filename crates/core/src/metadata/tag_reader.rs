@@ -64,7 +64,8 @@ impl ArtSink<'_> {
     }
 }
 
-fn file_ext(path: &Path) -> String {    path.extension()
+fn file_ext(path: &Path) -> String {
+    path.extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
@@ -146,7 +147,10 @@ pub(crate) fn legacy_read_tags_with_sink(path: &Path, sink: ArtSink<'_>) -> Extr
 /// `TrackInformation.Read` port: container + duration + audio quality.
 pub fn inspect_file(path: &Path) -> Option<TrackDetails> {
     let engine = super::composite::HybridMetadataEngine::new();
-    engine.inspect_file(path).ok().or_else(|| legacy_inspect_file(path))
+    engine
+        .inspect_file(path)
+        .ok()
+        .or_else(|| legacy_inspect_file(path))
 }
 
 pub fn legacy_inspect_file(path: &Path) -> Option<TrackDetails> {
@@ -156,7 +160,10 @@ pub fn legacy_inspect_file(path: &Path) -> Option<TrackDetails> {
     )
     .to_string_lossy()
     .to_string();
-    let modified: DateTime<Utc> = info.modified().map(DateTime::from).unwrap_or_else(|_| Utc::now());
+    let modified: DateTime<Utc> = info
+        .modified()
+        .map(DateTime::from)
+        .unwrap_or_else(|_| Utc::now());
     let ext = file_ext(path);
     let size = info.len();
     let quality = match ext.as_str() {
@@ -339,7 +346,8 @@ pub(crate) fn decode_id3_strings(payload: &[u8], encoding: u8) -> Vec<String> {
             let mut out = Vec::new();
             let mut start = 0usize;
             let mut i = 0usize;
-            let wide = encoding == 1 && payload.len() >= 2 && payload[0] == 0xFE && payload[1] == 0xFF;
+            let wide =
+                encoding == 1 && payload.len() >= 2 && payload[0] == 0xFE && payload[1] == 0xFF;
             while i + 1 < payload.len() {
                 if payload[i] == 0 && payload[i + 1] == 0 {
                     // A lone U+0000 terminator. For UTF-16LE text the preceding
@@ -391,7 +399,9 @@ fn decode_utf16(bytes: &[u8], big_endian: bool) -> String {
         units.push(unit);
         i += 2;
     }
-    String::from_utf16_lossy(&units).trim_matches('\u{0}').to_string()
+    String::from_utf16_lossy(&units)
+        .trim_matches('\u{0}')
+        .to_string()
 }
 
 /// Parses one ID3v2 tag payload (bytes after the 10-byte header).
@@ -412,12 +422,18 @@ fn parse_id3v2_payload(data: &[u8], version: u8) -> Id3View {
             break; // padding
         }
         let id_raw = if v22 {
-            std::str::from_utf8(&data[cursor..cursor + 3]).unwrap_or("").to_string()
+            std::str::from_utf8(&data[cursor..cursor + 3])
+                .unwrap_or("")
+                .to_string()
         } else {
-            std::str::from_utf8(&data[cursor..cursor + 4]).unwrap_or("").to_string()
+            std::str::from_utf8(&data[cursor..cursor + 4])
+                .unwrap_or("")
+                .to_string()
         };
         let (frame_size, flags_raw): (usize, [u8; 2]) = if v22 {
-            let s = (data[cursor + 3] as usize) << 16 | (data[cursor + 4] as usize) << 8 | data[cursor + 5] as usize;
+            let s = (data[cursor + 3] as usize) << 16
+                | (data[cursor + 4] as usize) << 8
+                | data[cursor + 5] as usize;
             (s, [0, 0])
         } else {
             let size_bytes = &data[cursor + 4..cursor + 8];
@@ -427,7 +443,8 @@ fn parse_id3v2_payload(data: &[u8], version: u8) -> Id3View {
                     | ((size_bytes[2] as usize & 0x7F) << 7)
                     | (size_bytes[3] as usize & 0x7F)
             } else {
-                u32::from_be_bytes([size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]]) as usize
+                u32::from_be_bytes([size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]])
+                    as usize
             };
             (s, [data[cursor + 8], data[cursor + 9]])
         };
@@ -525,7 +542,10 @@ pub(crate) fn split_id3_string(payload: &[u8], encoding: u8) -> Option<(String, 
             let mut i = 0usize;
             while i + 1 < payload.len() {
                 if payload[i] == 0 && payload[i + 1] == 0 {
-                    let wide = encoding == 1 && payload.len() >= 2 && payload[0] == 0xFE && payload[1] == 0xFF;
+                    let wide = encoding == 1
+                        && payload.len() >= 2
+                        && payload[0] == 0xFE
+                        && payload[1] == 0xFF;
                     let text = decode_utf16(&payload[..i], wide);
                     return Some((text, &payload[i + 2..]));
                 }
@@ -569,7 +589,12 @@ fn extract_sylt(content: &[u8]) -> Option<String> {
     let mut lines: Vec<(u64, String)> = Vec::new();
     let mut cursor = 0usize;
     while cursor + 4 <= tail.len() {
-        let time = u32::from_be_bytes([tail[cursor], tail[cursor + 1], tail[cursor + 2], tail[cursor + 3]]) as u64;
+        let time = u32::from_be_bytes([
+            tail[cursor],
+            tail[cursor + 1],
+            tail[cursor + 2],
+            tail[cursor + 3],
+        ]) as u64;
         cursor += 4;
         let (text, next) = split_id3_string(&tail[cursor..], encoding)?;
         cursor = tail.len() - next.len();
@@ -584,7 +609,11 @@ fn extract_sylt(content: &[u8]) -> Option<String> {
     let doc = crate::models::LyricsDocument {
         lines: lines
             .into_iter()
-            .map(|(t, text)| crate::models::LyricsLine { time_ms: t, text })
+            .map(|(t, text)| crate::models::LyricsLine {
+                time_ms: t,
+                text,
+                ..Default::default()
+            })
             .collect(),
         offset_ms: 0,
         metadata: Default::default(),
@@ -725,7 +754,11 @@ fn read_id3_container(path: &Path, sink: ArtSink<'_>) -> Option<ExtractedTags> {
         }
     }
     let (duration, bitrate) = mp3_duration_and_bitrate_from(&data[consumed.min(data.len())..]);
-    tags.duration_ms = if duration > 0 { duration } else { tags.duration_ms };
+    tags.duration_ms = if duration > 0 {
+        duration
+    } else {
+        tags.duration_ms
+    };
     if bitrate > 0 {
         // Kept for details; ExtractedTags has no bitrate field.
     }
@@ -743,26 +776,154 @@ struct Id3v1Tags {
 }
 
 const ID3V1_GENRES: &[&str] = &[
-    "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz",
-    "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock", "Techno",
-    "Industrial", "Alternative", "Ska", "Death Metal", "Pranks", "Soundtrack", "Euro-Techno",
-    "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion", "Trance", "Classical", "Instrumental",
-    "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise", "Alt. Rock", "Bass", "Soul",
-    "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic",
-    "Darkwave", "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream",
-    "Southern Rock", "Comedy", "Cult", "Gangsta", "Top 40", "Christian Rap", "Pop/Funk", "Jungle",
-    "Native American", "Cabaret", "New Wave", "Psychedelic", "Rave", "Showtunes", "Trailer",
-    "Lo-Fi", "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll",
-    "Hard Rock", "Folk", "Folk-Rock", "National Folk", "Swing", "Fast-Fusion", "Bebob", "Latin",
-    "Revival", "Celtic", "Bluegrass", "Avantgarde", "Gothic Rock", "Progressive Rock",
-    "Psychedelic Rock", "Symphonic Rock", "Slow Rock", "Big Band", "Chorus", "Easy Listening",
-    "Acoustic", "Humour", "Speech", "Chanson", "Opera", "Chamber Music", "Sonata", "Symphony",
-    "Booty Bass", "Primus", "Porn Groove", "Satire", "Slow Jam", "Club", "Tango", "Samba",
-    "Folklore", "Ballad", "Power Ballad", "Rhythmic Soul", "Freestyle", "Duet", "Punk Rock",
-    "Drum Solo", "A Cappella", "Euro-House", "Dance Hall", "Goa", "Drum & Bass", "Club-House",
-    "Hardcore", "Terror", "Indie", "BritPop", "Negerpunk", "Polsk Punk", "Beat",
-    "Christian Gangsta Rap", "Heavy Metal", "Black Metal", "Crossover", "Contemporary Christian",
-    "Christian Rock", "Merengue", "Salsa", "Thrash Metal", "Anime", "JPop", "Synthpop",
+    "Blues",
+    "Classic Rock",
+    "Country",
+    "Dance",
+    "Disco",
+    "Funk",
+    "Grunge",
+    "Hip-Hop",
+    "Jazz",
+    "Metal",
+    "New Age",
+    "Oldies",
+    "Other",
+    "Pop",
+    "R&B",
+    "Rap",
+    "Reggae",
+    "Rock",
+    "Techno",
+    "Industrial",
+    "Alternative",
+    "Ska",
+    "Death Metal",
+    "Pranks",
+    "Soundtrack",
+    "Euro-Techno",
+    "Ambient",
+    "Trip-Hop",
+    "Vocal",
+    "Jazz+Funk",
+    "Fusion",
+    "Trance",
+    "Classical",
+    "Instrumental",
+    "Acid",
+    "House",
+    "Game",
+    "Sound Clip",
+    "Gospel",
+    "Noise",
+    "Alt. Rock",
+    "Bass",
+    "Soul",
+    "Punk",
+    "Space",
+    "Meditative",
+    "Instrumental Pop",
+    "Instrumental Rock",
+    "Ethnic",
+    "Gothic",
+    "Darkwave",
+    "Techno-Industrial",
+    "Electronic",
+    "Pop-Folk",
+    "Eurodance",
+    "Dream",
+    "Southern Rock",
+    "Comedy",
+    "Cult",
+    "Gangsta",
+    "Top 40",
+    "Christian Rap",
+    "Pop/Funk",
+    "Jungle",
+    "Native American",
+    "Cabaret",
+    "New Wave",
+    "Psychedelic",
+    "Rave",
+    "Showtunes",
+    "Trailer",
+    "Lo-Fi",
+    "Tribal",
+    "Acid Punk",
+    "Acid Jazz",
+    "Polka",
+    "Retro",
+    "Musical",
+    "Rock & Roll",
+    "Hard Rock",
+    "Folk",
+    "Folk-Rock",
+    "National Folk",
+    "Swing",
+    "Fast-Fusion",
+    "Bebob",
+    "Latin",
+    "Revival",
+    "Celtic",
+    "Bluegrass",
+    "Avantgarde",
+    "Gothic Rock",
+    "Progressive Rock",
+    "Psychedelic Rock",
+    "Symphonic Rock",
+    "Slow Rock",
+    "Big Band",
+    "Chorus",
+    "Easy Listening",
+    "Acoustic",
+    "Humour",
+    "Speech",
+    "Chanson",
+    "Opera",
+    "Chamber Music",
+    "Sonata",
+    "Symphony",
+    "Booty Bass",
+    "Primus",
+    "Porn Groove",
+    "Satire",
+    "Slow Jam",
+    "Club",
+    "Tango",
+    "Samba",
+    "Folklore",
+    "Ballad",
+    "Power Ballad",
+    "Rhythmic Soul",
+    "Freestyle",
+    "Duet",
+    "Punk Rock",
+    "Drum Solo",
+    "A Cappella",
+    "Euro-House",
+    "Dance Hall",
+    "Goa",
+    "Drum & Bass",
+    "Club-House",
+    "Hardcore",
+    "Terror",
+    "Indie",
+    "BritPop",
+    "Negerpunk",
+    "Polsk Punk",
+    "Beat",
+    "Christian Gangsta Rap",
+    "Heavy Metal",
+    "Black Metal",
+    "Crossover",
+    "Contemporary Christian",
+    "Christian Rock",
+    "Merengue",
+    "Salsa",
+    "Thrash Metal",
+    "Anime",
+    "JPop",
+    "Synthpop",
 ];
 
 fn read_id3v1(data: &[u8]) -> Option<Id3v1Tags> {
@@ -786,15 +947,15 @@ fn read_id3v1(data: &[u8]) -> Option<Id3v1Tags> {
             Some(trimmed.to_string())
         }
     };
-    let year = latin(&tail[93..97]).and_then(|y| y.parse().ok()).unwrap_or(0);
+    let year = latin(&tail[93..97])
+        .and_then(|y| y.parse().ok())
+        .unwrap_or(0);
     let track_number = if tail[125] == 0 && tail[126] != 0 {
         tail[126] as u32
     } else {
         0
     };
-    let genre = ID3V1_GENRES
-        .get(tail[127] as usize)
-        .map(|g| g.to_string());
+    let genre = ID3V1_GENRES.get(tail[127] as usize).map(|g| g.to_string());
     Some(Id3v1Tags {
         title: latin(&tail[3..33]),
         artist: latin(&tail[33..63]),
@@ -807,7 +968,9 @@ fn read_id3v1(data: &[u8]) -> Option<Id3v1Tags> {
 
 // ---------------------------------------------------------------- MP3 audio
 
-const MP3_BITRATES_V1_L3: &[u32] = &[0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+const MP3_BITRATES_V1_L3: &[u32] = &[
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+];
 const MP3_BITRATES_V2_L3: &[u32] = &[0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 const MP3_SAMPLE_RATES: &[u32] = &[44100, 48000, 32000, 22050, 24000, 16000, 11025, 12000, 8000];
 
@@ -820,7 +983,12 @@ fn parse_mpeg_frame(data: &[u8]) -> Option<(u32, u32, u32)> {
             let layer_bits = (data[i + 1] >> 1) & 0x03;
             let bitrate_index = (data[i + 2] >> 4) & 0x0F;
             let rate_index = (data[i + 2] >> 2) & 0x03;
-            if version_bits == 1 || layer_bits == 0 || bitrate_index == 0 || bitrate_index == 15 || rate_index == 3 {
+            if version_bits == 1
+                || layer_bits == 0
+                || bitrate_index == 0
+                || bitrate_index == 15
+                || rate_index == 3
+            {
                 i += 1;
                 continue;
             }
@@ -839,9 +1007,10 @@ fn parse_mpeg_frame(data: &[u8]) -> Option<(u32, u32, u32)> {
                 _ => MP3_BITRATES_V2_L3[bitrate_index as usize],
             };
             let samples_per_frame: u32 = match layer_bits {
-                3 => 384,                    // Layer I
-                2 => 1152,                   // Layer II
-                _ => match version_bits {    // Layer III
+                3 => 384,  // Layer I
+                2 => 1152, // Layer II
+                _ => match version_bits {
+                    // Layer III
                     3 => 1152,
                     _ => 576,
                 },
@@ -858,9 +1027,15 @@ fn xing_frames(data: &[u8]) -> Option<u32> {
     for marker in [b"Xing".as_slice(), b"Info".as_slice()] {
         let pos = find_subslice(data, marker)?;
         if pos + 8 <= data.len() {
-            let flags = u32::from_be_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]]);
+            let flags =
+                u32::from_be_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]]);
             if flags & 0x01 != 0 && pos + 12 <= data.len() {
-                let frames = u32::from_be_bytes([data[pos + 8], data[pos + 9], data[pos + 10], data[pos + 11]]);
+                let frames = u32::from_be_bytes([
+                    data[pos + 8],
+                    data[pos + 9],
+                    data[pos + 10],
+                    data[pos + 11],
+                ]);
                 return Some(frames);
             }
         }
@@ -868,7 +1043,12 @@ fn xing_frames(data: &[u8]) -> Option<u32> {
     // VBRI header (Fraunhofer) sits 32 bytes after the frame header.
     if let Some(pos) = find_subslice(data, b"VBRI") {
         if pos + 14 <= data.len() {
-            let frames = u32::from_be_bytes([data[pos + 10], data[pos + 11], data[pos + 12], data[pos + 13]]);
+            let frames = u32::from_be_bytes([
+                data[pos + 10],
+                data[pos + 11],
+                data[pos + 12],
+                data[pos + 13],
+            ]);
             if frames > 0 {
                 return Some(frames);
             }
@@ -881,7 +1061,9 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.len() > haystack.len() {
         return None;
     }
-    haystack.windows(needle.len()).position(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn mp3_duration_and_bitrate_from(audio: &[u8]) -> (u64, u32) {
@@ -942,7 +1124,8 @@ fn read_flac_file(path: &Path, sink: ArtSink<'_>) -> Option<ExtractedTags> {
                 // STREAMINFO
                 if block.len() >= 18 {
                     let b = &block[10..18];
-                    sample_rate = ((b[0] as u32) << 12) | ((b[1] as u32) << 4) | ((b[2] as u32) >> 4);
+                    sample_rate =
+                        ((b[0] as u32) << 12) | ((b[1] as u32) << 4) | ((b[2] as u32) >> 4);
                     total_samples = (((b[3] & 0xF) as u64) << 32)
                         | ((b[4] as u64) << 24)
                         | ((b[5] as u64) << 16)
@@ -984,13 +1167,23 @@ pub fn parse_vorbis_comments(data: &[u8]) -> Vec<(String, Vec<String>)> {
     if offset + 4 > data.len() {
         return out;
     }
-    let count = u32::from_le_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]) as usize;
+    let count = u32::from_le_bytes([
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ]) as usize;
     offset += 4;
     for _ in 0..count {
         if offset + 4 > data.len() {
             break;
         }
-        let len = u32::from_le_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]) as usize;
+        let len = u32::from_le_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ]) as usize;
         offset += 4;
         if offset + len > data.len() {
             break;
@@ -1058,17 +1251,32 @@ fn extract_flac_picture(data: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut offset = 4;
-    let mime_len = u32::from_be_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]) as usize;
+    let mime_len = u32::from_be_bytes([
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ]) as usize;
     offset += 4 + mime_len;
     if offset + 4 > data.len() {
         return None;
     }
-    let desc_len = u32::from_be_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]) as usize;
+    let desc_len = u32::from_be_bytes([
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ]) as usize;
     offset += 4 + desc_len + 16;
     if offset + 4 > data.len() {
         return None;
     }
-    let data_len = u32::from_be_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]) as usize;
+    let data_len = u32::from_be_bytes([
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ]) as usize;
     offset += 4;
     if offset + data_len <= data.len() {
         Some(data[offset..offset + data_len].to_vec())
@@ -1157,7 +1365,10 @@ fn parse_mp4_file(data: &[u8], sink: ArtSink<'_>) -> Option<(ExtractedTags, Qual
                 if mvhd.len() >= 32 {
                     (
                         u32::from_be_bytes([mvhd[20], mvhd[21], mvhd[22], mvhd[23]]) as u64,
-                        u64::from_be_bytes([mvhd[24], mvhd[25], mvhd[26], mvhd[27], mvhd[28], mvhd[29], mvhd[30], mvhd[31]]),
+                        u64::from_be_bytes([
+                            mvhd[24], mvhd[25], mvhd[26], mvhd[27], mvhd[28], mvhd[29], mvhd[30],
+                            mvhd[31],
+                        ]),
                     )
                 } else {
                     (0, 0)
@@ -1202,7 +1413,12 @@ fn apply_mp4_ilst(ilst: &[u8], sink: ArtSink<'_>, tags: &mut ExtractedTags) {
     let mut disc_pair: (u32, u32) = (0, 0);
     let mut offset = 0usize;
     while offset + 8 <= ilst.len() {
-        let size = u32::from_be_bytes([ilst[offset], ilst[offset + 1], ilst[offset + 2], ilst[offset + 3]]) as usize;
+        let size = u32::from_be_bytes([
+            ilst[offset],
+            ilst[offset + 1],
+            ilst[offset + 2],
+            ilst[offset + 3],
+        ]) as usize;
         if size < 8 || offset + size > ilst.len() {
             break;
         }
@@ -1262,15 +1478,16 @@ fn apply_mp4_ilst(ilst: &[u8], sink: ArtSink<'_>, tags: &mut ExtractedTags) {
     tags.artist = join_values(&lookup(&["\u{a9}ART"]));
     tags.album = first_value(&lookup(&["\u{a9}alb"]));
     tags.album_artist = join_values(&lookup(&["aART"]));
-    tags.genre = join_values(&lookup(&["\u{a9}gen", "gnre"]))
-        .or_else(|| {
-            // gnre is a numeric ID3 genre index.
-            lookup(&["gnre"]).first().and_then(|v| {
-                v.parse::<u32>().ok().and_then(|index| {
-                    ID3V1_GENRES.get(index.saturating_sub(1) as usize).map(|g| g.to_string())
-                })
+    tags.genre = join_values(&lookup(&["\u{a9}gen", "gnre"])).or_else(|| {
+        // gnre is a numeric ID3 genre index.
+        lookup(&["gnre"]).first().and_then(|v| {
+            v.parse::<u32>().ok().and_then(|index| {
+                ID3V1_GENRES
+                    .get(index.saturating_sub(1) as usize)
+                    .map(|g| g.to_string())
             })
-        });
+        })
+    });
     tags.year = lookup(&["\u{a9}day"])
         .first()
         .and_then(|y| y.chars().take(4).collect::<String>().parse().ok())
@@ -1304,7 +1521,12 @@ pub(crate) fn mp4_data_payloads(body: &[u8]) -> Vec<Vec<u8>> {
     let mut payloads = Vec::new();
     let mut offset = 0usize;
     while offset + 8 <= body.len() {
-        let size = u32::from_be_bytes([body[offset], body[offset + 1], body[offset + 2], body[offset + 3]]) as usize;
+        let size = u32::from_be_bytes([
+            body[offset],
+            body[offset + 1],
+            body[offset + 2],
+            body[offset + 3],
+        ]) as usize;
         if size < 8 || offset + size > body.len() {
             break;
         }
@@ -1322,14 +1544,23 @@ pub(crate) fn mp4_freeform_key(body: &[u8]) -> Option<String> {
     let name = find_atom_payload(body, b"name", 4)?;
     let mean_text = String::from_utf8_lossy(mean);
     let name_text = String::from_utf8_lossy(name);
-    Some(format!("----:{}:{}", mean_text.trim_end_matches('\0'), name_text.trim_end_matches('\0')))
+    Some(format!(
+        "----:{}:{}",
+        mean_text.trim_end_matches('\0'),
+        name_text.trim_end_matches('\0')
+    ))
 }
 
 /// Finds a top-level atom's payload by scanning sibling atoms (skips mdat).
 fn find_atom_payload<'a>(data: &'a [u8], name: &[u8; 4], skip: usize) -> Option<&'a [u8]> {
     let mut offset = 0usize;
     while offset + 8 <= data.len() {
-        let mut size = u32::from_be_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]) as u64;
+        let mut size = u32::from_be_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ]) as u64;
         let atom_name = &data[offset + 4..offset + 8];
         if size == 1 {
             // 64-bit extended size.
@@ -1337,8 +1568,14 @@ fn find_atom_payload<'a>(data: &'a [u8], name: &[u8; 4], skip: usize) -> Option<
                 return None;
             }
             size = u64::from_be_bytes([
-                data[offset + 8], data[offset + 9], data[offset + 10], data[offset + 11],
-                data[offset + 12], data[offset + 13], data[offset + 14], data[offset + 15],
+                data[offset + 8],
+                data[offset + 9],
+                data[offset + 10],
+                data[offset + 11],
+                data[offset + 12],
+                data[offset + 13],
+                data[offset + 14],
+                data[offset + 15],
             ]);
         }
         if size < 8 {
@@ -1382,7 +1619,9 @@ fn first_atom(data: &[u8]) -> Option<(&[u8], usize)> {
         if data.len() < 16 {
             return None;
         }
-        size = u64::from_be_bytes([data[8], data[9], data[10], data[11], data[12], data[13], data[14], data[15]]);
+        size = u64::from_be_bytes([
+            data[8], data[9], data[10], data[11], data[12], data[13], data[14], data[15],
+        ]);
     }
     if size < 8 {
         return None;
@@ -1448,10 +1687,18 @@ fn read_ogg_file(path: &Path, sink: ArtSink<'_>) -> Option<ExtractedTags> {
 
 fn ogg_comments_and_rate(data: &[u8]) -> (Vec<(String, Vec<String>)>, u32) {
     let mut sample_rate = 0u32;
-    if let Some(pos) = find_subslice(&data[..data.len().min(262144)], &[0x01, b'v', b'o', b'r', b'b', b'i', b's']) {
+    if let Some(pos) = find_subslice(
+        &data[..data.len().min(262144)],
+        &[0x01, b'v', b'o', b'r', b'b', b'i', b's'],
+    ) {
         // vorbis identification header: version(4) channels(1) rate(4) ...
         if pos + 18 <= data.len() {
-            sample_rate = u32::from_le_bytes([data[pos + 12], data[pos + 13], data[pos + 14], data[pos + 15]]);
+            sample_rate = u32::from_le_bytes([
+                data[pos + 12],
+                data[pos + 13],
+                data[pos + 14],
+                data[pos + 15],
+            ]);
         }
     }
     for marker in [
@@ -1479,8 +1726,14 @@ fn ogg_last_granule(data: &[u8]) -> u64 {
             let abs = start + pos;
             if abs + 14 <= data.len() {
                 let granule = u64::from_le_bytes([
-                    data[abs + 6], data[abs + 7], data[abs + 8], data[abs + 9],
-                    data[abs + 10], data[abs + 11], data[abs + 12], data[abs + 13],
+                    data[abs + 6],
+                    data[abs + 7],
+                    data[abs + 8],
+                    data[abs + 9],
+                    data[abs + 10],
+                    data[abs + 11],
+                    data[abs + 12],
+                    data[abs + 13],
                 ]);
                 return granule;
             }
@@ -1499,17 +1752,32 @@ fn decode_base64_flac_picture(text: &str) -> Option<Vec<u8>> {
     if decoded.len() < 32 {
         return None;
     }
-    let mime_len = u32::from_be_bytes([decoded[offset], decoded[offset + 1], decoded[offset + 2], decoded[offset + 3]]) as usize;
+    let mime_len = u32::from_be_bytes([
+        decoded[offset],
+        decoded[offset + 1],
+        decoded[offset + 2],
+        decoded[offset + 3],
+    ]) as usize;
     offset += 4 + mime_len;
     if offset + 4 > decoded.len() {
         return None;
     }
-    let desc_len = u32::from_be_bytes([decoded[offset], decoded[offset + 1], decoded[offset + 2], decoded[offset + 3]]) as usize;
+    let desc_len = u32::from_be_bytes([
+        decoded[offset],
+        decoded[offset + 1],
+        decoded[offset + 2],
+        decoded[offset + 3],
+    ]) as usize;
     offset += 4 + desc_len + 16;
     if offset + 4 > decoded.len() {
         return None;
     }
-    let data_len = u32::from_be_bytes([decoded[offset], decoded[offset + 1], decoded[offset + 2], decoded[offset + 3]]) as usize;
+    let data_len = u32::from_be_bytes([
+        decoded[offset],
+        decoded[offset + 1],
+        decoded[offset + 2],
+        decoded[offset + 3],
+    ]) as usize;
     offset += 4;
     if offset + data_len <= decoded.len() {
         Some(decoded[offset..offset + data_len].to_vec())
@@ -1544,7 +1812,11 @@ fn ogg_quality(path: &Path, size: u64) -> Quality {
     let (_, sample_rate) = ogg_comments_and_rate(&data);
     let rate = if is_opus { 48000 } else { sample_rate };
     let granule = ogg_last_granule(&data);
-    let duration = if granule > 0 && rate > 0 { granule * 1000 / rate as u64 } else { 0 };
+    let duration = if granule > 0 && rate > 0 {
+        granule * 1000 / rate as u64
+    } else {
+        0
+    };
     Quality {
         container: if is_opus { "taglib/opus" } else { "taglib/ogg" },
         duration_ms: duration,
@@ -1571,7 +1843,12 @@ fn read_wav_file(path: &Path, sink: ArtSink<'_>) -> Option<ExtractedTags> {
     let mut offset = 12usize;
     while offset + 8 <= data.len() {
         let chunk_id = &data[offset..offset + 4];
-        let size = u32::from_le_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
+        let size = u32::from_le_bytes([
+            data[offset + 4],
+            data[offset + 5],
+            data[offset + 6],
+            data[offset + 7],
+        ]) as usize;
         if offset + 8 + size > data.len() {
             break;
         }
@@ -1636,7 +1913,12 @@ fn read_riff_info(data: &[u8], out: &mut BTreeMap<String, String>) {
     let mut offset = 0usize;
     while offset + 8 <= data.len() {
         let id = String::from_utf8_lossy(&data[offset..offset + 4]).to_string();
-        let size = u32::from_le_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
+        let size = u32::from_le_bytes([
+            data[offset + 4],
+            data[offset + 5],
+            data[offset + 6],
+            data[offset + 7],
+        ]) as usize;
         if offset + 8 + size > data.len() {
             break;
         }
@@ -1659,7 +1941,12 @@ fn wav_quality_from(data: &[u8]) -> Quality {
     let mut offset = 12usize;
     while offset + 8 <= data.len() {
         let chunk_id = &data[offset..offset + 4];
-        let size = u32::from_le_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
+        let size = u32::from_le_bytes([
+            data[offset + 4],
+            data[offset + 5],
+            data[offset + 6],
+            data[offset + 7],
+        ]) as usize;
         if offset + 8 + size > data.len() {
             break;
         }
@@ -1730,7 +2017,8 @@ fn read_asf_file(path: &Path, _sink: ArtSink<'_>) -> Option<ExtractedTags> {
         title: view.title.clone(),
         artist: view.author.clone(),
         album: asf_lookup(&view, "WM/AlbumTitle"),
-        album_artist: asf_lookup(&view, "WM/AlbumArtist").or_else(|| asf_lookup(&view, "WM/AlbumArtistSort")),
+        album_artist: asf_lookup(&view, "WM/AlbumArtist")
+            .or_else(|| asf_lookup(&view, "WM/AlbumArtistSort")),
         genre: asf_lookup(&view, "WM/Genre").or_else(|| asf_lookup(&view, "WM/GenreID")),
         year: asf_lookup(&view, "WM/Year")
             .and_then(|y| y.chars().take(4).collect::<String>().parse().ok())
@@ -1772,8 +2060,14 @@ fn parse_asf(data: &[u8]) -> Option<(AsfView, Quality)> {
     while offset + 24 <= end {
         let guid = &data[offset..offset + 16];
         let size = u64::from_le_bytes([
-            data[offset + 16], data[offset + 17], data[offset + 18], data[offset + 19],
-            data[offset + 20], data[offset + 21], data[offset + 22], data[offset + 23],
+            data[offset + 16],
+            data[offset + 17],
+            data[offset + 18],
+            data[offset + 19],
+            data[offset + 20],
+            data[offset + 21],
+            data[offset + 22],
+            data[offset + 23],
         ]);
         if size < 24 || offset + size as usize > end {
             break;
@@ -1827,13 +2121,19 @@ fn parse_asf(data: &[u8]) -> Option<(AsfView, Quality)> {
                 let value_bytes = &body[cursor..cursor + value_len];
                 cursor += value_len;
                 if value_type == 0 {
-                    view.extended.push((name, decode_utf16le_string(value_bytes)));
+                    view.extended
+                        .push((name, decode_utf16le_string(value_bytes)));
                 }
             }
         } else if guid == ASF_STREAM_PROPERTIES_GUID && body.len() >= 68 {
             let stream_type = &body[0..16];
             // Audio stream type GUID: 00000001-0000-0010-8000-00AA00389B71.
-            if stream_type == [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71] {
+            if stream_type
+                == [
+                    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00,
+                    0x38, 0x9B, 0x71,
+                ]
+            {
                 let channels = u16::from_le_bytes([body[54], body[55]]) as u32;
                 let sample_rate = u32::from_le_bytes([body[56], body[57], body[58], body[59]]);
                 let avg_bytes = u32::from_le_bytes([body[60], body[61], body[62], body[63]]);
@@ -1895,10 +2195,14 @@ fn read_ape_container(path: &Path, sink: ArtSink<'_>) -> Option<ExtractedTags> {
     tags.title = first_value(&get("Title"));
     tags.artist = join_values(&get("Artist"));
     tags.album = first_value(&get("Album"));
-    tags.album_artist = join_values(&get("Album Artist")).or_else(|| join_values(&get("AlbumArtist")));
+    tags.album_artist =
+        join_values(&get("Album Artist")).or_else(|| join_values(&get("AlbumArtist")));
     tags.genre = join_values(&get("Genre"));
     let year_value = get("Year").first().cloned();
-    let track_value = get("Track").first().cloned().or_else(|| get("TrackNumber").first().cloned());
+    let track_value = get("Track")
+        .first()
+        .cloned()
+        .or_else(|| get("TrackNumber").first().cloned());
     tags.year = year_value
         .and_then(|y| y.chars().take(4).collect::<String>().parse().ok())
         .unwrap_or(0);
@@ -1938,8 +2242,18 @@ pub fn parse_ape_items(data: &[u8]) -> Vec<(String, Vec<String>)> {
         if offset + 8 > items_end {
             break;
         }
-        let size = u32::from_le_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]) as usize;
-        let _flags = u32::from_le_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]);
+        let size = u32::from_le_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ]) as usize;
+        let _flags = u32::from_le_bytes([
+            data[offset + 4],
+            data[offset + 5],
+            data[offset + 6],
+            data[offset + 7],
+        ]);
         offset += 8;
         if size > items_end.saturating_sub(offset) {
             break;
@@ -1970,7 +2284,9 @@ fn find_last_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.len() > haystack.len() {
         return None;
     }
-    haystack.windows(needle.len()).rposition(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .rposition(|window| window == needle)
 }
 
 const WAVPACK_RATES: &[u32] = &[
@@ -1986,12 +2302,30 @@ fn wavpack_quality(path: &Path) -> Quality {
     if pos + 28 > data.len() {
         return Quality::default();
     }
-    let total_samples = u32::from_le_bytes([data[pos + 16], data[pos + 17], data[pos + 18], data[pos + 19]]);
-    let flags = u32::from_le_bytes([data[pos + 24], data[pos + 25], data[pos + 26], data[pos + 27]]);
+    let total_samples = u32::from_le_bytes([
+        data[pos + 16],
+        data[pos + 17],
+        data[pos + 18],
+        data[pos + 19],
+    ]);
+    let flags = u32::from_le_bytes([
+        data[pos + 24],
+        data[pos + 25],
+        data[pos + 26],
+        data[pos + 27],
+    ]);
     let rate_index = ((flags >> 23) & 0x0F) as usize;
     let rate = WAVPACK_RATES.get(rate_index).copied().unwrap_or(44100);
-    let samples = if total_samples == 0xFFFF_FFFF { 0 } else { total_samples as u64 };
-    let duration = if samples > 0 { samples * 1000 / rate as u64 } else { 0 };
+    let samples = if total_samples == 0xFFFF_FFFF {
+        0
+    } else {
+        total_samples as u64
+    };
+    let duration = if samples > 0 {
+        samples * 1000 / rate as u64
+    } else {
+        0
+    };
     Quality {
         container: "taglib/wavpack",
         duration_ms: duration,
@@ -2007,14 +2341,22 @@ fn wavpack_quality(path: &Path) -> Quality {
 
 fn read_aiff_file(path: &Path, sink: ArtSink<'_>) -> Option<ExtractedTags> {
     let data = std::fs::read(path).ok()?;
-    if data.len() < 12 || &data[0..4] != b"FORM" || (&data[8..12] != b"AIFF" && &data[8..12] != b"AIFC") {
+    if data.len() < 12
+        || &data[0..4] != b"FORM"
+        || (&data[8..12] != b"AIFF" && &data[8..12] != b"AIFC")
+    {
         return None;
     }
     let mut tags = ExtractedTags::default();
     let mut offset = 12usize;
     while offset + 8 <= data.len() {
         let chunk = &data[offset..offset + 4];
-        let size = u32::from_be_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
+        let size = u32::from_be_bytes([
+            data[offset + 4],
+            data[offset + 5],
+            data[offset + 6],
+            data[offset + 7],
+        ]) as usize;
         if offset + 8 + size > data.len() {
             break;
         }
@@ -2052,7 +2394,10 @@ fn read_ieee_754_80_be(bytes: &[u8]) -> Option<f64> {
 
 fn aiff_quality(path: &Path) -> Quality {
     let data = std::fs::read(path).unwrap_or_default();
-    if data.len() < 12 || &data[0..4] != b"FORM" || (&data[8..12] != b"AIFF" && &data[8..12] != b"AIFC") {
+    if data.len() < 12
+        || &data[0..4] != b"FORM"
+        || (&data[8..12] != b"AIFF" && &data[8..12] != b"AIFC")
+    {
         return Quality::default();
     }
     let mut quality = Quality {
@@ -2062,7 +2407,12 @@ fn aiff_quality(path: &Path) -> Quality {
     let mut offset = 12usize;
     while offset + 8 <= data.len() {
         let chunk = &data[offset..offset + 4];
-        let size = u32::from_be_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
+        let size = u32::from_be_bytes([
+            data[offset + 4],
+            data[offset + 5],
+            data[offset + 6],
+            data[offset + 7],
+        ]) as usize;
         if offset + 8 + size > data.len() {
             break;
         }
@@ -2093,7 +2443,9 @@ fn read_dsf_file(path: &Path, sink: ArtSink<'_>) -> Option<ExtractedTags> {
     if data.len() < 12 || &data[0..4] != b"DSD " {
         return None;
     }
-    let metadata_ptr = u64::from_le_bytes([data[20], data[21], data[22], data[23], data[24], data[25], data[26], data[27]]) as usize;
+    let metadata_ptr = u64::from_le_bytes([
+        data[20], data[21], data[22], data[23], data[24], data[25], data[26], data[27],
+    ]) as usize;
     if metadata_ptr > 0 && metadata_ptr + 10 <= data.len() {
         if let Some((view, _)) = scan_id3v2(&data[metadata_ptr..]) {
             let mut tags = tags_from_id3(&view);
@@ -2124,13 +2476,33 @@ fn dsf_quality(path: &Path) -> Quality {
     if offset + 64 > data.len() || &data[offset..offset + 4] != b"fmt " {
         return Quality::default();
     }
-    let freq = u32::from_le_bytes([data[offset + 28], data[offset + 29], data[offset + 30], data[offset + 31]]);
-    let bits = u32::from_le_bytes([data[offset + 32], data[offset + 33], data[offset + 34], data[offset + 35]]);
-    let samples = u64::from_le_bytes([
-        data[offset + 36], data[offset + 37], data[offset + 38], data[offset + 39],
-        data[offset + 40], data[offset + 41], data[offset + 42], data[offset + 43],
+    let freq = u32::from_le_bytes([
+        data[offset + 28],
+        data[offset + 29],
+        data[offset + 30],
+        data[offset + 31],
     ]);
-    let duration = if freq > 0 { samples * 1000 / freq as u64 } else { 0 };
+    let bits = u32::from_le_bytes([
+        data[offset + 32],
+        data[offset + 33],
+        data[offset + 34],
+        data[offset + 35],
+    ]);
+    let samples = u64::from_le_bytes([
+        data[offset + 36],
+        data[offset + 37],
+        data[offset + 38],
+        data[offset + 39],
+        data[offset + 40],
+        data[offset + 41],
+        data[offset + 42],
+        data[offset + 43],
+    ]);
+    let duration = if freq > 0 {
+        samples * 1000 / freq as u64
+    } else {
+        0
+    };
     Quality {
         container: "taglib/dsf",
         duration_ms: duration,
@@ -2176,7 +2548,9 @@ fn find_tta_header(data: &[u8]) -> Option<usize> {
             | ((data[8] as usize & 0x7F) << 7)
             | (data[9] as usize & 0x7F);
         let offset = 10 + tag_size;
-        if offset + 4 <= data.len() && (&data[offset..offset + 4] == b"TTA1" || &data[offset..offset + 4] == b"TTA2") {
+        if offset + 4 <= data.len()
+            && (&data[offset..offset + 4] == b"TTA1" || &data[offset..offset + 4] == b"TTA2")
+        {
             return Some(offset);
         }
     }
@@ -2187,11 +2561,25 @@ fn tta_quality(path: &Path) -> Quality {
     let data = std::fs::read(path).unwrap_or_default();
     if let Some(header) = find_tta_header(&data) {
         if header + 20 <= data.len() {
-            let rate = u32::from_le_bytes([data[header + 10], data[header + 11], data[header + 12], data[header + 13]]);
-            let samples = u32::from_le_bytes([data[header + 14], data[header + 15], data[header + 16], data[header + 17]]) as u64;
+            let rate = u32::from_le_bytes([
+                data[header + 10],
+                data[header + 11],
+                data[header + 12],
+                data[header + 13],
+            ]);
+            let samples = u32::from_le_bytes([
+                data[header + 14],
+                data[header + 15],
+                data[header + 16],
+                data[header + 17],
+            ]) as u64;
             let bits = u16::from_le_bytes([data[header + 8], data[header + 9]]) as u32;
             let channels = u16::from_le_bytes([data[header + 6], data[header + 7]]) as u32;
-            let duration = if rate > 0 { samples * 1000 / rate as u64 } else { 0 };
+            let duration = if rate > 0 {
+                samples * 1000 / rate as u64
+            } else {
+                0
+            };
             let _ = channels;
             return Quality {
                 container: "taglib/tta",
@@ -2213,7 +2601,8 @@ fn tta_quality(path: &Path) -> Quality {
 // ======================================================================
 
 const AAC_RATES: &[u32] = &[
-    96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350, 0, 0, 0,
+    96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350, 0, 0,
+    0,
 ];
 
 fn read_aac_file(path: &Path, sink: ArtSink<'_>) -> Option<ExtractedTags> {
@@ -2294,9 +2683,15 @@ pub const ADDITIONAL_STANDARD_FIELDS: &[(&str, &str)] = &[
     ("CONDUCTOR", "Conductor"),
     ("COPYRIGHT", "Copyright"),
     ("MUSICBRAINZ_ARTIST_ID", "MusicBrainz artist ID"),
-    ("MUSICBRAINZ_RELEASE_GROUP_ID", "MusicBrainz release group ID"),
+    (
+        "MUSICBRAINZ_RELEASE_GROUP_ID",
+        "MusicBrainz release group ID",
+    ),
     ("MUSICBRAINZ_RELEASE_ID", "MusicBrainz release ID"),
-    ("MUSICBRAINZ_RELEASE_ARTIST_ID", "MusicBrainz release artist ID"),
+    (
+        "MUSICBRAINZ_RELEASE_ARTIST_ID",
+        "MusicBrainz release artist ID",
+    ),
     ("MUSICBRAINZ_TRACK_ID", "MusicBrainz track ID"),
     ("MUSICBRAINZ_DISC_ID", "MusicBrainz disc ID"),
     ("MUSICIP_ID", "MusicIP ID"),
@@ -2317,30 +2712,119 @@ pub const ADDITIONAL_STANDARD_FIELDS: &[(&str, &str)] = &[
 
 /// Field names that are edited by the standard tag surface (CommonFields set).
 pub const COMMON_FIELDS: &[&str] = &[
-    "TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "ALBUM ARTIST", "GENRE", "DATE", "YEAR", "TRACK",
-    "TRACKNUMBER", "LYRICS", "COVERART", "METADATA_BLOCK_PICTURE", "WM/TITLE", "WM/AUTHOR",
-    "WM/ALBUMTITLE", "WM/ALBUMARTIST", "WM/GENRE", "WM/YEAR", "WM/TRACKNUMBER", "WM/LYRICS",
-    "WM/PICTURE", "ALBUM ARTIST", "TRACK", "TITLE_SORT", "TITLESORT", "SORTNAME", "SUBTITLE",
-    "DESCRIPTION", "ARTIST_SORT", "ARTISTSORT", "SORTARTIST", "ARTIST_ROLE", "PERFORMER_ROLE",
-    "ALBUM_ARTIST_SORT", "ALBUMARTISTSORT", "COMPOSER", "COMPOSERS", "COMPOSER_SORT",
-    "COMPOSERSORT", "ALBUM_SORT", "SORTALBUM", "COMMENT", "TRACKCOUNT", "TRACKTOTAL",
-    "TOTALTRACKS", "DISC", "DISCNUMBER", "DISCCOUNT", "DISCTOTAL", "TOTALDISCS", "GROUPING",
-    "CONTENTGROUP", "BPM", "BEATSPERMINUTE", "CONDUCTOR", "COPYRIGHT", "DATE_TAGGED",
-    "MUSICBRAINZ_ARTIST_ID", "MUSICBRAINZ_RELEASE_GROUP_ID", "MUSICBRAINZ_RELEASE_ID",
-    "MUSICBRAINZ_RELEASE_ARTIST_ID", "MUSICBRAINZ_TRACK_ID", "MUSICBRAINZ_DISC_ID", "MUSICIP_ID",
-    "AMAZON_ID", "MUSICBRAINZ_RELEASE_STATUS", "MUSICBRAINZ_RELEASE_TYPE",
-    "MUSICBRAINZ_RELEASE_COUNTRY", "REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
-    "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK", "INITIAL_KEY", "REMIXED_BY", "PUBLISHER",
-    "ISRC", "WM/TITLESORT", "WM/SUBTITLE", "WM/DESCRIPTION", "WM/ARTISTSORT",
-    "WM/ALBUMARTISTSORT", "WM/COMPOSERS", "WM/COMPOSERSORT", "WM/ALBUMSORT", "WM/COMMENT",
-    "WM/TRACKCOUNT", "WM/PARTOFSET", "WM/BEATSPERMINUTE", "WM/CONDUCTOR", "WM/COPYRIGHT",
-    "WM/PUBLISHER", "WM/ISRC", "WM/INITIALKEY", "WM/MODIFIEDBY", "MUSICBRAINZ/ARTIST ID",
-    "MUSICBRAINZ/RELEASE GROUP ID", "MUSICBRAINZ/ALBUM ID", "MUSICBRAINZ/ALBUM ARTIST ID",
-    "MUSICBRAINZ/TRACK ID", "MUSICBRAINZ/DISC ID", "MUSICBRAINZ/ALBUM STATUS",
-    "MUSICBRAINZ/ALBUM TYPE", "MUSICBRAINZ/ALBUM RELEASE COUNTRY", "MUSICBRAINZ ARTIST ID",
-    "MUSICBRAINZ RELEASE GROUP ID", "MUSICBRAINZ ALBUM ID", "MUSICBRAINZ ALBUM ARTIST ID",
-    "MUSICBRAINZ TRACK ID", "MUSICBRAINZ DISC ID", "MUSICBRAINZ ALBUM STATUS",
-    "MUSICBRAINZ ALBUM TYPE", "MUSICBRAINZ ALBUM RELEASE COUNTRY",
+    "TITLE",
+    "ARTIST",
+    "ALBUM",
+    "ALBUMARTIST",
+    "ALBUM ARTIST",
+    "GENRE",
+    "DATE",
+    "YEAR",
+    "TRACK",
+    "TRACKNUMBER",
+    "LYRICS",
+    "COVERART",
+    "METADATA_BLOCK_PICTURE",
+    "WM/TITLE",
+    "WM/AUTHOR",
+    "WM/ALBUMTITLE",
+    "WM/ALBUMARTIST",
+    "WM/GENRE",
+    "WM/YEAR",
+    "WM/TRACKNUMBER",
+    "WM/LYRICS",
+    "WM/PICTURE",
+    "ALBUM ARTIST",
+    "TRACK",
+    "TITLE_SORT",
+    "TITLESORT",
+    "SORTNAME",
+    "SUBTITLE",
+    "DESCRIPTION",
+    "ARTIST_SORT",
+    "ARTISTSORT",
+    "SORTARTIST",
+    "ARTIST_ROLE",
+    "PERFORMER_ROLE",
+    "ALBUM_ARTIST_SORT",
+    "ALBUMARTISTSORT",
+    "COMPOSER",
+    "COMPOSERS",
+    "COMPOSER_SORT",
+    "COMPOSERSORT",
+    "ALBUM_SORT",
+    "SORTALBUM",
+    "COMMENT",
+    "TRACKCOUNT",
+    "TRACKTOTAL",
+    "TOTALTRACKS",
+    "DISC",
+    "DISCNUMBER",
+    "DISCCOUNT",
+    "DISCTOTAL",
+    "TOTALDISCS",
+    "GROUPING",
+    "CONTENTGROUP",
+    "BPM",
+    "BEATSPERMINUTE",
+    "CONDUCTOR",
+    "COPYRIGHT",
+    "DATE_TAGGED",
+    "MUSICBRAINZ_ARTIST_ID",
+    "MUSICBRAINZ_RELEASE_GROUP_ID",
+    "MUSICBRAINZ_RELEASE_ID",
+    "MUSICBRAINZ_RELEASE_ARTIST_ID",
+    "MUSICBRAINZ_TRACK_ID",
+    "MUSICBRAINZ_DISC_ID",
+    "MUSICIP_ID",
+    "AMAZON_ID",
+    "MUSICBRAINZ_RELEASE_STATUS",
+    "MUSICBRAINZ_RELEASE_TYPE",
+    "MUSICBRAINZ_RELEASE_COUNTRY",
+    "REPLAYGAIN_TRACK_GAIN",
+    "REPLAYGAIN_TRACK_PEAK",
+    "REPLAYGAIN_ALBUM_GAIN",
+    "REPLAYGAIN_ALBUM_PEAK",
+    "INITIAL_KEY",
+    "REMIXED_BY",
+    "PUBLISHER",
+    "ISRC",
+    "WM/TITLESORT",
+    "WM/SUBTITLE",
+    "WM/DESCRIPTION",
+    "WM/ARTISTSORT",
+    "WM/ALBUMARTISTSORT",
+    "WM/COMPOSERS",
+    "WM/COMPOSERSORT",
+    "WM/ALBUMSORT",
+    "WM/COMMENT",
+    "WM/TRACKCOUNT",
+    "WM/PARTOFSET",
+    "WM/BEATSPERMINUTE",
+    "WM/CONDUCTOR",
+    "WM/COPYRIGHT",
+    "WM/PUBLISHER",
+    "WM/ISRC",
+    "WM/INITIALKEY",
+    "WM/MODIFIEDBY",
+    "MUSICBRAINZ/ARTIST ID",
+    "MUSICBRAINZ/RELEASE GROUP ID",
+    "MUSICBRAINZ/ALBUM ID",
+    "MUSICBRAINZ/ALBUM ARTIST ID",
+    "MUSICBRAINZ/TRACK ID",
+    "MUSICBRAINZ/DISC ID",
+    "MUSICBRAINZ/ALBUM STATUS",
+    "MUSICBRAINZ/ALBUM TYPE",
+    "MUSICBRAINZ/ALBUM RELEASE COUNTRY",
+    "MUSICBRAINZ ARTIST ID",
+    "MUSICBRAINZ RELEASE GROUP ID",
+    "MUSICBRAINZ ALBUM ID",
+    "MUSICBRAINZ ALBUM ARTIST ID",
+    "MUSICBRAINZ TRACK ID",
+    "MUSICBRAINZ DISC ID",
+    "MUSICBRAINZ ALBUM STATUS",
+    "MUSICBRAINZ ALBUM TYPE",
+    "MUSICBRAINZ ALBUM RELEASE COUNTRY",
 ];
 
 pub fn is_common_field(key: &str) -> bool {
@@ -2417,7 +2901,10 @@ pub fn read_custom_fields(path: &Path) -> BTreeMap<String, String> {
                 }
                 for (id, values) in &view.text {
                     if !is_common_id3_frame(id) && !values.is_empty() {
-                        out.insert(format!("ID3:{}", id), join_values(values).unwrap_or_default());
+                        out.insert(
+                            format!("ID3:{}", id),
+                            join_values(values).unwrap_or_default(),
+                        );
                     }
                 }
             }
@@ -2435,12 +2922,18 @@ fn id3_tag_payload<'a>(data: &'a [u8], path: &Path) -> Option<(Id3View, usize)> 
             let mut offset = 12usize;
             while offset + 8 <= data.len() {
                 let chunk = &data[offset..offset + 4];
-                let size = u32::from_le_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
+                let size = u32::from_le_bytes([
+                    data[offset + 4],
+                    data[offset + 5],
+                    data[offset + 6],
+                    data[offset + 7],
+                ]) as usize;
                 if offset + 8 + size > data.len() {
                     break;
                 }
                 if chunk == b"ID3 " || chunk == b"id3 " {
-                    return scan_id3v2(&data[offset + 8..offset + 8 + size]).map(|(v, u)| (v, offset + 8 + u));
+                    return scan_id3v2(&data[offset + 8..offset + 8 + size])
+                        .map(|(v, u)| (v, offset + 8 + u));
                 }
                 offset += 8 + size + (size & 1);
             }
@@ -2450,19 +2943,27 @@ fn id3_tag_payload<'a>(data: &'a [u8], path: &Path) -> Option<(Id3View, usize)> 
             let mut offset = 12usize;
             while offset + 8 <= data.len() {
                 let chunk = &data[offset..offset + 4];
-                let size = u32::from_be_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
+                let size = u32::from_be_bytes([
+                    data[offset + 4],
+                    data[offset + 5],
+                    data[offset + 6],
+                    data[offset + 7],
+                ]) as usize;
                 if offset + 8 + size > data.len() {
                     break;
                 }
                 if chunk == b"ID3 " || chunk == b"id3 " {
-                    return scan_id3v2(&data[offset + 8..offset + 8 + size]).map(|(v, u)| (v, offset + 8 + u));
+                    return scan_id3v2(&data[offset + 8..offset + 8 + size])
+                        .map(|(v, u)| (v, offset + 8 + u));
                 }
                 offset += 8 + size + (size & 1);
             }
             None
         }
         "dsf" => {
-            let metadata_ptr = u64::from_le_bytes([data[20], data[21], data[22], data[23], data[24], data[25], data[26], data[27]]) as usize;
+            let metadata_ptr = u64::from_le_bytes([
+                data[20], data[21], data[22], data[23], data[24], data[25], data[26], data[27],
+            ]) as usize;
             if metadata_ptr > 0 && metadata_ptr < data.len() {
                 return scan_id3v2(&data[metadata_ptr..]).map(|(v, u)| (v, metadata_ptr + u));
             }
@@ -2566,42 +3067,225 @@ fn put(out: &mut BTreeMap<String, String>, key: &str, value: Option<String>) {
 }
 
 fn apply_xiph_additional(comments: &[(String, Vec<String>)], out: &mut BTreeMap<String, String>) {
-    put(out, "TITLE_SORT", join_values(&lookup_any(comments, &["TITLESORT", "TITLE_SORT", "SORTNAME"])));
-    put(out, "SUBTITLE", join_values(&lookup_any(comments, &["SUBTITLE"])));
-    put(out, "DESCRIPTION", join_values(&lookup_any(comments, &["DESCRIPTION"])));
-    put(out, "ARTIST_SORT", join_values(&lookup_any(comments, &["ARTISTSORT", "ARTIST_SORT", "SORTARTIST"])));
-    put(out, "ARTIST_ROLE", join_values(&lookup_any(comments, &["ARTIST_ROLE", "PERFORMER_ROLE"])));
-    put(out, "ALBUM_ARTIST_SORT", join_values(&lookup_any(comments, &["ALBUMARTISTSORT", "ALBUM_ARTIST_SORT"])));
-    put(out, "COMPOSERS", join_values(&lookup_any(comments, &["COMPOSER", "COMPOSERS"])));
-    put(out, "COMPOSER_SORT", join_values(&lookup_any(comments, &["COMPOSERSORT", "COMPOSER_SORT"])));
-    put(out, "ALBUM_SORT", join_values(&lookup_any(comments, &["ALBUMSORT", "ALBUM_SORT", "SORTALBUM"])));
-    put(out, "COMMENT", join_values(&lookup_any(comments, &["COMMENT"])));
-    put(out, "TRACK_COUNT", join_values(&lookup_any(comments, &["TRACKTOTAL", "TRACKCOUNT", "TOTALTRACKS"])));
-    put(out, "DISC", join_values(&lookup_any(comments, &["DISCNUMBER", "DISC"])));
-    put(out, "DISC_COUNT", join_values(&lookup_any(comments, &["DISCTOTAL", "DISCCOUNT", "TOTALDISCS"])));
-    put(out, "GROUPING", join_values(&lookup_any(comments, &["GROUPING", "CONTENTGROUP"])));
-    put(out, "BPM", join_values(&lookup_any(comments, &["BPM", "BEATSPERMINUTE"])));
-    put(out, "CONDUCTOR", join_values(&lookup_any(comments, &["CONDUCTOR"])));
-    put(out, "COPYRIGHT", join_values(&lookup_any(comments, &["COPYRIGHT"])));
-    put(out, "MUSICBRAINZ_ARTIST_ID", join_values(&lookup_any(comments, &["MUSICBRAINZ_ARTIST_ID"])));
-    put(out, "MUSICBRAINZ_RELEASE_GROUP_ID", join_values(&lookup_any(comments, &["MUSICBRAINZ_RELEASE_GROUP_ID"])));
-    put(out, "MUSICBRAINZ_RELEASE_ID", join_values(&lookup_any(comments, &["MUSICBRAINZ_RELEASE_ID", "MUSICBRAINZ_ALBUM_ID"])));
-    put(out, "MUSICBRAINZ_RELEASE_ARTIST_ID", join_values(&lookup_any(comments, &["MUSICBRAINZ_RELEASE_ARTIST_ID", "MUSICBRAINZ_ALBUM_ARTIST_ID"])));
-    put(out, "MUSICBRAINZ_TRACK_ID", join_values(&lookup_any(comments, &["MUSICBRAINZ_TRACK_ID"])));
-    put(out, "MUSICBRAINZ_DISC_ID", join_values(&lookup_any(comments, &["MUSICBRAINZ_DISC_ID"])));
-    put(out, "MUSICIP_ID", join_values(&lookup_any(comments, &["MUSICIP_ID"])));
-    put(out, "AMAZON_ID", join_values(&lookup_any(comments, &["AMAZON_ID"])));
-    put(out, "MUSICBRAINZ_RELEASE_STATUS", join_values(&lookup_any(comments, &["MUSICBRAINZ_RELEASE_STATUS", "MUSICBRAINZ_ALBUM_STATUS"])));
-    put(out, "MUSICBRAINZ_RELEASE_TYPE", join_values(&lookup_any(comments, &["MUSICBRAINZ_RELEASE_TYPE", "MUSICBRAINZ_ALBUM_TYPE"])));
-    put(out, "MUSICBRAINZ_RELEASE_COUNTRY", join_values(&lookup_any(comments, &["MUSICBRAINZ_RELEASE_COUNTRY", "MUSICBRAINZ_ALBUM_RELEASE_COUNTRY"])));
-    put(out, "DATE_TAGGED", join_values(&lookup_any(comments, &["DATE_TAGGED"])));
-    put(out, "REPLAYGAIN_TRACK_GAIN", join_values(&lookup_any(comments, &["REPLAYGAIN_TRACK_GAIN"])));
-    put(out, "REPLAYGAIN_TRACK_PEAK", join_values(&lookup_any(comments, &["REPLAYGAIN_TRACK_PEAK"])));
-    put(out, "REPLAYGAIN_ALBUM_GAIN", join_values(&lookup_any(comments, &["REPLAYGAIN_ALBUM_GAIN"])));
-    put(out, "REPLAYGAIN_ALBUM_PEAK", join_values(&lookup_any(comments, &["REPLAYGAIN_ALBUM_PEAK"])));
-    put(out, "INITIAL_KEY", join_values(&lookup_any(comments, &["INITIAL_KEY", "KEY"])));
-    put(out, "REMIXED_BY", join_values(&lookup_any(comments, &["REMIXED_BY"])));
-    put(out, "PUBLISHER", join_values(&lookup_any(comments, &["PUBLISHER"])));
+    put(
+        out,
+        "TITLE_SORT",
+        join_values(&lookup_any(
+            comments,
+            &["TITLESORT", "TITLE_SORT", "SORTNAME"],
+        )),
+    );
+    put(
+        out,
+        "SUBTITLE",
+        join_values(&lookup_any(comments, &["SUBTITLE"])),
+    );
+    put(
+        out,
+        "DESCRIPTION",
+        join_values(&lookup_any(comments, &["DESCRIPTION"])),
+    );
+    put(
+        out,
+        "ARTIST_SORT",
+        join_values(&lookup_any(
+            comments,
+            &["ARTISTSORT", "ARTIST_SORT", "SORTARTIST"],
+        )),
+    );
+    put(
+        out,
+        "ARTIST_ROLE",
+        join_values(&lookup_any(comments, &["ARTIST_ROLE", "PERFORMER_ROLE"])),
+    );
+    put(
+        out,
+        "ALBUM_ARTIST_SORT",
+        join_values(&lookup_any(
+            comments,
+            &["ALBUMARTISTSORT", "ALBUM_ARTIST_SORT"],
+        )),
+    );
+    put(
+        out,
+        "COMPOSERS",
+        join_values(&lookup_any(comments, &["COMPOSER", "COMPOSERS"])),
+    );
+    put(
+        out,
+        "COMPOSER_SORT",
+        join_values(&lookup_any(comments, &["COMPOSERSORT", "COMPOSER_SORT"])),
+    );
+    put(
+        out,
+        "ALBUM_SORT",
+        join_values(&lookup_any(
+            comments,
+            &["ALBUMSORT", "ALBUM_SORT", "SORTALBUM"],
+        )),
+    );
+    put(
+        out,
+        "COMMENT",
+        join_values(&lookup_any(comments, &["COMMENT"])),
+    );
+    put(
+        out,
+        "TRACK_COUNT",
+        join_values(&lookup_any(
+            comments,
+            &["TRACKTOTAL", "TRACKCOUNT", "TOTALTRACKS"],
+        )),
+    );
+    put(
+        out,
+        "DISC",
+        join_values(&lookup_any(comments, &["DISCNUMBER", "DISC"])),
+    );
+    put(
+        out,
+        "DISC_COUNT",
+        join_values(&lookup_any(
+            comments,
+            &["DISCTOTAL", "DISCCOUNT", "TOTALDISCS"],
+        )),
+    );
+    put(
+        out,
+        "GROUPING",
+        join_values(&lookup_any(comments, &["GROUPING", "CONTENTGROUP"])),
+    );
+    put(
+        out,
+        "BPM",
+        join_values(&lookup_any(comments, &["BPM", "BEATSPERMINUTE"])),
+    );
+    put(
+        out,
+        "CONDUCTOR",
+        join_values(&lookup_any(comments, &["CONDUCTOR"])),
+    );
+    put(
+        out,
+        "COPYRIGHT",
+        join_values(&lookup_any(comments, &["COPYRIGHT"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_ARTIST_ID",
+        join_values(&lookup_any(comments, &["MUSICBRAINZ_ARTIST_ID"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_GROUP_ID",
+        join_values(&lookup_any(comments, &["MUSICBRAINZ_RELEASE_GROUP_ID"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_ID",
+        join_values(&lookup_any(
+            comments,
+            &["MUSICBRAINZ_RELEASE_ID", "MUSICBRAINZ_ALBUM_ID"],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_ARTIST_ID",
+        join_values(&lookup_any(
+            comments,
+            &[
+                "MUSICBRAINZ_RELEASE_ARTIST_ID",
+                "MUSICBRAINZ_ALBUM_ARTIST_ID",
+            ],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_TRACK_ID",
+        join_values(&lookup_any(comments, &["MUSICBRAINZ_TRACK_ID"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_DISC_ID",
+        join_values(&lookup_any(comments, &["MUSICBRAINZ_DISC_ID"])),
+    );
+    put(
+        out,
+        "MUSICIP_ID",
+        join_values(&lookup_any(comments, &["MUSICIP_ID"])),
+    );
+    put(
+        out,
+        "AMAZON_ID",
+        join_values(&lookup_any(comments, &["AMAZON_ID"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_STATUS",
+        join_values(&lookup_any(
+            comments,
+            &["MUSICBRAINZ_RELEASE_STATUS", "MUSICBRAINZ_ALBUM_STATUS"],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_TYPE",
+        join_values(&lookup_any(
+            comments,
+            &["MUSICBRAINZ_RELEASE_TYPE", "MUSICBRAINZ_ALBUM_TYPE"],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_COUNTRY",
+        join_values(&lookup_any(
+            comments,
+            &[
+                "MUSICBRAINZ_RELEASE_COUNTRY",
+                "MUSICBRAINZ_ALBUM_RELEASE_COUNTRY",
+            ],
+        )),
+    );
+    put(
+        out,
+        "DATE_TAGGED",
+        join_values(&lookup_any(comments, &["DATE_TAGGED"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_TRACK_GAIN",
+        join_values(&lookup_any(comments, &["REPLAYGAIN_TRACK_GAIN"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_TRACK_PEAK",
+        join_values(&lookup_any(comments, &["REPLAYGAIN_TRACK_PEAK"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_ALBUM_GAIN",
+        join_values(&lookup_any(comments, &["REPLAYGAIN_ALBUM_GAIN"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_ALBUM_PEAK",
+        join_values(&lookup_any(comments, &["REPLAYGAIN_ALBUM_PEAK"])),
+    );
+    put(
+        out,
+        "INITIAL_KEY",
+        join_values(&lookup_any(comments, &["INITIAL_KEY", "KEY"])),
+    );
+    put(
+        out,
+        "REMIXED_BY",
+        join_values(&lookup_any(comments, &["REMIXED_BY"])),
+    );
+    put(
+        out,
+        "PUBLISHER",
+        join_values(&lookup_any(comments, &["PUBLISHER"])),
+    );
     put(out, "ISRC", join_values(&lookup_any(comments, &["ISRC"])));
 }
 
@@ -2610,26 +3294,70 @@ fn apply_asf_additional(view: &AsfView, out: &mut BTreeMap<String, String>) {
     put(out, "SUBTITLE", asf_lookup(view, "WM/SubTitle"));
     put(out, "DESCRIPTION", asf_lookup(view, "WM/Description"));
     put(out, "ARTIST_SORT", asf_lookup(view, "WM/ArtistSort"));
-    put(out, "ALBUM_ARTIST_SORT", asf_lookup(view, "WM/AlbumArtistSort"));
+    put(
+        out,
+        "ALBUM_ARTIST_SORT",
+        asf_lookup(view, "WM/AlbumArtistSort"),
+    );
     put(out, "COMPOSERS", asf_lookup(view, "WM/Composers"));
     put(out, "COMPOSER_SORT", asf_lookup(view, "WM/ComposerSort"));
     put(out, "ALBUM_SORT", asf_lookup(view, "WM/AlbumSort"));
     put(out, "COMMENT", asf_lookup(view, "WM/Comment"));
     put(out, "TRACK_COUNT", asf_lookup(view, "WM/TrackCount"));
     put(out, "DISC", asf_lookup(view, "WM/PartOfSet"));
-    put(out, "GROUPING", asf_lookup(view, "WM/ContentGroupDescription"));
+    put(
+        out,
+        "GROUPING",
+        asf_lookup(view, "WM/ContentGroupDescription"),
+    );
     put(out, "BPM", asf_lookup(view, "WM/BeatsPerMinute"));
     put(out, "CONDUCTOR", asf_lookup(view, "WM/Conductor"));
     put(out, "COPYRIGHT", asf_lookup(view, "WM/Copyright"));
-    put(out, "MUSICBRAINZ_ARTIST_ID", asf_lookup(view, "MusicBrainz/Artist Id"));
-    put(out, "MUSICBRAINZ_RELEASE_GROUP_ID", asf_lookup(view, "MusicBrainz/Release Group Id"));
-    put(out, "MUSICBRAINZ_RELEASE_ID", asf_lookup(view, "MusicBrainz/Album Id"));
-    put(out, "MUSICBRAINZ_RELEASE_ARTIST_ID", asf_lookup(view, "MusicBrainz/Album Artist Id"));
-    put(out, "MUSICBRAINZ_TRACK_ID", asf_lookup(view, "MusicBrainz/Track Id"));
-    put(out, "MUSICBRAINZ_DISC_ID", asf_lookup(view, "MusicBrainz/Disc Id"));
-    put(out, "MUSICBRAINZ_RELEASE_STATUS", asf_lookup(view, "MusicBrainz/Album Status"));
-    put(out, "MUSICBRAINZ_RELEASE_TYPE", asf_lookup(view, "MusicBrainz/Album Type"));
-    put(out, "MUSICBRAINZ_RELEASE_COUNTRY", asf_lookup(view, "MusicBrainz/Album Release Country"));
+    put(
+        out,
+        "MUSICBRAINZ_ARTIST_ID",
+        asf_lookup(view, "MusicBrainz/Artist Id"),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_GROUP_ID",
+        asf_lookup(view, "MusicBrainz/Release Group Id"),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_ID",
+        asf_lookup(view, "MusicBrainz/Album Id"),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_ARTIST_ID",
+        asf_lookup(view, "MusicBrainz/Album Artist Id"),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_TRACK_ID",
+        asf_lookup(view, "MusicBrainz/Track Id"),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_DISC_ID",
+        asf_lookup(view, "MusicBrainz/Disc Id"),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_STATUS",
+        asf_lookup(view, "MusicBrainz/Album Status"),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_TYPE",
+        asf_lookup(view, "MusicBrainz/Album Type"),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_COUNTRY",
+        asf_lookup(view, "MusicBrainz/Album Release Country"),
+    );
     put(out, "INITIAL_KEY", asf_lookup(view, "WM/InitialKey"));
     put(out, "REMIXED_BY", asf_lookup(view, "WM/ModifiedBy"));
     put(out, "PUBLISHER", asf_lookup(view, "WM/Publisher"));
@@ -2637,42 +3365,243 @@ fn apply_asf_additional(view: &AsfView, out: &mut BTreeMap<String, String>) {
 }
 
 fn apply_ape_additional(items: &[(String, Vec<String>)], out: &mut BTreeMap<String, String>) {
-    put(out, "TITLE_SORT", join_values(&lookup_any(items, &["TITLE_SORT", "TITLESORT", "SORTNAME", "Sort Title"])));
-    put(out, "SUBTITLE", join_values(&lookup_any(items, &["SUBTITLE", "Subtitle"])));
-    put(out, "DESCRIPTION", join_values(&lookup_any(items, &["DESCRIPTION", "Description"])));
-    put(out, "ARTIST_SORT", join_values(&lookup_any(items, &["ARTIST_SORT", "ARTISTSORT", "SORTARTIST", "Sort Artist"])));
-    put(out, "ARTIST_ROLE", join_values(&lookup_any(items, &["ARTIST_ROLE", "PERFORMER_ROLE"])));
-    put(out, "ALBUM_ARTIST_SORT", join_values(&lookup_any(items, &["ALBUM_ARTIST_SORT", "ALBUMARTISTSORT", "Sort Album Artist"])));
-    put(out, "COMPOSERS", join_values(&lookup_any(items, &["COMPOSER", "COMPOSERS"])));
-    put(out, "COMPOSER_SORT", join_values(&lookup_any(items, &["COMPOSER_SORT", "COMPOSERSORT", "Sort Composer"])));
-    put(out, "ALBUM_SORT", join_values(&lookup_any(items, &["ALBUM_SORT", "ALBUMSORT", "SORTALBUM", "Sort Album"])));
-    put(out, "COMMENT", join_values(&lookup_any(items, &["COMMENT"])));
-    put(out, "TRACK_COUNT", join_values(&lookup_any(items, &["TRACK_COUNT", "TRACKTOTAL", "TRACKCOUNT"])));
-    put(out, "DISC", join_values(&lookup_any(items, &["DISC", "DISCNUMBER"])));
-    put(out, "DISC_COUNT", join_values(&lookup_any(items, &["DISC_COUNT", "DISCTOTAL", "DISCCOUNT"])));
-    put(out, "GROUPING", join_values(&lookup_any(items, &["GROUPING", "CONTENTGROUP"])));
-    put(out, "BPM", join_values(&lookup_any(items, &["BPM", "BEATSPERMINUTE"])));
-    put(out, "CONDUCTOR", join_values(&lookup_any(items, &["CONDUCTOR"])));
-    put(out, "COPYRIGHT", join_values(&lookup_any(items, &["COPYRIGHT"])));
-    put(out, "MUSICBRAINZ_ARTIST_ID", join_values(&lookup_any(items, &["MUSICBRAINZ_ARTIST_ID", "MusicBrainz Artist Id"])));
-    put(out, "MUSICBRAINZ_RELEASE_GROUP_ID", join_values(&lookup_any(items, &["MUSICBRAINZ_RELEASE_GROUP_ID", "MusicBrainz Release Group Id"])));
-    put(out, "MUSICBRAINZ_RELEASE_ID", join_values(&lookup_any(items, &["MUSICBRAINZ_RELEASE_ID", "MusicBrainz Album Id"])));
-    put(out, "MUSICBRAINZ_RELEASE_ARTIST_ID", join_values(&lookup_any(items, &["MUSICBRAINZ_RELEASE_ARTIST_ID", "MusicBrainz Album Artist Id"])));
-    put(out, "MUSICBRAINZ_TRACK_ID", join_values(&lookup_any(items, &["MUSICBRAINZ_TRACK_ID", "MusicBrainz Track Id"])));
-    put(out, "MUSICBRAINZ_DISC_ID", join_values(&lookup_any(items, &["MUSICBRAINZ_DISC_ID", "MusicBrainz Disc Id"])));
-    put(out, "MUSICIP_ID", join_values(&lookup_any(items, &["MUSICIP_ID", "MusicIP Id"])));
-    put(out, "AMAZON_ID", join_values(&lookup_any(items, &["AMAZON_ID", "Amazon Id"])));
-    put(out, "MUSICBRAINZ_RELEASE_STATUS", join_values(&lookup_any(items, &["MUSICBRAINZ_RELEASE_STATUS", "MusicBrainz Album Status"])));
-    put(out, "MUSICBRAINZ_RELEASE_TYPE", join_values(&lookup_any(items, &["MUSICBRAINZ_RELEASE_TYPE", "MusicBrainz Album Type"])));
-    put(out, "MUSICBRAINZ_RELEASE_COUNTRY", join_values(&lookup_any(items, &["MUSICBRAINZ_RELEASE_COUNTRY", "MusicBrainz Album Release Country"])));
-    put(out, "DATE_TAGGED", join_values(&lookup_any(items, &["DATE_TAGGED"])));
-    put(out, "REPLAYGAIN_TRACK_GAIN", join_values(&lookup_any(items, &["REPLAYGAIN_TRACK_GAIN"])));
-    put(out, "REPLAYGAIN_TRACK_PEAK", join_values(&lookup_any(items, &["REPLAYGAIN_TRACK_PEAK"])));
-    put(out, "REPLAYGAIN_ALBUM_GAIN", join_values(&lookup_any(items, &["REPLAYGAIN_ALBUM_GAIN"])));
-    put(out, "REPLAYGAIN_ALBUM_PEAK", join_values(&lookup_any(items, &["REPLAYGAIN_ALBUM_PEAK"])));
-    put(out, "INITIAL_KEY", join_values(&lookup_any(items, &["INITIAL_KEY"])));
-    put(out, "REMIXED_BY", join_values(&lookup_any(items, &["REMIXED_BY"])));
-    put(out, "PUBLISHER", join_values(&lookup_any(items, &["PUBLISHER"])));
+    put(
+        out,
+        "TITLE_SORT",
+        join_values(&lookup_any(
+            items,
+            &["TITLE_SORT", "TITLESORT", "SORTNAME", "Sort Title"],
+        )),
+    );
+    put(
+        out,
+        "SUBTITLE",
+        join_values(&lookup_any(items, &["SUBTITLE", "Subtitle"])),
+    );
+    put(
+        out,
+        "DESCRIPTION",
+        join_values(&lookup_any(items, &["DESCRIPTION", "Description"])),
+    );
+    put(
+        out,
+        "ARTIST_SORT",
+        join_values(&lookup_any(
+            items,
+            &["ARTIST_SORT", "ARTISTSORT", "SORTARTIST", "Sort Artist"],
+        )),
+    );
+    put(
+        out,
+        "ARTIST_ROLE",
+        join_values(&lookup_any(items, &["ARTIST_ROLE", "PERFORMER_ROLE"])),
+    );
+    put(
+        out,
+        "ALBUM_ARTIST_SORT",
+        join_values(&lookup_any(
+            items,
+            &["ALBUM_ARTIST_SORT", "ALBUMARTISTSORT", "Sort Album Artist"],
+        )),
+    );
+    put(
+        out,
+        "COMPOSERS",
+        join_values(&lookup_any(items, &["COMPOSER", "COMPOSERS"])),
+    );
+    put(
+        out,
+        "COMPOSER_SORT",
+        join_values(&lookup_any(
+            items,
+            &["COMPOSER_SORT", "COMPOSERSORT", "Sort Composer"],
+        )),
+    );
+    put(
+        out,
+        "ALBUM_SORT",
+        join_values(&lookup_any(
+            items,
+            &["ALBUM_SORT", "ALBUMSORT", "SORTALBUM", "Sort Album"],
+        )),
+    );
+    put(
+        out,
+        "COMMENT",
+        join_values(&lookup_any(items, &["COMMENT"])),
+    );
+    put(
+        out,
+        "TRACK_COUNT",
+        join_values(&lookup_any(
+            items,
+            &["TRACK_COUNT", "TRACKTOTAL", "TRACKCOUNT"],
+        )),
+    );
+    put(
+        out,
+        "DISC",
+        join_values(&lookup_any(items, &["DISC", "DISCNUMBER"])),
+    );
+    put(
+        out,
+        "DISC_COUNT",
+        join_values(&lookup_any(
+            items,
+            &["DISC_COUNT", "DISCTOTAL", "DISCCOUNT"],
+        )),
+    );
+    put(
+        out,
+        "GROUPING",
+        join_values(&lookup_any(items, &["GROUPING", "CONTENTGROUP"])),
+    );
+    put(
+        out,
+        "BPM",
+        join_values(&lookup_any(items, &["BPM", "BEATSPERMINUTE"])),
+    );
+    put(
+        out,
+        "CONDUCTOR",
+        join_values(&lookup_any(items, &["CONDUCTOR"])),
+    );
+    put(
+        out,
+        "COPYRIGHT",
+        join_values(&lookup_any(items, &["COPYRIGHT"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_ARTIST_ID",
+        join_values(&lookup_any(
+            items,
+            &["MUSICBRAINZ_ARTIST_ID", "MusicBrainz Artist Id"],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_GROUP_ID",
+        join_values(&lookup_any(
+            items,
+            &[
+                "MUSICBRAINZ_RELEASE_GROUP_ID",
+                "MusicBrainz Release Group Id",
+            ],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_ID",
+        join_values(&lookup_any(
+            items,
+            &["MUSICBRAINZ_RELEASE_ID", "MusicBrainz Album Id"],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_ARTIST_ID",
+        join_values(&lookup_any(
+            items,
+            &[
+                "MUSICBRAINZ_RELEASE_ARTIST_ID",
+                "MusicBrainz Album Artist Id",
+            ],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_TRACK_ID",
+        join_values(&lookup_any(
+            items,
+            &["MUSICBRAINZ_TRACK_ID", "MusicBrainz Track Id"],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_DISC_ID",
+        join_values(&lookup_any(
+            items,
+            &["MUSICBRAINZ_DISC_ID", "MusicBrainz Disc Id"],
+        )),
+    );
+    put(
+        out,
+        "MUSICIP_ID",
+        join_values(&lookup_any(items, &["MUSICIP_ID", "MusicIP Id"])),
+    );
+    put(
+        out,
+        "AMAZON_ID",
+        join_values(&lookup_any(items, &["AMAZON_ID", "Amazon Id"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_STATUS",
+        join_values(&lookup_any(
+            items,
+            &["MUSICBRAINZ_RELEASE_STATUS", "MusicBrainz Album Status"],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_TYPE",
+        join_values(&lookup_any(
+            items,
+            &["MUSICBRAINZ_RELEASE_TYPE", "MusicBrainz Album Type"],
+        )),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_COUNTRY",
+        join_values(&lookup_any(
+            items,
+            &[
+                "MUSICBRAINZ_RELEASE_COUNTRY",
+                "MusicBrainz Album Release Country",
+            ],
+        )),
+    );
+    put(
+        out,
+        "DATE_TAGGED",
+        join_values(&lookup_any(items, &["DATE_TAGGED"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_TRACK_GAIN",
+        join_values(&lookup_any(items, &["REPLAYGAIN_TRACK_GAIN"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_TRACK_PEAK",
+        join_values(&lookup_any(items, &["REPLAYGAIN_TRACK_PEAK"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_ALBUM_GAIN",
+        join_values(&lookup_any(items, &["REPLAYGAIN_ALBUM_GAIN"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_ALBUM_PEAK",
+        join_values(&lookup_any(items, &["REPLAYGAIN_ALBUM_PEAK"])),
+    );
+    put(
+        out,
+        "INITIAL_KEY",
+        join_values(&lookup_any(items, &["INITIAL_KEY"])),
+    );
+    put(
+        out,
+        "REMIXED_BY",
+        join_values(&lookup_any(items, &["REMIXED_BY"])),
+    );
+    put(
+        out,
+        "PUBLISHER",
+        join_values(&lookup_any(items, &["PUBLISHER"])),
+    );
     put(out, "ISRC", join_values(&lookup_any(items, &["ISRC"])));
 }
 
@@ -2685,7 +3614,12 @@ fn mp4_ilst_values(data: &[u8]) -> Option<(BTreeMap<String, Vec<String>>, ())> {
     let mut values: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut offset = 0usize;
     while offset + 8 <= ilst.len() {
-        let size = u32::from_be_bytes([ilst[offset], ilst[offset + 1], ilst[offset + 2], ilst[offset + 3]]) as usize;
+        let size = u32::from_be_bytes([
+            ilst[offset],
+            ilst[offset + 1],
+            ilst[offset + 2],
+            ilst[offset + 3],
+        ]) as usize;
         if size < 8 || offset + size > ilst.len() {
             break;
         }
@@ -2709,7 +3643,10 @@ fn mp4_ilst_values(data: &[u8]) -> Option<(BTreeMap<String, Vec<String>>, ())> {
     Some((values, ()))
 }
 
-fn apply_mp4_additional(values: &BTreeMap<String, Vec<String>>, out: &mut BTreeMap<String, String>) {
+fn apply_mp4_additional(
+    values: &BTreeMap<String, Vec<String>>,
+    out: &mut BTreeMap<String, String>,
+) {
     let get = |names: &[&str]| -> Vec<String> {
         names
             .iter()
@@ -2723,18 +3660,54 @@ fn apply_mp4_additional(values: &BTreeMap<String, Vec<String>>, out: &mut BTreeM
     put(out, "DESCRIPTION", join_values(&get(&[&ff("DESCRIPTION")])));
     put(out, "ARTIST_SORT", join_values(&get(&[&ff("ARTIST_SORT")])));
     put(out, "ARTIST_ROLE", join_values(&get(&[&ff("ARTIST_ROLE")])));
-    put(out, "ALBUM_ARTIST_SORT", join_values(&get(&[&ff("ALBUM_ARTIST_SORT")])));
-    put(out, "COMPOSERS", join_values(&get(&["\u{a9}wrt", &ff("COMPOSERS")])));
-    put(out, "COMPOSER_SORT", join_values(&get(&[&ff("COMPOSER_SORT")])));
+    put(
+        out,
+        "ALBUM_ARTIST_SORT",
+        join_values(&get(&[&ff("ALBUM_ARTIST_SORT")])),
+    );
+    put(
+        out,
+        "COMPOSERS",
+        join_values(&get(&["\u{a9}wrt", &ff("COMPOSERS")])),
+    );
+    put(
+        out,
+        "COMPOSER_SORT",
+        join_values(&get(&[&ff("COMPOSER_SORT")])),
+    );
     put(out, "ALBUM_SORT", join_values(&get(&[&ff("ALBUM_SORT")])));
-    put(out, "COMMENT", join_values(&get(&["\u{a9}cmt", &ff("COMMENT")])));
-    put(out, "TRACK_COUNT", join_values(&get(&[&ff("TRACK_COUNT"), &ff("TRACKTOTAL")])));
-    put(out, "DISC", join_values(&get(&[&ff("DISC"), &ff("DISCNUMBER")])));
-    put(out, "DISC_COUNT", join_values(&get(&[&ff("DISC_COUNT"), &ff("DISCTOTAL")])));
-    put(out, "GROUPING", join_values(&get(&["\u{a9}grp", &ff("GROUPING")])));
+    put(
+        out,
+        "COMMENT",
+        join_values(&get(&["\u{a9}cmt", &ff("COMMENT")])),
+    );
+    put(
+        out,
+        "TRACK_COUNT",
+        join_values(&get(&[&ff("TRACK_COUNT"), &ff("TRACKTOTAL")])),
+    );
+    put(
+        out,
+        "DISC",
+        join_values(&get(&[&ff("DISC"), &ff("DISCNUMBER")])),
+    );
+    put(
+        out,
+        "DISC_COUNT",
+        join_values(&get(&[&ff("DISC_COUNT"), &ff("DISCTOTAL")])),
+    );
+    put(
+        out,
+        "GROUPING",
+        join_values(&get(&["\u{a9}grp", &ff("GROUPING")])),
+    );
     put(out, "BPM", join_values(&get(&["tmpo", &ff("BPM")])));
     put(out, "CONDUCTOR", join_values(&get(&[&ff("CONDUCTOR")])));
-    put(out, "COPYRIGHT", join_values(&get(&["cprt", &ff("COPYRIGHT")])));
+    put(
+        out,
+        "COPYRIGHT",
+        join_values(&get(&["cprt", &ff("COPYRIGHT")])),
+    );
     for (key, _) in ADDITIONAL_STANDARD_FIELDS {
         if !out.contains_key(*key) {
             let name = ff(key);
@@ -2786,22 +3759,74 @@ fn apply_id3_additional(view: &Id3View, out: &mut BTreeMap<String, String>) {
     put(out, "BPM", join_values(&frame("TBPM")));
     put(out, "CONDUCTOR", join_values(&frame("TPE3")));
     put(out, "COPYRIGHT", join_values(&frame("TCOP")));
-    put(out, "MUSICBRAINZ_ARTIST_ID", join_values(&user(&["MusicBrainz Artist Id"])));
-    put(out, "MUSICBRAINZ_RELEASE_GROUP_ID", join_values(&user(&["MusicBrainz Release Group Id"])));
-    put(out, "MUSICBRAINZ_RELEASE_ID", join_values(&user(&["MusicBrainz Album Id"])));
-    put(out, "MUSICBRAINZ_RELEASE_ARTIST_ID", join_values(&user(&["MusicBrainz Album Artist Id"])));
-    put(out, "MUSICBRAINZ_TRACK_ID", join_values(&user(&["MusicBrainz Track Id"])));
-    put(out, "MUSICBRAINZ_DISC_ID", join_values(&user(&["MusicBrainz Disc Id"])));
+    put(
+        out,
+        "MUSICBRAINZ_ARTIST_ID",
+        join_values(&user(&["MusicBrainz Artist Id"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_GROUP_ID",
+        join_values(&user(&["MusicBrainz Release Group Id"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_ID",
+        join_values(&user(&["MusicBrainz Album Id"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_ARTIST_ID",
+        join_values(&user(&["MusicBrainz Album Artist Id"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_TRACK_ID",
+        join_values(&user(&["MusicBrainz Track Id"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_DISC_ID",
+        join_values(&user(&["MusicBrainz Disc Id"])),
+    );
     put(out, "MUSICIP_ID", join_values(&user(&["MusicIp Id"])));
     put(out, "AMAZON_ID", join_values(&user(&["Amazon Id"])));
-    put(out, "MUSICBRAINZ_RELEASE_STATUS", join_values(&user(&["MusicBrainz Album Status"])));
-    put(out, "MUSICBRAINZ_RELEASE_TYPE", join_values(&user(&["MusicBrainz Album Type"])));
-    put(out, "MUSICBRAINZ_RELEASE_COUNTRY", join_values(&user(&["MusicBrainz Album Release Country"])));
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_STATUS",
+        join_values(&user(&["MusicBrainz Album Status"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_TYPE",
+        join_values(&user(&["MusicBrainz Album Type"])),
+    );
+    put(
+        out,
+        "MUSICBRAINZ_RELEASE_COUNTRY",
+        join_values(&user(&["MusicBrainz Album Release Country"])),
+    );
     put(out, "DATE_TAGGED", join_values(&frame("TDRC")));
-    put(out, "REPLAYGAIN_TRACK_GAIN", join_values(&user(&["REPLAYGAIN_TRACK_GAIN"])));
-    put(out, "REPLAYGAIN_TRACK_PEAK", join_values(&user(&["REPLAYGAIN_TRACK_PEAK"])));
-    put(out, "REPLAYGAIN_ALBUM_GAIN", join_values(&user(&["REPLAYGAIN_ALBUM_GAIN"])));
-    put(out, "REPLAYGAIN_ALBUM_PEAK", join_values(&user(&["REPLAYGAIN_ALBUM_PEAK"])));
+    put(
+        out,
+        "REPLAYGAIN_TRACK_GAIN",
+        join_values(&user(&["REPLAYGAIN_TRACK_GAIN"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_TRACK_PEAK",
+        join_values(&user(&["REPLAYGAIN_TRACK_PEAK"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_ALBUM_GAIN",
+        join_values(&user(&["REPLAYGAIN_ALBUM_GAIN"])),
+    );
+    put(
+        out,
+        "REPLAYGAIN_ALBUM_PEAK",
+        join_values(&user(&["REPLAYGAIN_ALBUM_PEAK"])),
+    );
     put(out, "INITIAL_KEY", join_values(&frame("TKEY")));
     put(out, "REMIXED_BY", join_values(&frame("TPE4")));
     put(out, "PUBLISHER", join_values(&frame("TPUB")));

@@ -2869,6 +2869,7 @@ dependencies = [
 name = "music-player-core"
 version = "2.0.0"
 dependencies = [
+ "base64",
  "chrono",
  "crossbeam-channel",
  "directories",
@@ -2877,6 +2878,7 @@ dependencies = [
  "lofty",
  "notify",
  "regex",
+ "roxmltree",
  "rusqlite",
  "serde",
  "serde_json",

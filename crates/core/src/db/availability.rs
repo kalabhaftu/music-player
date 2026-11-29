@@ -12,7 +12,11 @@ fn exists(path: &str) -> bool {
 /// resequencing, playback queue, saved session state) — a 1:1 port of
 /// `LibraryStore.PurgeDeletedTracks`.
 pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize> {
-    let mut normalized: Vec<String> = paths.iter().filter(|p| !p.trim().is_empty()).cloned().collect();
+    let mut normalized: Vec<String> = paths
+        .iter()
+        .filter(|p| !p.trim().is_empty())
+        .cloned()
+        .collect();
     if normalized.is_empty() {
         return Ok(0);
     }
@@ -43,7 +47,10 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
             params![path],
         )?;
         removed += conn
-            .execute("DELETE FROM tracks WHERE path = ?1 COLLATE NOCASE", params![path])
+            .execute(
+                "DELETE FROM tracks WHERE path = ?1 COLLATE NOCASE",
+                params![path],
+            )
             .unwrap_or(0);
         let _ = conn.execute(
             "DELETE FROM track_handles WHERE path = ?1 COLLATE NOCASE",
@@ -67,7 +74,10 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
             let rows = stmt.query_map(params![playlist_id], |r| r.get::<_, String>(0))?;
             rows.flatten().collect()
         };
-        conn.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?1", params![playlist_id])?;
+        conn.execute(
+            "DELETE FROM playlist_tracks WHERE playlist_id = ?1",
+            params![playlist_id],
+        )?;
         let mut stmt = conn.prepare(
             "INSERT INTO playlist_tracks (playlist_id, position, track_path) VALUES (?1, ?2, ?3)",
         )?;
@@ -113,12 +123,24 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
             } else {
                 session.track_path.clone()
             },
-            position_ms: if current_deleted { 0 } else { session.position_ms },
+            position_ms: if current_deleted {
+                0
+            } else {
+                session.position_ms
+            },
             queue: queue.clone(),
             shuffle: session.shuffle,
             repeat_mode: session.repeat_mode.clone(),
-            repeat_a_ms: if current_deleted { None } else { session.repeat_a_ms },
-            repeat_b_ms: if current_deleted { None } else { session.repeat_b_ms },
+            repeat_a_ms: if current_deleted {
+                None
+            } else {
+                session.repeat_a_ms
+            },
+            repeat_b_ms: if current_deleted {
+                None
+            } else {
+                session.repeat_b_ms
+            },
             queue_index: kept_before - 1,
         };
         let payload = serde_json::to_string(&pruned).unwrap_or_default();
@@ -127,13 +149,15 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
             params![payload],
         )?;
         conn.execute("DELETE FROM playback_queue", [])?;
-        let mut stmt = conn.prepare("INSERT INTO playback_queue (position, track_path) VALUES (?1, ?2)")?;
+        let mut stmt =
+            conn.prepare("INSERT INTO playback_queue (position, track_path) VALUES (?1, ?2)")?;
         for (pos, path) in queue.iter().enumerate() {
             stmt.execute(params![pos as i64, path])?;
         }
     } else {
         conn.execute("DELETE FROM playback_queue", [])?;
-        let mut stmt = conn.prepare("INSERT INTO playback_queue (position, track_path) VALUES (?1, ?2)")?;
+        let mut stmt =
+            conn.prepare("INSERT INTO playback_queue (position, track_path) VALUES (?1, ?2)")?;
         for (pos, path) in queue.iter().enumerate() {
             stmt.execute(params![pos as i64, path])?;
         }
@@ -142,8 +166,6 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
     conn.execute_batch("COMMIT")?;
     Ok(removed)
 }
-
-
 
 /// Purges every track under the supplied directory prefixes (scan exclusions
 /// and removed library roots) through the full purge path.
@@ -178,12 +200,21 @@ pub fn purge_tracks_by_disabled_extensions(
         let mut stmt = conn.prepare("SELECT path FROM tracks")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         for path in rows.flatten() {
-            let ext = std::path::Path::new(&path)
+            let chapter = crate::cue::resolve_entry(&path);
+            let physical = chapter
+                .as_ref()
+                .map_or(std::path::Path::new(&path), |chapter| {
+                    chapter.source.as_path()
+                });
+            let ext = physical
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(|e| format!(".{}", e.to_ascii_lowercase()))
                 .unwrap_or_default();
-            if !enabled_extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)) {
+            if !enabled_extensions
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(&ext))
+            {
                 to_purge.push(path);
             }
         }
@@ -239,7 +270,10 @@ pub fn clear_unavailable_tracks_that_exist(conn: &Connection) -> Result<Vec<Stri
     };
     let recovered: Vec<String> = unavailable.iter().filter(|p| exists(p)).cloned().collect();
     for path in &recovered {
-        conn.execute("UPDATE tracks SET unavailable = 0 WHERE path = ?1", params![path])?;
+        conn.execute(
+            "UPDATE tracks SET unavailable = 0 WHERE path = ?1",
+            params![path],
+        )?;
     }
     let recovered_lower: HashSet<String> = recovered.iter().map(|p| p.to_lowercase()).collect();
     unavailable.retain(|p| !recovered_lower.contains(&p.to_lowercase()));
@@ -323,7 +357,10 @@ pub fn discover_unconfigured_music_roots(
         if root_prefixes.iter().any(|r| is_within_root(r, &track_path)) {
             continue;
         }
-        if ignored_prefixes.iter().any(|i| is_within_root(i, &track_path)) {
+        if ignored_prefixes
+            .iter()
+            .any(|i| is_within_root(i, &track_path))
+        {
             continue;
         }
         let Some(mut cursor) = Path::new(&track_path).parent().map(|p| p.to_path_buf()) else {

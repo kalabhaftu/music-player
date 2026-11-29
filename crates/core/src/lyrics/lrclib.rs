@@ -1,8 +1,8 @@
+use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use regex::Regex;
-use serde::{Deserialize, Serialize};
 
 fn deserialize_null_as_default_f64<'de, D>(deserializer: D) -> Result<f64, D::Error>
 where
@@ -47,6 +47,7 @@ pub struct LyricsSearchResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LyricsMatch {
+    pub source: String,
     pub raw: String,
     pub timed: bool,
     pub score: f64,
@@ -72,7 +73,10 @@ pub fn normalize_query(title: &str, artist: &str) -> (String, String) {
         }
     } else {
         let prefix = format!("{} - ", clean_artist);
-        if clean_title.to_lowercase().starts_with(&prefix.to_lowercase()) {
+        if clean_title
+            .to_lowercase()
+            .starts_with(&prefix.to_lowercase())
+        {
             clean_title = clean_title[prefix.len()..].to_string();
         }
     }
@@ -174,7 +178,8 @@ pub fn primary_artist_name(artist: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    let tag_sep_re = Regex::new(r"(?i)\s*(?:;|/|,\s+|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*").unwrap();
+    let tag_sep_re =
+        Regex::new(r"(?i)\s*(?:;|/|,\s+|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*").unwrap();
     if let Some(m) = tag_sep_re.find(trimmed) {
         let head = trimmed[..m.start()].trim();
         if !head.is_empty() {
@@ -278,8 +283,7 @@ pub fn lyric_match_score(
     let primary_words: HashSet<String> = normalized_words(&primary_artist_name(&identity_artist))
         .into_iter()
         .collect();
-    let other_artist_words: HashSet<String> =
-        normalized_words(&other_artist).into_iter().collect();
+    let other_artist_words: HashSet<String> = normalized_words(&other_artist).into_iter().collect();
 
     let artist_common = artist_words.intersection(&other_artist_words).count() as f64;
     let primary_common = primary_words.intersection(&other_artist_words).count() as f64;
@@ -289,8 +293,8 @@ pub fn lyric_match_score(
         }
         let artist_cov = artist_common / artist_words.len() as f64;
         let artist_prec = artist_common / other_artist_words.len() as f64;
-        let primary_ok = !primary_words.is_empty()
-            && (primary_common / primary_words.len() as f64) >= 0.85;
+        let primary_ok =
+            !primary_words.is_empty() && (primary_common / primary_words.len() as f64) >= 0.85;
         if !primary_ok && (artist_cov < 0.45 || (artist_cov < 0.9 && artist_prec < 0.8)) {
             return -1.0;
         }
@@ -311,9 +315,11 @@ pub fn lyric_match_score(
     }
 
     let artist_score = if !artist_words.is_empty() {
-        (artist_common / artist_words.len() as f64)
-            .max(if primary_words.is_empty() { 0.0 } else { primary_common / primary_words.len() as f64 })
-            * 0.22
+        (artist_common / artist_words.len() as f64).max(if primary_words.is_empty() {
+            0.0
+        } else {
+            primary_common / primary_words.len() as f64
+        }) * 0.22
     } else {
         0.22
     };
@@ -332,7 +338,8 @@ pub fn is_censored_lyrics(text: &str) -> bool {
             .chars()
             .filter(|c| c.is_alphabetic() || *c == '*' || *c == '-' || *c == '#' || *c == '_')
             .collect();
-        if clean.contains('*') || clean.contains('#') || clean.contains('_') || clean.contains('-') {
+        if clean.contains('*') || clean.contains('#') || clean.contains('_') || clean.contains('-')
+        {
             if clean.starts_with("f*")
                 || clean.starts_with("f-")
                 || clean.starts_with("f#")
@@ -399,6 +406,7 @@ pub fn select_lyrics_match(
             }
 
             Some(LyricsMatch {
+                source: "lrclib".into(),
                 raw,
                 timed,
                 score,
@@ -489,7 +497,10 @@ impl LrclibSearchClient {
     /// Builds the target search URL.
     pub fn build_search_url(&self, title: &str, artist: &str) -> String {
         if artist.trim().is_empty() {
-            format!("https://lrclib.net/api/search?q={}", urlencoding(title.trim()))
+            format!(
+                "https://lrclib.net/api/search?q={}",
+                urlencoding(title.trim())
+            )
         } else {
             format!(
                 "https://lrclib.net/api/search?track_name={}&artist_name={}",
@@ -508,7 +519,9 @@ impl LrclibSearchClient {
 
         loop {
             let wait_for = {
-                let mut guard = global_rate_state().lock().unwrap_or_else(|e| e.into_inner());
+                let mut guard = global_rate_state()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 let now = Instant::now();
                 if now >= deadline {
                     return Err("The lyrics search timed out.".to_string());
@@ -576,7 +589,11 @@ impl LrclibSearchClient {
     }
 
     /// Executes raw LRCLIB query.
-    pub fn search_raw(&mut self, title: &str, artist: &str) -> Result<Vec<LyricsSearchResult>, String> {
+    pub fn search_raw(
+        &mut self,
+        title: &str,
+        artist: &str,
+    ) -> Result<Vec<LyricsSearchResult>, String> {
         let url = self.build_search_url(title, artist);
         self.execute_url(&url)
     }
@@ -602,7 +619,11 @@ impl LrclibSearchClient {
         let primary = primary_artist_name(&norm_artist);
         let stripped_title = strip_featured_and_edition(q_title);
         if !stripped_title.is_empty() && stripped_title != q_title {
-            let search_artist = if !primary.is_empty() { &primary } else { &norm_artist };
+            let search_artist = if !primary.is_empty() {
+                &primary
+            } else {
+                &norm_artist
+            };
             let results = self.search_raw(&stripped_title, search_artist)?;
             if !results.is_empty() {
                 return Ok(results);
@@ -686,7 +707,7 @@ pub fn swapped_query_pair(title: &str, artist: &str) -> Option<(String, String)>
     Some((swapped_title, swapped_artist))
 }
 
-fn urlencoding(s: &str) -> String {
+pub(crate) fn urlencoding(s: &str) -> String {
     let mut encoded = String::new();
     for b in s.bytes() {
         match b {

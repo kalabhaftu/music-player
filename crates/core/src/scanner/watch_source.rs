@@ -5,8 +5,8 @@
 use super::scan::{is_default_excluded_directory, is_within_root, normalize_path, paths_equal};
 use super::watcher::DebouncedWatcherState;
 use crate::scanner::AUDIO_EXTENSIONS;
-use notify::{Event, EventKind, RecursiveMode, Watcher};
 use notify::event::{ModifyKind, RenameMode};
+use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -68,14 +68,14 @@ impl LibraryFileWatcher {
         ignored_directories: &[PathBuf],
         supported_extensions: Option<&HashSet<String>>,
     ) {
-        self.ignored_directories = distinct_paths(
-            ignored_directories
+        self.ignored_directories =
+            distinct_paths(ignored_directories.iter().map(|path| normalize_path(path)));
+        self.supported_extensions = supported_extensions.cloned().unwrap_or_else(|| {
+            AUDIO_EXTENSIONS
                 .iter()
-                .map(|path| normalize_path(path)),
-        );
-        self.supported_extensions = supported_extensions
-            .cloned()
-            .unwrap_or_else(|| AUDIO_EXTENSIONS.iter().map(|ext| format!(".{}", ext)).collect());
+                .map(|ext| format!(".{}", ext))
+                .collect()
+        });
 
         self.watches.clear();
         let mut seen: Vec<PathBuf> = Vec::new();
@@ -232,9 +232,15 @@ impl LibraryFileWatcher {
     }
 
     fn is_supported_file(&self, path: &Path) -> bool {
+        if crate::cue::is_sheet(path) {
+            return true;
+        }
         path.extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| self.supported_extensions.contains(&format!(".{}", ext.to_ascii_lowercase())))
+            .map(|ext| {
+                self.supported_extensions
+                    .contains(&format!(".{}", ext.to_ascii_lowercase()))
+            })
             .unwrap_or(false)
     }
 

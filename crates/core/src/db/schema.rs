@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Result};
 
-pub const SCHEMA_VERSION: i32 = 11;
+pub const SCHEMA_VERSION: i32 = 14;
 
 pub fn initialize_schema(conn: &Connection) -> Result<()> {
     // Migration gate (mirrors LibraryStore.cs): stamp PRAGMA user_version with the
@@ -70,6 +70,24 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
             created_utc TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS play_history (
+            id INTEGER PRIMARY KEY,
+            path TEXT NOT NULL,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            played_utc TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS listening_totals (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            heard_ms INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO listening_totals(id,heard_ms) VALUES (1,0);
+
+        CREATE TABLE IF NOT EXISTS smart_playlist_rules (
+            playlist_id TEXT PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+            definition TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS playlist_tracks (
             playlist_id TEXT NOT NULL,
             position INTEGER NOT NULL,
@@ -93,6 +111,15 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS playback_queue (
             position INTEGER PRIMARY KEY,
             track_path TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lyrics_cache (
+            path TEXT PRIMARY KEY COLLATE NOCASE,
+            raw TEXT NOT NULL,
+            source TEXT NOT NULL,
+            timed INTEGER NOT NULL,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            updated_utc TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS tag_backups (
@@ -303,8 +330,16 @@ pub fn deduplicate_verbatim_paths(conn: &Connection) -> Result<usize> {
     let tx = conn.unchecked_transaction()?;
 
     // Collect every verbatim track row first so we can mutate safely.
-    let mut verbatim_tracks: Vec<(String, i64, i64, i64, Option<String>, String, Option<String>, i64)> =
-        Vec::new();
+    let mut verbatim_tracks: Vec<(
+        String,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        String,
+        Option<String>,
+        i64,
+    )> = Vec::new();
     {
         let mut stmt = tx.prepare(
             "SELECT path, favorite, rating, play_count, last_played_utc, added_utc, artwork_path, has_lyrics
@@ -326,7 +361,9 @@ pub fn deduplicate_verbatim_paths(conn: &Connection) -> Result<usize> {
         }
     }
 
-    for (old_path, old_fav, old_rat, old_plays, old_last, old_added, old_art, old_lyrics) in verbatim_tracks {
+    for (old_path, old_fav, old_rat, old_plays, old_last, old_added, old_art, old_lyrics) in
+        verbatim_tracks
+    {
         let clean = crate::normalize_windows_path_str(&old_path);
         if clean.is_empty() || clean == old_path {
             continue;
@@ -399,7 +436,10 @@ pub fn deduplicate_verbatim_paths(conn: &Connection) -> Result<usize> {
                 rusqlite::params![fav, rat, plays, last_played, added, art, lyrics, &ex_path],
             )?;
             tx.execute("DELETE FROM track_handles WHERE path = ?1", [&old_path])?;
-            tx.execute("DELETE FROM track_fingerprints WHERE path = ?1", [&old_path])?;
+            tx.execute(
+                "DELETE FROM track_fingerprints WHERE path = ?1",
+                [&old_path],
+            )?;
             tx.execute("DELETE FROM tracks WHERE path = ?1", [&old_path])?;
             ex_path
         } else {
@@ -416,7 +456,10 @@ pub fn deduplicate_verbatim_paths(conn: &Connection) -> Result<usize> {
                 "UPDATE OR IGNORE track_fingerprints SET path = ?1 WHERE path = ?2",
                 rusqlite::params![&clean, &old_path],
             );
-            tx.execute("DELETE FROM track_fingerprints WHERE path = ?1", [&old_path])?;
+            tx.execute(
+                "DELETE FROM track_fingerprints WHERE path = ?1",
+                [&old_path],
+            )?;
             clean
         };
 
@@ -480,11 +523,9 @@ pub fn deduplicate_verbatim_paths(conn: &Connection) -> Result<usize> {
 
     // Clean library-roots & ignored-directories JSON arrays.
     for key in ["library-roots", "ignored-directories"] {
-        if let Ok(raw) = tx.query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            [key],
-            |row| row.get::<_, String>(0),
-        ) {
+        if let Ok(raw) = tx.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+            row.get::<_, String>(0)
+        }) {
             if let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) {
                 let mut seen = std::collections::HashSet::new();
                 let mut cleaned = Vec::with_capacity(list.len());
@@ -517,7 +558,8 @@ pub fn deduplicate_verbatim_paths(conn: &Connection) -> Result<usize> {
             if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) {
                 if let Some(obj) = val.as_object_mut() {
                     for k in ["trackPath", "track_path"] {
-                        if let Some(s) = obj.get(k).and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                        if let Some(s) = obj.get(k).and_then(|v| v.as_str()).map(|s| s.to_string())
+                        {
                             obj.insert(
                                 k.to_string(),
                                 serde_json::Value::String(crate::normalize_windows_path_str(&s)),
@@ -527,9 +569,8 @@ pub fn deduplicate_verbatim_paths(conn: &Connection) -> Result<usize> {
                     if let Some(arr) = obj.get_mut("queue").and_then(|v| v.as_array_mut()) {
                         for elem in arr.iter_mut() {
                             if let Some(s) = elem.as_str() {
-                                *elem = serde_json::Value::String(
-                                    crate::normalize_windows_path_str(s),
-                                );
+                                *elem =
+                                    serde_json::Value::String(crate::normalize_windows_path_str(s));
                             }
                         }
                     }

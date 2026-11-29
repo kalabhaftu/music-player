@@ -185,7 +185,8 @@ struct VlcContext {
     /// `set_pause` (see `pause`).
     #[allow(dead_code)]
     fn_player_pause: unsafe extern "C" fn(*mut c_void),
-    fn_player_set_pause: unsafe extern "C" fn(*mut c_void, i32),    fn_player_stop: unsafe extern "C" fn(*mut c_void),
+    fn_player_set_pause: unsafe extern "C" fn(*mut c_void, i32),
+    fn_player_stop: unsafe extern "C" fn(*mut c_void),
     fn_player_release: unsafe extern "C" fn(*mut c_void),
     fn_player_get_time: unsafe extern "C" fn(*mut c_void) -> i64,
     fn_player_set_time: unsafe extern "C" fn(*mut c_void, i64),
@@ -198,8 +199,7 @@ struct VlcContext {
     fn_audio_output_device_set:
         Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char)>,
     fn_event_manager: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    fn_event_attach:
-        unsafe extern "C" fn(*mut c_void, i32, VlcEventCallback, *mut c_void) -> i32,
+    fn_event_attach: unsafe extern "C" fn(*mut c_void, i32, VlcEventCallback, *mut c_void) -> i32,
     fn_event_detach: unsafe extern "C" fn(*mut c_void, i32, VlcEventCallback, *mut c_void),
     fn_event_type_name: Option<unsafe extern "C" fn(i32) -> *const c_char>,
 
@@ -300,6 +300,7 @@ pub fn crossfade_volumes(volume: u32, progress: f64) -> (u32, u32) {
 
 pub struct AudioEngine {
     current_path: Option<String>,
+    cue_range: Option<(u64, Option<u64>)>,
     duration_ms: u64,
     volume: u32, // 0..100
     status: PlaybackStatus,
@@ -374,6 +375,7 @@ impl AudioEngine {
     fn with_vlc(vlc: Option<VlcContext>) -> Self {
         Self {
             current_path: None,
+            cue_range: None,
             duration_ms: 0,
             volume: 75,
             status: PlaybackStatus::Stopped,
@@ -446,7 +448,14 @@ impl AudioEngine {
                     if let Some(p) = cur.parent() {
                         cur = p.to_path_buf();
                         candidates.push(cur.join("libvlc.dll"));
-                        candidates.push(cur.join("artifacts").join("local-installer").join("payload-x64").join("libvlc").join("win-x64").join("libvlc.dll"));
+                        candidates.push(
+                            cur.join("artifacts")
+                                .join("local-installer")
+                                .join("payload-x64")
+                                .join("libvlc")
+                                .join("win-x64")
+                                .join("libvlc.dll"),
+                        );
                         candidates.push(cur.join("libvlc").join("win-x64").join("libvlc.dll"));
                     } else {
                         break;
@@ -457,14 +466,28 @@ impl AudioEngine {
 
         if let Ok(cwd) = std::env::current_dir() {
             candidates.push(cwd.join("libvlc.dll"));
-            candidates.push(cwd.join("artifacts").join("local-installer").join("payload-x64").join("libvlc").join("win-x64").join("libvlc.dll"));
+            candidates.push(
+                cwd.join("artifacts")
+                    .join("local-installer")
+                    .join("payload-x64")
+                    .join("libvlc")
+                    .join("win-x64")
+                    .join("libvlc.dll"),
+            );
 
             let mut cur = cwd;
             for _ in 0..6 {
                 if let Some(p) = cur.parent() {
                     cur = p.to_path_buf();
                     candidates.push(cur.join("libvlc.dll"));
-                    candidates.push(cur.join("artifacts").join("local-installer").join("payload-x64").join("libvlc").join("win-x64").join("libvlc.dll"));
+                    candidates.push(
+                        cur.join("artifacts")
+                            .join("local-installer")
+                            .join("payload-x64")
+                            .join("libvlc")
+                            .join("win-x64")
+                            .join("libvlc.dll"),
+                    );
                     candidates.push(cur.join("libvlc").join("win-x64").join("libvlc.dll"));
                 } else {
                     break;
@@ -473,20 +496,45 @@ impl AudioEngine {
         }
 
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            candidates.push(PathBuf::from(local_app_data).join("Programs").join("Music Player").join("libvlc").join("win-x64").join("libvlc.dll"));
+            candidates.push(
+                PathBuf::from(local_app_data)
+                    .join("Programs")
+                    .join("Music Player")
+                    .join("libvlc")
+                    .join("win-x64")
+                    .join("libvlc.dll"),
+            );
         }
         if let Ok(pf) = std::env::var("ProgramFiles") {
-            candidates.push(PathBuf::from(pf).join("VideoLAN").join("VLC").join("libvlc.dll"));
+            candidates.push(
+                PathBuf::from(pf)
+                    .join("VideoLAN")
+                    .join("VLC")
+                    .join("libvlc.dll"),
+            );
         }
         if let Ok(pfx86) = std::env::var("ProgramFiles(x86)") {
-            candidates.push(PathBuf::from(pfx86).join("VideoLAN").join("VLC").join("libvlc.dll"));
+            candidates.push(
+                PathBuf::from(pfx86)
+                    .join("VideoLAN")
+                    .join("VLC")
+                    .join("libvlc.dll"),
+            );
         }
 
         candidates.push(PathBuf::from("libvlc.dll"));
-        candidates.push(PathBuf::from("artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll"));
-        candidates.push(PathBuf::from("../artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll"));
-        candidates.push(PathBuf::from("../../artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll"));
-        candidates.push(PathBuf::from("../../../artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll"));
+        candidates.push(PathBuf::from(
+            "artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll",
+        ));
+        candidates.push(PathBuf::from(
+            "../artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll",
+        ));
+        candidates.push(PathBuf::from(
+            "../../artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll",
+        ));
+        candidates.push(PathBuf::from(
+            "../../../artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll",
+        ));
 
         let mut dll_path = None;
         for c in candidates {
@@ -497,7 +545,8 @@ impl AudioEngine {
         }
 
         let Some(dll_path) = dll_path else {
-            crate::log::LocalAppLog::shared().warning("audio-engine", "No candidate for libvlc.dll found");
+            crate::log::LocalAppLog::shared()
+                .warning("audio-engine", "No candidate for libvlc.dll found");
             return None;
         };
 
@@ -542,7 +591,11 @@ impl AudioEngine {
                         Err(e) => {
                             crate::log::LocalAppLog::shared().warning(
                                 "audio-engine",
-                                &format!("Missing symbol {:?}: {:?}", String::from_utf8_lossy($name), e),
+                                &format!(
+                                    "Missing symbol {:?}: {:?}",
+                                    String::from_utf8_lossy($name),
+                                    e
+                                ),
                             );
                             return None;
                         }
@@ -550,142 +603,146 @@ impl AudioEngine {
                 };
             }
 
-        let fn_new: unsafe extern "C" fn(i32, *const *const c_char) -> *mut c_void =
-            get_sym!(lib, b"libvlc_new");
-        let fn_release: unsafe extern "C" fn(*mut c_void) =
-            get_sym!(lib, b"libvlc_release");
-        let fn_media_new_path: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void =
-            get_sym!(lib, b"libvlc_media_new_path");
-        let fn_media_release: unsafe extern "C" fn(*mut c_void) =
-            get_sym!(lib, b"libvlc_media_release");
-        let fn_media_add_option: unsafe extern "C" fn(*mut c_void, *const c_char) =
-            get_sym!(lib, b"libvlc_media_add_option");
-        let fn_player_new_from_media: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
-            get_sym!(lib, b"libvlc_media_player_new_from_media");
-        let fn_player_play: unsafe extern "C" fn(*mut c_void) -> i32 =
-            get_sym!(lib, b"libvlc_media_player_play");
-        let fn_player_pause: unsafe extern "C" fn(*mut c_void) =
-            get_sym!(lib, b"libvlc_media_player_pause");
-        let fn_player_set_pause: unsafe extern "C" fn(*mut c_void, i32) =
-            get_sym!(lib, b"libvlc_media_player_set_pause");
-        let fn_player_stop: unsafe extern "C" fn(*mut c_void) =
-            get_sym!(lib, b"libvlc_media_player_stop");
-        let fn_player_release: unsafe extern "C" fn(*mut c_void) =
-            get_sym!(lib, b"libvlc_media_player_release");
-        let fn_player_get_time: unsafe extern "C" fn(*mut c_void) -> i64 =
-            get_sym!(lib, b"libvlc_media_player_get_time");
-        let fn_player_set_time: unsafe extern "C" fn(*mut c_void, i64) =
-            get_sym!(lib, b"libvlc_media_player_set_time");
-        let fn_player_get_length: unsafe extern "C" fn(*mut c_void) -> i64 =
-            get_sym!(lib, b"libvlc_media_player_get_length");
-        let fn_player_is_playing: unsafe extern "C" fn(*mut c_void) -> i32 =
-            get_sym!(lib, b"libvlc_media_player_is_playing");
-        let fn_player_get_state: unsafe extern "C" fn(*mut c_void) -> i32 =
-            get_sym!(lib, b"libvlc_media_player_get_state");
-        let fn_audio_set_volume: unsafe extern "C" fn(*mut c_void, i32) -> i32 =
-            get_sym!(lib, b"libvlc_audio_set_volume");
-        let fn_audio_get_volume: unsafe extern "C" fn(*mut c_void) -> i32 =
-            get_sym!(lib, b"libvlc_audio_get_volume");
-        let fn_audio_output_set: Option<
-            unsafe extern "C" fn(*mut c_void, *const c_char) -> i32,
-        > = lib
-            .get(b"libvlc_audio_output_set")
-            .ok()
-            .map(|symbol| *symbol);
-        let fn_audio_output_device_set: Option<
-            unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
-        > = lib
-            .get(b"libvlc_audio_output_device_set")
-            .ok()
-            .map(|symbol| *symbol);
-        let fn_event_manager: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
-            get_sym!(lib, b"libvlc_media_player_event_manager");
-        let fn_event_attach:
-            unsafe extern "C" fn(*mut c_void, i32, VlcEventCallback, *mut c_void) -> i32 =
-                get_sym!(lib, b"libvlc_event_attach");
-        let fn_event_detach:
-            unsafe extern "C" fn(*mut c_void, i32, VlcEventCallback, *mut c_void) =
-                get_sym!(lib, b"libvlc_event_detach");
-        let fn_event_type_name: Option<unsafe extern "C" fn(i32) -> *const c_char> =
-            lib.get(b"libvlc_event_type_name").ok().map(|symbol| *symbol);
+            let fn_new: unsafe extern "C" fn(i32, *const *const c_char) -> *mut c_void =
+                get_sym!(lib, b"libvlc_new");
+            let fn_release: unsafe extern "C" fn(*mut c_void) = get_sym!(lib, b"libvlc_release");
+            let fn_media_new_path: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void =
+                get_sym!(lib, b"libvlc_media_new_path");
+            let fn_media_release: unsafe extern "C" fn(*mut c_void) =
+                get_sym!(lib, b"libvlc_media_release");
+            let fn_media_add_option: unsafe extern "C" fn(*mut c_void, *const c_char) =
+                get_sym!(lib, b"libvlc_media_add_option");
+            let fn_player_new_from_media: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
+                get_sym!(lib, b"libvlc_media_player_new_from_media");
+            let fn_player_play: unsafe extern "C" fn(*mut c_void) -> i32 =
+                get_sym!(lib, b"libvlc_media_player_play");
+            let fn_player_pause: unsafe extern "C" fn(*mut c_void) =
+                get_sym!(lib, b"libvlc_media_player_pause");
+            let fn_player_set_pause: unsafe extern "C" fn(*mut c_void, i32) =
+                get_sym!(lib, b"libvlc_media_player_set_pause");
+            let fn_player_stop: unsafe extern "C" fn(*mut c_void) =
+                get_sym!(lib, b"libvlc_media_player_stop");
+            let fn_player_release: unsafe extern "C" fn(*mut c_void) =
+                get_sym!(lib, b"libvlc_media_player_release");
+            let fn_player_get_time: unsafe extern "C" fn(*mut c_void) -> i64 =
+                get_sym!(lib, b"libvlc_media_player_get_time");
+            let fn_player_set_time: unsafe extern "C" fn(*mut c_void, i64) =
+                get_sym!(lib, b"libvlc_media_player_set_time");
+            let fn_player_get_length: unsafe extern "C" fn(*mut c_void) -> i64 =
+                get_sym!(lib, b"libvlc_media_player_get_length");
+            let fn_player_is_playing: unsafe extern "C" fn(*mut c_void) -> i32 =
+                get_sym!(lib, b"libvlc_media_player_is_playing");
+            let fn_player_get_state: unsafe extern "C" fn(*mut c_void) -> i32 =
+                get_sym!(lib, b"libvlc_media_player_get_state");
+            let fn_audio_set_volume: unsafe extern "C" fn(*mut c_void, i32) -> i32 =
+                get_sym!(lib, b"libvlc_audio_set_volume");
+            let fn_audio_get_volume: unsafe extern "C" fn(*mut c_void) -> i32 =
+                get_sym!(lib, b"libvlc_audio_get_volume");
+            let fn_audio_output_set: Option<
+                unsafe extern "C" fn(*mut c_void, *const c_char) -> i32,
+            > = lib
+                .get(b"libvlc_audio_output_set")
+                .ok()
+                .map(|symbol| *symbol);
+            let fn_audio_output_device_set: Option<
+                unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
+            > = lib
+                .get(b"libvlc_audio_output_device_set")
+                .ok()
+                .map(|symbol| *symbol);
+            let fn_event_manager: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
+                get_sym!(lib, b"libvlc_media_player_event_manager");
+            let fn_event_attach: unsafe extern "C" fn(
+                *mut c_void,
+                i32,
+                VlcEventCallback,
+                *mut c_void,
+            ) -> i32 = get_sym!(lib, b"libvlc_event_attach");
+            let fn_event_detach: unsafe extern "C" fn(
+                *mut c_void,
+                i32,
+                VlcEventCallback,
+                *mut c_void,
+            ) = get_sym!(lib, b"libvlc_event_detach");
+            let fn_event_type_name: Option<unsafe extern "C" fn(i32) -> *const c_char> = lib
+                .get(b"libvlc_event_type_name")
+                .ok()
+                .map(|symbol| *symbol);
 
-        let fn_equalizer_new: unsafe extern "C" fn() -> *mut c_void =
-            get_sym!(lib, b"libvlc_audio_equalizer_new");
-        let fn_equalizer_new_from_preset: unsafe extern "C" fn(u32) -> *mut c_void =
-            get_sym!(lib, b"libvlc_audio_equalizer_new_from_preset");
-        let fn_equalizer_get_preamp: unsafe extern "C" fn(*mut c_void) -> f32 =
-            get_sym!(lib, b"libvlc_audio_equalizer_get_preamp");
-        let fn_equalizer_set_preamp: unsafe extern "C" fn(*mut c_void, f32) -> i32 =
-            get_sym!(lib, b"libvlc_audio_equalizer_set_preamp");
-        let fn_equalizer_get_amp: unsafe extern "C" fn(*mut c_void, u32) -> f32 =
-            get_sym!(lib, b"libvlc_audio_equalizer_get_amp_at_index");
-        let fn_equalizer_set_amp: unsafe extern "C" fn(*mut c_void, f32, u32) -> i32 =
-            get_sym!(lib, b"libvlc_audio_equalizer_set_amp_at_index");
-        let fn_equalizer_release: unsafe extern "C" fn(*mut c_void) =
-            get_sym!(lib, b"libvlc_audio_equalizer_release");
-        let fn_player_set_equalizer: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 =
-            get_sym!(lib, b"libvlc_media_player_set_equalizer");
-        let fn_equalizer_preset_count: unsafe extern "C" fn() -> u32 =
-            get_sym!(lib, b"libvlc_audio_equalizer_get_preset_count");
-        let fn_equalizer_preset_name: unsafe extern "C" fn(u32) -> *const c_char =
-            get_sym!(lib, b"libvlc_audio_equalizer_get_preset_name");
-        let fn_equalizer_band_count: unsafe extern "C" fn() -> u32 =
-            get_sym!(lib, b"libvlc_audio_equalizer_get_band_count");
-        let fn_equalizer_band_frequency: unsafe extern "C" fn(u32) -> f32 =
-            get_sym!(lib, b"libvlc_audio_equalizer_get_band_frequency");
-        let fn_player_set_rate: unsafe extern "C" fn(*mut c_void, f32) -> i32 =
-            get_sym!(lib, b"libvlc_media_player_set_rate");
-        let fn_player_get_rate: unsafe extern "C" fn(*mut c_void) -> f32 =
-            get_sym!(lib, b"libvlc_media_player_get_rate");
+            let fn_equalizer_new: unsafe extern "C" fn() -> *mut c_void =
+                get_sym!(lib, b"libvlc_audio_equalizer_new");
+            let fn_equalizer_new_from_preset: unsafe extern "C" fn(u32) -> *mut c_void =
+                get_sym!(lib, b"libvlc_audio_equalizer_new_from_preset");
+            let fn_equalizer_get_preamp: unsafe extern "C" fn(*mut c_void) -> f32 =
+                get_sym!(lib, b"libvlc_audio_equalizer_get_preamp");
+            let fn_equalizer_set_preamp: unsafe extern "C" fn(*mut c_void, f32) -> i32 =
+                get_sym!(lib, b"libvlc_audio_equalizer_set_preamp");
+            let fn_equalizer_get_amp: unsafe extern "C" fn(*mut c_void, u32) -> f32 =
+                get_sym!(lib, b"libvlc_audio_equalizer_get_amp_at_index");
+            let fn_equalizer_set_amp: unsafe extern "C" fn(*mut c_void, f32, u32) -> i32 =
+                get_sym!(lib, b"libvlc_audio_equalizer_set_amp_at_index");
+            let fn_equalizer_release: unsafe extern "C" fn(*mut c_void) =
+                get_sym!(lib, b"libvlc_audio_equalizer_release");
+            let fn_player_set_equalizer: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 =
+                get_sym!(lib, b"libvlc_media_player_set_equalizer");
+            let fn_equalizer_preset_count: unsafe extern "C" fn() -> u32 =
+                get_sym!(lib, b"libvlc_audio_equalizer_get_preset_count");
+            let fn_equalizer_preset_name: unsafe extern "C" fn(u32) -> *const c_char =
+                get_sym!(lib, b"libvlc_audio_equalizer_get_preset_name");
+            let fn_equalizer_band_count: unsafe extern "C" fn() -> u32 =
+                get_sym!(lib, b"libvlc_audio_equalizer_get_band_count");
+            let fn_equalizer_band_frequency: unsafe extern "C" fn(u32) -> f32 =
+                get_sym!(lib, b"libvlc_audio_equalizer_get_band_frequency");
+            let fn_player_set_rate: unsafe extern "C" fn(*mut c_void, f32) -> i32 =
+                get_sym!(lib, b"libvlc_media_player_set_rate");
+            let fn_player_get_rate: unsafe extern "C" fn(*mut c_void) -> f32 =
+                get_sym!(lib, b"libvlc_media_player_get_rate");
 
-        let fn_media_player_set_hwnd: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)> = lib
-            .get(b"libvlc_media_player_set_hwnd")
-            .ok()
-            .map(|symbol| *symbol);
-        let fn_video_get_spu: Option<unsafe extern "C" fn(*mut c_void) -> i32> = lib
-            .get(b"libvlc_video_get_spu")
-            .ok()
-            .map(|symbol| *symbol);
-        let fn_video_set_spu: Option<unsafe extern "C" fn(*mut c_void, i32) -> i32> = lib
-            .get(b"libvlc_video_set_spu")
-            .ok()
-            .map(|symbol| *symbol);
-        let fn_video_get_spu_description: Option<
-            unsafe extern "C" fn(*mut c_void) -> *mut VlcTrackDescription,
-        > = lib
-            .get(b"libvlc_video_get_spu_description")
-            .ok()
-            .map(|symbol| *symbol);
-        let fn_track_description_list_release: Option<
-            unsafe extern "C" fn(*mut VlcTrackDescription),
-        > = lib
-            .get(b"libvlc_track_description_list_release")
-            .ok()
-            .map(|symbol| *symbol);
-        let fn_video_take_snapshot: Option<
-            unsafe extern "C" fn(*mut c_void, u32, *const c_char, u32, u32) -> i32,
-        > = lib
-            .get(b"libvlc_video_take_snapshot")
-            .ok()
-            .map(|symbol| *symbol);
+            let fn_media_player_set_hwnd: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)> =
+                lib.get(b"libvlc_media_player_set_hwnd")
+                    .ok()
+                    .map(|symbol| *symbol);
+            let fn_video_get_spu: Option<unsafe extern "C" fn(*mut c_void) -> i32> =
+                lib.get(b"libvlc_video_get_spu").ok().map(|symbol| *symbol);
+            let fn_video_set_spu: Option<unsafe extern "C" fn(*mut c_void, i32) -> i32> =
+                lib.get(b"libvlc_video_set_spu").ok().map(|symbol| *symbol);
+            let fn_video_get_spu_description: Option<
+                unsafe extern "C" fn(*mut c_void) -> *mut VlcTrackDescription,
+            > = lib
+                .get(b"libvlc_video_get_spu_description")
+                .ok()
+                .map(|symbol| *symbol);
+            let fn_track_description_list_release: Option<
+                unsafe extern "C" fn(*mut VlcTrackDescription),
+            > = lib
+                .get(b"libvlc_track_description_list_release")
+                .ok()
+                .map(|symbol| *symbol);
+            let fn_video_take_snapshot: Option<
+                unsafe extern "C" fn(*mut c_void, u32, *const c_char, u32, u32) -> i32,
+            > = lib
+                .get(b"libvlc_video_take_snapshot")
+                .ok()
+                .map(|symbol| *symbol);
 
-        const ARGS: &[&[u8]] = &[
-            b"--aout=directsound\0",
-            b"--directx-volume=0\0",
-            b"--no-video-title-show\0",
-            b"--no-volume-save\0",
-            b"--no-equalizer-2pass\0",
-            b"--no-equalizer-vlcfreqs\0",
-        ];
-        let argv: Vec<*const c_char> = ARGS.iter().map(|s| s.as_ptr() as *const c_char).collect();
-        let mut instance = fn_new(argv.len() as i32, argv.as_ptr());
-        if instance.is_null() {
-            instance = fn_new(0, std::ptr::null());
-        }
-        if instance.is_null() {
-            eprintln!("[AudioEngine] fn_new returned null instance!");
-            return None;
-        }
+            const ARGS: &[&[u8]] = &[
+                b"--aout=directsound\0",
+                b"--directx-volume=0\0",
+                b"--no-video-title-show\0",
+                b"--no-volume-save\0",
+                b"--no-equalizer-2pass\0",
+                b"--no-equalizer-vlcfreqs\0",
+            ];
+            let argv: Vec<*const c_char> =
+                ARGS.iter().map(|s| s.as_ptr() as *const c_char).collect();
+            let mut instance = fn_new(argv.len() as i32, argv.as_ptr());
+            if instance.is_null() {
+                instance = fn_new(0, std::ptr::null());
+            }
+            if instance.is_null() {
+                eprintln!("[AudioEngine] fn_new returned null instance!");
+                return None;
+            }
 
             Some(VlcContext {
                 _lib: lib,
@@ -791,7 +848,10 @@ impl AudioEngine {
             let Some(ext) = candidate.extension().and_then(|e| e.to_str()) else {
                 continue;
             };
-            if !matches!(ext.to_ascii_lowercase().as_str(), "srt" | "ass" | "ssa" | "vtt") {
+            if !matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "srt" | "ass" | "ssa" | "vtt"
+            ) {
                 continue;
             }
             let Some(sub_stem) = candidate.file_stem().and_then(|s| s.to_str()) else {
@@ -804,8 +864,16 @@ impl AudioEngine {
                 prefixed.push(candidate);
             }
         }
-        exact.sort_by(|a, b| a.to_string_lossy().to_lowercase().cmp(&b.to_string_lossy().to_lowercase()));
-        prefixed.sort_by(|a, b| a.to_string_lossy().to_lowercase().cmp(&b.to_string_lossy().to_lowercase()));
+        exact.sort_by(|a, b| {
+            a.to_string_lossy()
+                .to_lowercase()
+                .cmp(&b.to_string_lossy().to_lowercase())
+        });
+        prefixed.sort_by(|a, b| {
+            a.to_string_lossy()
+                .to_lowercase()
+                .cmp(&b.to_string_lossy().to_lowercase())
+        });
         exact.extend(prefixed);
         exact.truncate(8);
         exact
@@ -860,11 +928,40 @@ impl AudioEngine {
     /// Creates media for a path; `.ogg`/`.oga` get VLC's bundled FFmpeg
     /// demuxer because the native Ogg reader can report EOF right after a
     /// time seek (mirrors `SetMedia`).
-    unsafe fn create_media(vlc: &VlcContext, path: &str, is_video: bool) -> Result<*mut c_void, String> {
+    unsafe fn create_media(
+        vlc: &VlcContext,
+        path: &str,
+        is_video: bool,
+    ) -> Result<*mut c_void, String> {
+        let chapter = if crate::cue::entry_identity(path).is_some() {
+            Some(
+                crate::cue::resolve_entry(path)
+                    .filter(|chapter| chapter.source.is_file())
+                    .ok_or_else(|| "The CUE track or its audio file is missing.".to_string())?,
+            )
+        } else {
+            None
+        };
+        let physical_path = chapter
+            .as_ref()
+            .map(|chapter| chapter.source.to_string_lossy());
+        let path = physical_path.as_deref().unwrap_or(path);
         let c_path = CString::new(path.as_bytes()).map_err(|e| format!("Invalid path: {}", e))?;
         let media = (vlc.fn_media_new_path)(vlc.instance, c_path.as_ptr());
         if media.is_null() {
             return Err("Failed to create LibVLC media".into());
+        }
+        if let Some(ref chapter) = chapter {
+            let start = CString::new(format!(
+                ":start-time={:.3}",
+                chapter.start_ms() as f64 / 1000.0
+            ))
+            .unwrap();
+            (vlc.fn_media_add_option)(media, start.as_ptr());
+            if let Some(end) = chapter.end_ms() {
+                let stop = CString::new(format!(":stop-time={:.3}", end as f64 / 1000.0)).unwrap();
+                (vlc.fn_media_add_option)(media, stop.as_ptr());
+            }
         }
         if matches!(
             Path::new(path)
@@ -889,6 +986,19 @@ impl AudioEngine {
         let path_ref = path.as_ref();
         let path_str = path_ref.to_string_lossy().to_string();
         let is_video = self.is_video_path(&path_str);
+
+        let chapter = if crate::cue::entry_identity(&path_str).is_some() {
+            if self.vlc.is_none() {
+                return Err("Playing a CUE track requires LibVLC.".to_string());
+            }
+            Some(
+                crate::cue::resolve_entry(&path_str)
+                    .ok_or_else(|| "This CUE track is missing.".to_string())?,
+            )
+        } else {
+            None
+        };
+        self.cue_range = chapter.map(|chapter| (chapter.start_ms(), chapter.end_ms()));
 
         self.cancel_crossfade_core();
         self.media_generation += 1;
@@ -926,7 +1036,13 @@ impl AudioEngine {
                 }
                 (vlc.fn_audio_set_volume)(handle.player, volume as i32);
                 (vlc.fn_player_set_rate)(handle.player, rate);
-                Self::apply_equalizer_to_player(vlc, &eq_preset, &eq_bands, eq_preamp, handle.player);
+                Self::apply_equalizer_to_player(
+                    vlc,
+                    &eq_preset,
+                    &eq_bands,
+                    eq_preamp,
+                    handle.player,
+                );
 
                 let played = (vlc.fn_player_play)(handle.player) == 0;
                 vlc.active = Some(handle);
@@ -943,8 +1059,12 @@ impl AudioEngine {
             return Ok(());
         }
 
-        self.fallback_flags.end_reached.store(false, Ordering::SeqCst);
-        self.fallback_flags.encountered_error.store(false, Ordering::SeqCst);
+        self.fallback_flags
+            .end_reached
+            .store(false, Ordering::SeqCst);
+        self.fallback_flags
+            .encountered_error
+            .store(false, Ordering::SeqCst);
         self.fallback_flags.started.store(false, Ordering::SeqCst);
         self.fallback_flags
             .generation
@@ -1045,7 +1165,12 @@ impl AudioEngine {
                 (vlc.fn_player_set_pause)(handle.player, 1);
             }
             if position > 0 {
-                (vlc.fn_player_set_time)(handle.player, position as i64);
+                (vlc.fn_player_set_time)(
+                    handle.player,
+                    self.cue_range
+                        .map_or(position, |(start, _)| start.saturating_add(position))
+                        as i64,
+                );
             }
             vlc.active = Some(handle);
         }
@@ -1119,7 +1244,9 @@ impl AudioEngine {
         self.fallback_flags
             .generation
             .store(self.media_generation, Ordering::SeqCst);
-        self.fallback_flags.end_reached.store(false, Ordering::SeqCst);
+        self.fallback_flags
+            .end_reached
+            .store(false, Ordering::SeqCst);
         self.mci_last_position.store(0, Ordering::SeqCst);
 
         #[cfg(windows)]
@@ -1138,9 +1265,16 @@ impl AudioEngine {
                     // A seek invalidates pending events for this media, so it
                     // bumps the generation (mirrors Seek's mediaGeneration++).
                     self.media_generation += 1;
-                    active.flags.generation.store(self.media_generation, Ordering::SeqCst);
+                    active
+                        .flags
+                        .generation
+                        .store(self.media_generation, Ordering::SeqCst);
                     active.flags.end_reached.store(false, Ordering::SeqCst);
-                    (vlc.fn_player_set_time)(active.player, position_ms as i64);
+                    let source_position = self.cue_range.map_or(position_ms, |(start, end)| {
+                        let target = start.saturating_add(position_ms);
+                        end.map_or(target, |end| target.min(end.saturating_sub(1)))
+                    });
+                    (vlc.fn_player_set_time)(active.player, source_position as i64);
                 }
                 return Ok(());
             }
@@ -1150,7 +1284,9 @@ impl AudioEngine {
         self.fallback_flags
             .generation
             .store(self.media_generation, Ordering::SeqCst);
-        self.fallback_flags.end_reached.store(false, Ordering::SeqCst);
+        self.fallback_flags
+            .end_reached
+            .store(false, Ordering::SeqCst);
         self.mci_last_position.store(0, Ordering::SeqCst);
 
         #[cfg(windows)]
@@ -1388,7 +1524,10 @@ impl AudioEngine {
             if let Some(ref active) = vlc.active {
                 let pos = unsafe { (vlc.fn_player_get_time)(active.player) };
                 if pos >= 0 {
-                    return pos as u64;
+                    let pos = pos as u64;
+                    return self.cue_range.map_or(pos, |(start, end)| {
+                        end.map_or(pos, |end| pos.min(end)).saturating_sub(start)
+                    });
                 }
             }
         }
@@ -1405,11 +1544,15 @@ impl AudioEngine {
     }
 
     pub fn duration_ms(&self) -> u64 {
+        if let Some((start, Some(end))) = self.cue_range {
+            return end.saturating_sub(start);
+        }
         if let Some(ref vlc) = self.vlc {
             if let Some(ref active) = vlc.active {
                 let len = unsafe { (vlc.fn_player_get_length)(active.player) };
                 if len > 0 {
-                    return len as u64;
+                    return (len as u64)
+                        .saturating_sub(self.cue_range.map_or(0, |(start, _)| start));
                 }
             }
         }
@@ -1424,7 +1567,8 @@ impl AudioEngine {
                 return playing != 0;
             }
         }
-        self.status == PlaybackStatus::Playing && !self.fallback_flags.end_reached.load(Ordering::SeqCst)
+        self.status == PlaybackStatus::Playing
+            && !self.fallback_flags.end_reached.load(Ordering::SeqCst)
     }
 
     pub fn vlc_is_available(&self) -> bool {
@@ -1539,7 +1683,9 @@ impl AudioEngine {
             }
             let duration = self.duration_ms;
             if duration > 0 && pos >= duration && pos == last {
-                self.fallback_flags.end_reached.store(true, Ordering::SeqCst);
+                self.fallback_flags
+                    .end_reached
+                    .store(true, Ordering::SeqCst);
             }
         }
     }
@@ -1694,10 +1840,22 @@ impl AudioEngine {
         let preset = self.equalizer_preset.clone();
         let preamp = self.equalizer_preamp;
         if let Some(ref active) = vlc.active {
-            Self::apply_equalizer_to_player(vlc, &preset, &self.equalizer_bands, preamp, active.player);
+            Self::apply_equalizer_to_player(
+                vlc,
+                &preset,
+                &self.equalizer_bands,
+                preamp,
+                active.player,
+            );
         }
         if let Some(ref spare) = vlc.spare {
-            Self::apply_equalizer_to_player(vlc, &preset, &self.equalizer_bands, preamp, spare.player);
+            Self::apply_equalizer_to_player(
+                vlc,
+                &preset,
+                &self.equalizer_bands,
+                preamp,
+                spare.player,
+            );
         }
     }
 
@@ -1712,10 +1870,22 @@ impl AudioEngine {
         let preset = self.equalizer_preset.clone();
         let preamp = self.equalizer_preamp;
         if let Some(ref active) = vlc.active {
-            Self::apply_equalizer_to_player(vlc, &preset, &self.equalizer_bands, preamp, active.player);
+            Self::apply_equalizer_to_player(
+                vlc,
+                &preset,
+                &self.equalizer_bands,
+                preamp,
+                active.player,
+            );
         }
         if let Some(ref spare) = vlc.spare {
-            Self::apply_equalizer_to_player(vlc, &preset, &self.equalizer_bands, preamp, spare.player);
+            Self::apply_equalizer_to_player(
+                vlc,
+                &preset,
+                &self.equalizer_bands,
+                preamp,
+                spare.player,
+            );
         }
     }
 
@@ -1732,10 +1902,22 @@ impl AudioEngine {
         let preset = self.equalizer_preset.clone();
         let preamp = self.equalizer_preamp;
         if let Some(ref active) = vlc.active {
-            Self::apply_equalizer_to_player(vlc, &preset, &self.equalizer_bands, preamp, active.player);
+            Self::apply_equalizer_to_player(
+                vlc,
+                &preset,
+                &self.equalizer_bands,
+                preamp,
+                active.player,
+            );
         }
         if let Some(ref spare) = vlc.spare {
-            Self::apply_equalizer_to_player(vlc, &preset, &self.equalizer_bands, preamp, spare.player);
+            Self::apply_equalizer_to_player(
+                vlc,
+                &preset,
+                &self.equalizer_bands,
+                preamp,
+                spare.player,
+            );
         }
     }
 
@@ -1758,7 +1940,8 @@ impl AudioEngine {
                     if count == 0 {
                         (vlc.fn_equalizer_new)()
                     } else {
-                        let index = Self::preset_index(vlc, preset_name).min(count.saturating_sub(1));
+                        let index =
+                            Self::preset_index(vlc, preset_name).min(count.saturating_sub(1));
                         (vlc.fn_equalizer_new_from_preset)(index)
                     }
                 }
@@ -1814,7 +1997,10 @@ impl AudioEngine {
         let Some((generation, started_at)) = self.reconcile_start else {
             return;
         };
-        if self.crossfade_active || generation != self.media_generation || started_at.elapsed() > Duration::from_secs(3) {
+        if self.crossfade_active
+            || generation != self.media_generation
+            || started_at.elapsed() > Duration::from_secs(3)
+        {
             self.reconcile_start = None;
             return;
         }
@@ -1837,7 +2023,10 @@ impl AudioEngine {
                 let _ = (vlc.fn_audio_set_volume)(active.player, desired);
             }
             let time = (vlc.fn_player_get_time)(active.player);
-            if started_at.elapsed() >= Duration::from_millis(120) && time > 0 && (vlc.fn_audio_get_volume)(active.player) == desired {
+            if started_at.elapsed() >= Duration::from_millis(120)
+                && time > 0
+                && (vlc.fn_audio_get_volume)(active.player) == desired
+            {
                 self.reconcile_start = None;
             }
         }
@@ -1847,7 +2036,12 @@ impl AudioEngine {
     /// `CrossfadeOutcome::InProgress` immediately. Drive it forward every
     /// ~20 ms via `poll_crossfade()`.
     pub fn start_crossfade(&mut self, next_path: &str, fade_ms: u64) -> CrossfadeOutcome {
-        if fade_ms == 0 || self.video_track || self.is_video_path(next_path) {
+        if fade_ms == 0
+            || self.video_track
+            || self.is_video_path(next_path)
+            || self.cue_range.is_some()
+            || crate::cue::entry_identity(next_path).is_some()
+        {
             return CrossfadeOutcome::Rejected;
         }
         if self.vlc.is_none() || self.current_path.is_none() {
@@ -1885,12 +2079,21 @@ impl AudioEngine {
                     }
                 };
                 self.media_generation += 1;
-                handle.flags.generation.store(self.media_generation, Ordering::SeqCst);
+                handle
+                    .flags
+                    .generation
+                    .store(self.media_generation, Ordering::SeqCst);
                 (vlc.fn_player_stop)(handle.player);
                 Self::apply_audio_output(vlc, handle.player, &self.audio_output_device, false);
                 let _ = (vlc.fn_audio_set_volume)(handle.player, 0);
                 (vlc.fn_player_set_rate)(handle.player, self.playback_rate);
-                Self::apply_equalizer_to_player(vlc, &eq_preset, &eq_bands, eq_preamp, handle.player);
+                Self::apply_equalizer_to_player(
+                    vlc,
+                    &eq_preset,
+                    &eq_bands,
+                    eq_preamp,
+                    handle.player,
+                );
                 if (vlc.fn_player_play)(handle.player) != 0 {
                     drop(handle);
                     self.crossfade_active = false;
@@ -2170,10 +2373,7 @@ impl AudioEngine {
             // eventual end/error belongs to the current generation again.
             if fade_was_active {
                 if let Some(ref active) = vlc.active {
-                    active
-                        .flags
-                        .generation
-                        .store(generation, Ordering::SeqCst);
+                    active.flags.generation.store(generation, Ordering::SeqCst);
                     if Self::player_state_is(vlc, active.player, vlc_state::ENDED) {
                         // Its native end may have arrived while the fade
                         // suppressed it.
@@ -2271,7 +2471,10 @@ impl AudioEngine {
             return Err(format!("MCI error code: {}", err));
         }
 
-        let len = return_buf.iter().position(|&c| c == 0).unwrap_or(return_buf.len());
+        let len = return_buf
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(return_buf.len());
         let res = String::from_utf16_lossy(&return_buf[..len]);
         Ok(res)
     }

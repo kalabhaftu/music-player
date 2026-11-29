@@ -43,7 +43,11 @@ fn split_https_url(url: &str) -> Result<(&str, &str), String> {
         .ok_or_else(|| "The request URL is missing a path.".to_string())?;
     let host = &rest[..split];
     let path = &rest[split..];
-    if host.is_empty() {
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
         return Err("The request URL is missing a host.".to_string());
     }
     Ok((host, path))
@@ -79,6 +83,10 @@ fn read_body(request: *mut c_void, timeout: Duration) -> Result<Vec<u8>, String>
         if available == 0 {
             break;
         }
+        const MAX_LYRICS_RESPONSE: usize = 2 * 1024 * 1024;
+        if available as usize > MAX_LYRICS_RESPONSE.saturating_sub(body.len()) {
+            return Err("The lyrics response was too large.".to_string());
+        }
         let mut chunk = vec![0u8; available as usize];
         let mut read = 0u32;
         if unsafe {
@@ -102,10 +110,16 @@ fn read_body(request: *mut c_void, timeout: Duration) -> Result<Vec<u8>, String>
 
 /// Performs a blocking HTTPS GET using WinHTTP.
 pub fn get(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpResponse, String> {
-    get_once(url, user_agent, timeout)
+    get_with_headers(url, user_agent, timeout, "application/json", None)
 }
 
-fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpResponse, String> {
+pub fn get_with_headers(
+    url: &str,
+    user_agent: &str,
+    timeout: Duration,
+    accept: &str,
+    bearer: Option<&str>,
+) -> Result<HttpResponse, String> {
     let (host, path) = split_https_url(url)?;
     let agent = wide(user_agent);
     let mut raw_session = unsafe {
@@ -160,7 +174,11 @@ fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpRespon
         return Err("Could not create the lyrics request.".to_string());
     }
 
-    let policy = wh::WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    let policy = if bearer.is_some() {
+        wh::WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+    } else {
+        wh::WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+    };
     unsafe {
         wh::WinHttpSetOption(
             request.0,
@@ -170,7 +188,14 @@ fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpRespon
         );
     }
 
-    let headers = wide("Accept: application/json\r\n");
+    let mut headers = format!("Accept: {accept}\r\n");
+    if let Some(token) = bearer {
+        if token.bytes().any(|byte| !byte.is_ascii_graphic()) {
+            return Err("Invalid lyrics service token.".to_string());
+        }
+        headers.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    let headers = wide(&headers);
     if unsafe {
         wh::WinHttpSendRequest(
             request.0,

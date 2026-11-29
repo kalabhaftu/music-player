@@ -5,8 +5,6 @@
 //! Performing the actual engine action (play, pause, seek, crossfade) is the
 //! caller's job, because the engine lives behind the caller on the app thread.
 
-use std::path::Path;
-
 use crate::models::Track;
 
 use super::queue::QueueCoordinator;
@@ -149,7 +147,7 @@ impl PlaybackCoordinator {
         view_paths: &[String],
         resolver: &dyn Fn(&str) -> Option<Track>,
     ) -> PlaybackCommandResult {
-        if !Path::new(&track.path).exists() {
+        if !crate::cue::playable_exists(&track.path) {
             return PlaybackCommandResult {
                 kind: PlaybackCommandKind::TrackUnavailable,
                 track_path: Some(track.path.clone()),
@@ -241,7 +239,7 @@ impl PlaybackCoordinator {
         let Some(current) = current else {
             return PlaybackCommandResult::no_change();
         };
-        if !Path::new(&current.path).exists() {
+        if !crate::cue::playable_exists(&current.path) {
             return PlaybackCommandResult {
                 kind: PlaybackCommandKind::TrackUnavailable,
                 track_path: Some(current.path.clone()),
@@ -406,9 +404,7 @@ impl PlaybackCoordinator {
             None => PlaybackCommandResult {
                 kind: PlaybackCommandKind::TrackUnavailable,
                 track_path: target_path,
-                notice: Some(Notice::warning(
-                    "That queued file is no longer available.",
-                )),
+                notice: Some(Notice::warning("That queued file is no longer available.")),
                 ..PlaybackCommandResult::no_change()
             },
         }
@@ -446,7 +442,7 @@ impl PlaybackCoordinator {
         resolver: &dyn Fn(&str) -> Option<Track>,
     ) -> Option<Track> {
         let path = self.queue.entries().get(index)?;
-        if !Path::new(path).exists() {
+        if !crate::cue::playable_exists(path) {
             return None;
         }
         resolver(path)
