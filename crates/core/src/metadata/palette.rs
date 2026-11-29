@@ -203,7 +203,7 @@ pub fn extract_palette(image_path: &Path) -> ArtworkPalette {
 }
 
 /// Extracts an adaptive v2 palette from `image_path` matching the HTML adaptive
-/// sampler 1:1 (64x64 center-cropped downsample, CIE Lab K-Means++, light/dark
+/// sampler (64x64 center-cropped downsample, CIE Lab K-Means++, light/dark
 /// surface normalization, and WCAG contrast-solved primary/secondary/muted tokens).
 pub fn extract_palette_v2(image_path: &Path) -> ArtworkPalette {
     let img = match image::open(image_path) {
@@ -211,12 +211,7 @@ pub fn extract_palette_v2(image_path: &Path) -> ArtworkPalette {
         Err(_) => return ArtworkPalette::default_dark(),
     };
     let (w, h) = img.dimensions();
-    let side = w.min(h).max(1);
-    let ox = (w - side) / 2;
-    let oy = (h - side) / 2;
-    let cropped = image::imageops::crop_imm(&img, ox, oy, side, side).to_image();
-    let resized = image::imageops::resize(&cropped, 64, 64, image::imageops::FilterType::Triangle);
-    let theme = extract_adaptive_theme(resized.as_raw(), 64, 64, &ThemeConfig::default());
+    let theme = extract_adaptive_theme(img.as_raw(), w, h, &ThemeConfig::default());
     let bg = theme.background;
 
     let (sidebar, panel, raised, hover, control) = if theme.is_light {

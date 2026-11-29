@@ -470,6 +470,66 @@ fn test_adaptive_theme_v2_monochrome_light_and_dark_contrast() {
     assert!(dark_theme.contrast_secondary >= 4.2 - 0.15);
 }
 
+// Expected colors were produced by the supplied HTML sampler in Chromium,
+// using the same deterministic canvas pixels and default settings.
+#[test]
+fn adaptive_theme_matches_browser_sampler_for_center_crops() {
+    use music_player_core::{extract_adaptive_theme, ThemeConfig};
+    for (width, height, expected) in [
+        (64, 64, ("#402593", "#6BD570", "#A599C9")),
+        (65, 64, ("#89E279", "#5224AC", "#3B6633")),
+        (128, 128, ("#88D3B9", "#6B2359", "#395D51")),
+        (300, 300, ("#9BDD7E", "#4B29A7", "#436435")),
+        (20, 30, ("#75E675", "#652099", "#316831")),
+    ] {
+        let mut rgba = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                rgba.extend_from_slice(&[
+                    ((x * 13 + y * 7) % 256) as u8,
+                    ((x * 3 + y * 11) % 256) as u8,
+                    ((x * 17 + y * 19) % 256) as u8,
+                    255,
+                ]);
+            }
+        }
+        let theme = extract_adaptive_theme(&rgba, width as u32, height as u32, &ThemeConfig::default());
+        assert_eq!((theme.background.to_hex(), theme.primary.to_hex(), theme.secondary.to_hex()),
+            (expected.0.to_string(), expected.1.to_string(), expected.2.to_string()),
+            "sampler differs for {width}x{height}");
+    }
+}
+
+#[test]
+fn artwork_v2_file_path_matches_browser_for_odd_crop() {
+    use music_player_core::extract_palette_v2;
+    let image = image::RgbaImage::from_fn(65, 64, |x, y| image::Rgba([
+        ((x * 13 + y * 7) % 256) as u8,
+        ((x * 3 + y * 11) % 256) as u8,
+        ((x * 17 + y * 19) % 256) as u8,
+        255,
+    ]));
+    let path = std::env::temp_dir().join(format!("music-player-v2-crop-{}.png", std::process::id()));
+    image.save(&path).unwrap();
+    let palette = extract_palette_v2(&path);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(palette.background.hex(), "#89E279");
+    assert_eq!(palette.text_primary.hex(), "#5224AC");
+    assert_eq!(palette.text_secondary.hex(), "#3B6633");
+}
+
+#[test]
+fn adaptive_theme_ignores_fully_transparent_pixels() {
+    use music_player_core::{extract_adaptive_theme, Rgb, ThemeConfig};
+    let mut rgba = vec![0; 64 * 64 * 4];
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&[255, 0, 200, 0]);
+    }
+    let theme = extract_adaptive_theme(&rgba, 64, 64, &ThemeConfig::default());
+    assert!(theme.is_monochrome);
+    assert_eq!(theme.background, Rgb::new(44, 44, 44));
+}
+
 #[test]
 fn test_settings_artwork_v2_and_immersive_style_persist() {
     let db_path = std::env::temp_dir().join(format!("mp_v2_settings_{}.db", std::process::id()));

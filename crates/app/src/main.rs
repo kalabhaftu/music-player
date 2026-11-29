@@ -463,25 +463,6 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
     }
 
-    // Initialize startup state before showing window so UI opens with data populated,
-    // then apply CLI / Explorer file activations afterwards so `restore_session` never
-    // clobbers or pauses an Explorer-launched track.
-    app.borrow_mut().startup();
-    if !cli_args.is_empty() {
-        let (verb, paths) = os::parse_activation_args(&cli_args);
-        if !paths.is_empty() {
-            let mut app_mut = app.borrow_mut();
-            app_mut.ensure_audio_engine_ready();
-            if verb == "addtoqueue" {
-                app_mut.add_external_files_to_queue(&paths);
-            } else if verb == "createplaylist" {
-                app_mut.create_playlist_with_external_files(&paths);
-            } else {
-                app_mut.play_external_files(&paths);
-            }
-        }
-    }
-
     // Show UI and dismiss splash immediately for instantaneous launch
     ui.show()?;
     drop(startup);
@@ -524,7 +505,26 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     {
         let a = app.clone();
         Timer::single_shot(Duration::from_millis(16), move || {
-            a.borrow_mut().complete_deferred_startup();
+            let mut app = a.borrow_mut();
+            if !app.started {
+                app.startup();
+            }
+            // Restore the session before handling Explorer activations so it cannot
+            // overwrite the requested track or queue.
+            if !cli_args.is_empty() {
+                let (verb, paths) = os::parse_activation_args(&cli_args);
+                if !paths.is_empty() {
+                    app.ensure_audio_engine_ready();
+                    if verb == "addtoqueue" {
+                        app.add_external_files_to_queue(&paths);
+                    } else if verb == "createplaylist" {
+                        app.create_playlist_with_external_files(&paths);
+                    } else {
+                        app.play_external_files(&paths);
+                    }
+                }
+            }
+            app.complete_deferred_startup();
         });
     }
 

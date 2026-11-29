@@ -104,7 +104,8 @@ impl Mulberry32 {
 }
 
 /// Extracts an adaptive theme from a packed 8-bit RGBA buffer (`rgba.len() >= width * height * 4`),
-/// matching `extractAdaptiveTheme` in `album_art_adaptive_theme_sampler.html` 1:1.
+/// using the sampler's crop, clustering and contrast rules. Browser color management
+/// and premultiplied-alpha rounding can still affect the sampled bytes.
 pub fn extract_adaptive_theme(
     rgba: &[u8],
     width: u32,
@@ -274,8 +275,9 @@ pub(crate) fn shift_surface_lightness(rgb: Rgb, delta: f64) -> Rgb {
     hsl_to_rgb(hsl)
 }
 
-/// Center-crops to a square and box-averages down to `size x size` when `width != size || height != size`,
-/// matching `<canvas>drawImage(img, sx, sy, cropDim, cropDim, 0, 0, 64, 64)</canvas>`.
+/// Samples the centered square using the low-quality canvas bilinear filter.
+/// Canvas samples at pixel centers with 1/16-pixel interpolation precision;
+/// filtering is performed on premultiplied RGBA, then read back as straight RGBA.
 fn sample_center_crop_area(
     rgba: &[u8],
     width: u32,
@@ -283,73 +285,50 @@ fn sample_center_crop_area(
     size: u32,
 ) -> (Vec<SamplePixel>, u32) {
     let mut hash_seed = 0x811C_9DC5u32;
-    if width == 0 || height == 0 || size == 0 {
-        return (Vec::new(), hash_seed);
-    }
-    let expected = (width as usize) * (height as usize) * 4;
-    if rgba.len() < expected {
+    let expected = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+    if width == 0 || height == 0 || size == 0 || expected.is_none_or(|n| rgba.len() < n) {
         return (Vec::new(), hash_seed);
     }
 
-    let side = width.min(height);
-    let ox = (width - side) / 2;
-    let oy = (height - side) / 2;
-
-    let mut pixels = Vec::with_capacity((size * size) as usize);
-
+    let side = width.min(height) as f64;
+    let ox = (width as f64 - side) / 2.0;
+    let oy = (height as f64 - side) / 2.0;
+    let mut pixels = Vec::with_capacity(size as usize * size as usize);
     for dy in 0..size {
-        let y0 = oy + (dy * side) / size;
-        let y1 = (oy + ((dy + 1) * side) / size).max(y0 + 1).min(height);
+        let y = oy + (dy as f64 + 0.5) * side / size as f64 - 0.5;
+        let y0 = y.floor() as i64;
+        let fy = ((y - y.floor()) * 16.0).floor() as u32;
         for dx in 0..size {
-            let x0 = ox + (dx * side) / size;
-            let x1 = (ox + ((dx + 1) * side) / size).max(x0 + 1).min(width);
-
-            let (r, g, b, a) = if width == size && height == size {
-                let idx = ((dy as usize) * (width as usize) + (dx as usize)) * 4;
-                (rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3])
-            } else {
-                let mut sr = 0u64;
-                let mut sg = 0u64;
-                let mut sb = 0u64;
-                let mut sa = 0u64;
-                let mut cnt = 0u64;
-                for sy in y0..y1 {
-                    let row = (sy as usize) * (width as usize);
-                    for sx in x0..x1 {
-                        let idx = (row + (sx as usize)) * 4;
-                        sr += rgba[idx] as u64;
-                        sg += rgba[idx + 1] as u64;
-                        sb += rgba[idx + 2] as u64;
-                        sa += rgba[idx + 3] as u64;
-                        cnt += 1;
+            let x = ox + (dx as f64 + 0.5) * side / size as f64 - 0.5;
+            let x0 = x.floor() as i64;
+            let fx = ((x - x.floor()) * 16.0).floor() as u32;
+            let mut sums = [0u32; 4];
+            for (sy, wy) in [(y0, 16 - fy), (y0 + 1, fy)] {
+                for (sx, wx) in [(x0, 16 - fx), (x0 + 1, fx)] {
+                    let ix = sx.clamp(0, width as i64 - 1) as usize;
+                    let iy = sy.clamp(0, height as i64 - 1) as usize;
+                    let offset = (iy * width as usize + ix) * 4;
+                    let weight = wx * wy;
+                    let alpha = rgba[offset + 3] as u32;
+                    sums[3] += alpha * weight;
+                    for channel in 0..3 {
+                        let premultiplied = (rgba[offset + channel] as u32 * alpha + 127) / 255;
+                        sums[channel] += premultiplied * weight;
                     }
                 }
-                let cnt = cnt.max(1);
-                (
-                    (sr / cnt) as u8,
-                    (sg / cnt) as u8,
-                    (sb / cnt) as u8,
-                    (sa / cnt) as u8,
-                )
-            };
-
-            if a < 128 {
-                continue;
             }
+            let a = sums[3] / 256;
+            if a < 128 { continue; }
+            let channel = |i: usize| -> u8 {
+                (((sums[i] / 256) * 255 + a / 2) / a).min(255) as u8
+            };
+            let (r, g, b) = (channel(0), channel(1), channel(2));
             let lab = rgb_to_lab(Rgb::new(r, g, b));
-            pixels.push(SamplePixel {
-                r,
-                g,
-                b,
-                l: lab.l,
-                a: lab.a,
-                b_lab: lab.b,
-            });
-            let packed = ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+            pixels.push(SamplePixel { r, g, b, l: lab.l, a: lab.a, b_lab: lab.b });
+            let packed = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
             hash_seed = (hash_seed ^ packed).wrapping_mul(0x0100_0193);
         }
     }
-
     (pixels, hash_seed)
 }
 

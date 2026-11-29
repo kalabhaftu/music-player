@@ -92,9 +92,13 @@ impl App {
             })
             .collect();
         if !art_paths.is_empty() {
+            use music_player_core::settings::keys as k;
+            let accent_mode = self.settings.raw(k::ACCENT_MODE).unwrap_or_else(|| "Artwork".into());
+            let needs_blur = accent_mode != "ArtworkV2"
+                || self.settings.raw(k::IMMERSIVE_V2_STYLE).as_deref() == Some("Blurred");
             std::thread::spawn(move || {
                 for art in art_paths {
-                    crate::native_io::prewarm_artwork_assets(&art);
+                    crate::native_io::prewarm_artwork_assets(&art, &accent_mode, needs_blur);
                 }
             });
         }

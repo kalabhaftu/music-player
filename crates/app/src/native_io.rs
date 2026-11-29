@@ -758,15 +758,19 @@ pub fn extract_artwork_palette_v2(path: &Path) -> Option<ArtworkPalette> {
     extract_artwork_palette_with_mode(path, true)
 }
 
-/// Pre-computes both the dominant palette and blurred backdrop into memory caches
-/// on a background worker thread so song transitions update the UI without delay.
-pub fn prewarm_artwork_assets(path: &Path) {
+/// Pre-computes the active palette and, when used, the blurred backdrop.
+pub fn prewarm_artwork_assets(path: &Path, accent_mode: &str, needs_blur: bool) {
     if !path.is_file() {
         return;
     }
-    let _ = extract_artwork_palette(path);
-    let _ = extract_artwork_palette_v2(path);
-    let _ = load_blurred_backdrop(path);
+    match accent_mode {
+        "Artwork" => { let _ = extract_artwork_palette(path); }
+        "ArtworkV2" => { let _ = extract_artwork_palette_v2(path); }
+        _ => {}
+    }
+    if needs_blur {
+        let _ = load_blurred_backdrop(path);
+    }
 }
 
 /// Clears all in-memory artwork, detail hero, blurred backdrop, and palette caches

@@ -11,7 +11,7 @@ This document defines the exact visual tokens, layout geometry, and interaction 
 All surfaces and text colors resolve dynamically through `Palette` based on:
 - **Dark mode (default)**
 - **Light mode** (`State.light-theme`)
-- **Artwork-adaptive palette** (`State.artwork-palette` + `State.art-*`)
+- **Album artwork** (`State.artwork-palette` + `State.art-*`), and **Album artwork v2** (`State.artwork-palette-v2` + `State.art-*`)
 - **Optional window transparency** (`State.transparent-window`, `Palette.background-opacity`)
 
 ### Core Surface & Text Tokens
@@ -35,9 +35,17 @@ All surfaces and text colors resolve dynamically through `Palette` based on:
 | `Palette.muted-2` | `#717970` | `#747c74` | `#aaa9a2` |
 | `Palette.icon-muted` | `#939a93` | `#727a72` | `#939a93` |
 | `Palette.disabled` | `#3a403a` | `#aab2aa` | `#3a403a` |
-| `Palette.border` | `#ffffff14` | `#1219121f` | `#ffffff14` |
-| `Palette.border-soft` | `#ffffff0d` | `#12191214` | `#ffffff0d` |
-| `Palette.border-hover` | `#ffffff22` | `#1219122b` | `#ffffff22` |
+| `Palette.border` | `#ffffff18` | `#12191224` | `#ffffff18` |
+| `Palette.border-soft` | `#ffffff0f` | `#12191216` | `#ffffff0f` |
+| `Palette.border-hover` | `#ffffff2a` | `#12191234` | `#ffffff2a` |
+
+### Album artwork v2 and immersive player
+
+The Appearance settings offer Lime, Album artwork, and Album artwork v2. V2 derives background, primary and secondary colors from the current cover; `art-is-light` selects contrast behavior independently of the system theme. Primary and secondary colors feed text and controls, and the muted token is an additional contrast-solved shade. V2 derives borders and overlays from the primary text color at 18%, 10%, 32%, 8%, and 14% opacity for border, soft border, hover border, overlay, and strong overlay respectively. The table above lists the original artwork mode; in v2, text, subtle text, muted text, and muted icons use `art-text`, `art-text-secondary`, or `art-text-muted` as defined in `Palette`.
+
+The v2 immersive player offers **Adaptive colors** (solid artwork-derived background and foreground) and **Blurred artwork** (the existing dark backdrop). V2 disables manual accent overrides; a separate custom selection color remains available. Missing artwork falls back to the selected non-artwork theme. The main surfaces use the artwork background and lightness-shifted sidebar, panels, hover, and control colors.
+
+When transparency is enabled, canvas, sidebar and main use `1 - window-transparency / 100` opacity; popups stay at least 90% opaque. Raised, hover, control, and secondary panel surfaces use the translucent variants in `widgets.slint`.
 
 ### Accent & Selection
 
@@ -46,7 +54,7 @@ All surfaces and text colors resolve dynamically through `Palette` based on:
 
 ### Fallback Artwork Gradients (`Palette.ga / gb / badge`, indices `1..10`)
 
-When embedded or local artwork is missing, `Palette.ga(i)` -> `Palette.gb(i)` provides 10 muted dark gradient pairs (e.g., `#1b1d26` -> `#3b4358`, `#162124` -> `#30494e`, `#251b1d` -> `#4e373c`), and `Palette.badge(i)` provides the middle stop for compact row thumbnails. Fallback art is purely visual and never written as library metadata.
+When artwork is missing, player surfaces use the Music Player headphones fallback; compact list/group badges can use the 10 muted dark gradient pairs from `Palette.ga(i)` -> `Palette.gb(i)` (e.g., `#1b1d26` -> `#3b4358`, `#162124` -> `#30494e`, `#251b1d` -> `#4e373c`), and `Palette.badge(i)` provides the middle stop for compact row thumbnails. Fallback art is purely visual and never written as library metadata.
 
 ---
 
