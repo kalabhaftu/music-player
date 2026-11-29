@@ -26,7 +26,8 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
     let deleted: HashSet<String> = normalized.iter().map(|p| p.to_lowercase()).collect();
     let mut removed = 0usize;
 
-    conn.execute_batch("BEGIN")?;
+    let transaction = conn.unchecked_transaction()?;
+    let conn = &transaction;
 
     // Playlists that reference purged entries (captured before deletion), then
     // delete the entries and compact surviving rows.
@@ -46,12 +47,7 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
             "DELETE FROM playlist_tracks WHERE track_path = ?1 COLLATE NOCASE",
             params![path],
         )?;
-        removed += conn
-            .execute(
-                "DELETE FROM tracks WHERE path = ?1 COLLATE NOCASE",
-                params![path],
-            )
-            .unwrap_or(0);
+        removed += conn.execute("DELETE FROM tracks WHERE path = ?1 COLLATE NOCASE", params![path])?;
         let _ = conn.execute(
             "DELETE FROM track_handles WHERE path = ?1 COLLATE NOCASE",
             params![path],
@@ -163,7 +159,7 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
         }
     }
 
-    conn.execute_batch("COMMIT")?;
+    transaction.commit()?;
     Ok(removed)
 }
 

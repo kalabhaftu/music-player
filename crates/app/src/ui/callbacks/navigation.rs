@@ -144,6 +144,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 state.set_search_filter(ss("all"));
                 state.set_view(ss("Search"));
             }
+            app.advance_query_generation();
             app.search_debounce = Some((
                 Instant::now() + Duration::from_millis(150),
                 query.to_string(),

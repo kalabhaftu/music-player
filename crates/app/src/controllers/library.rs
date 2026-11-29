@@ -242,14 +242,32 @@ impl App {
             .iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect();
-        let _ = self.store.purge_deleted_tracks(&strings);
-        self.prune_removed_media_caches();
-        self.invalidate_view_caches();
-        self.coordinator.queue_mut().remove_paths(&strings);
-        self.save_session();
-        self.publish_queue(true);
-        self.refresh_view();
-        self.publish_about();
+        let availability = self.availability.clone();
+        std::thread::spawn(move || match availability.reconcile_removed_paths(&strings) {
+            Ok(removed) if !removed.is_empty() => {
+                LocalAppLog::shared().info(
+                    "library-watch",
+                    &format!("Removed {} confirmed missing library paths.", removed.len()),
+                );
+                let _ = slint::invoke_from_event_loop(move || {
+                    crate::with_app(|app| {
+                        app.track_cache.clear();
+                        app.invalidate_view_caches();
+                        app.coordinator.queue_mut().remove_paths(&removed);
+                        app.save_session();
+                        app.publish_queue(true);
+                        app.refresh_playlists();
+                        app.refresh_view();
+                        app.publish_about();
+                    });
+                });
+            }
+            Ok(_) => {}
+            Err(error) => LocalAppLog::shared().warning(
+                "library-watch",
+                &format!("Could not reconcile removed library files ({error})."),
+            ),
+        });
     }
 
     pub(crate) fn on_paths_rescan(&mut self, paths: &[PathBuf], _full: bool) {

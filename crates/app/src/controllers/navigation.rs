@@ -17,13 +17,15 @@ impl App {
             } else {
                 (search, group)
             };
-        let state = self.ui.global::<State>();
+        let ui = self.ui.clone_strong();
+        let state = ui.global::<State>();
         let current = NavContext::snapshot(&state);
         if current.view != view
             || current.search != resolved_search
             || current.group_value != resolved_group
             || current.playlist_id != playlist_id
         {
+            self.clear_track_rows();
             self.history.truncate(self.history_pos + 1);
             self.history.push(current);
             if self.history.len() > 50 {
@@ -33,12 +35,8 @@ impl App {
         }
         self.tracks_offset = 0;
         self.groups_offset = 0;
-        self.query_generation = self.query_generation.wrapping_add(1);
-        self.query_dispatcher.cancel_below(self.query_generation);
         crate::native_io::bump_artwork_generation();
-        if view != "Search" {
-            self.search_debounce = None;
-        }
+        self.search_debounce = None;
         state.set_view(ss(view));
         state.set_tooltip_visible(false);
         state.set_view_search(ss(resolved_search));
@@ -98,8 +96,8 @@ impl App {
             return;
         }
         self.history_pos -= 1;
-        self.query_generation = self.query_generation.wrapping_add(1);
-        self.query_dispatcher.cancel_below(self.query_generation);
+        self.search_debounce = None;
+        self.clear_track_rows();
         crate::native_io::bump_artwork_generation();
         let ctx = self.history[self.history_pos].clone();
         {
@@ -121,8 +119,8 @@ impl App {
             return;
         }
         self.history_pos += 1;
-        self.query_generation = self.query_generation.wrapping_add(1);
-        self.query_dispatcher.cancel_below(self.query_generation);
+        self.search_debounce = None;
+        self.clear_track_rows();
         crate::native_io::bump_artwork_generation();
         let ctx = self.history[self.history_pos].clone();
         {

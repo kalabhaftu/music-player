@@ -1556,8 +1556,18 @@ impl App {
         });
     }
 
-    pub(crate) fn refresh_view(&mut self) {
+    pub(crate) fn clear_track_rows(&mut self) {
+        self.view_paths.clear();
         let state = self.ui.global::<State>();
+        state.set_tracks(ui_model(Vec::<TrackItem>::new()).into());
+        state.set_tracks_total(0);
+        state.set_can_load_more(false);
+    }
+
+    pub(crate) fn refresh_view(&mut self) {
+        self.advance_query_generation();
+        let ui = self.ui.clone_strong();
+        let state = ui.global::<State>();
         let view = state.get_view().to_string();
         let search = state.get_view_search().to_string();
         let group_column = state.get_view_group_column().to_string();
@@ -1565,9 +1575,16 @@ impl App {
         let playlist_id = state.get_view_playlist_id().to_string();
         let sort_name = state.get_view_sort().to_string();
         let descending = state.get_view_descending();
-        if view == "Search" && search != state.get_search_results_query().to_string() {
+        if view != "Search" {
+            state.set_search_results_query(ss(""));
+        } else if search != state.get_search_results_query().as_str() {
             self.tracks_offset = 0;
             self.groups_offset = 0;
+            self.clear_track_rows();
+            state.set_search_song_count(0);
+            state.set_search_album_count(0);
+            state.set_search_artist_count(0);
+            state.set_search_playlist_count(0);
             state.set_search_results_query(ss(&search));
             state.set_search_song_offset(0);
             state.set_search_album_offset(0);
@@ -1575,6 +1592,10 @@ impl App {
             state.set_search_playlist_offset(0);
         }
         let search_song_offset = state.get_search_song_offset().max(0) as u32;
+        if view == "Search" && search.trim().is_empty() {
+            state.set_page_loading(false);
+            return;
+        }
         drop(state);
 
         let playing = self
@@ -2847,9 +2868,7 @@ impl App {
             QueryResult::TrackPage {
                 view,
                 cache_key,
-                query_offset,
-                tracks,
-                total,
+                result,
             } => {
                 if !self
                     .ui
@@ -2860,6 +2879,19 @@ impl App {
                 {
                     return;
                 }
+                let (query_offset, tracks, total) = match result {
+                    Ok(page) => page,
+                    Err(error) => {
+                        self.ui.global::<State>().set_page_loading(false);
+                        LocalAppLog::shared().error(
+                            "library-query",
+                            &format!("Could not load tracks for {view}."),
+                            Some(&error),
+                        );
+                        self.show_notice("Could not refresh tracks.", NoticeSeverity::Warning);
+                        return;
+                    }
+                };
                 let playing = self
                     .current
                     .as_ref()
@@ -2888,6 +2920,10 @@ impl App {
                 let state = self.ui.global::<State>();
                 state.set_tracks(ui_model(items.clone()).into());
                 state.set_tracks_total(total as i32);
+                if view == "Search" {
+                    state.set_search_song_count(total as i32);
+                    state.set_search_song_offset(query_offset as i32);
+                }
                 state.set_can_load_more(
                     view != "Search" && self.tracks_offset + TRACK_PAGE_SIZE < total as usize,
                 );
@@ -2899,7 +2935,9 @@ impl App {
                 )));
                 state.set_has_roots(!self.settings.library_roots().is_empty());
                 state.set_library_empty(view == "Home" && total == 0);
-                state.set_page_loading(false);
+                if view != "Search" {
+                    state.set_page_loading(false);
+                }
 
                 if view != "Search" {
                     self.track_view_cache.insert(
@@ -2956,7 +2994,6 @@ impl App {
                 albums,
                 artist_groups,
                 artists,
-                songs,
             } => {
                 let state = self.ui.global::<State>();
                 state.set_search_albums(
@@ -2965,9 +3002,9 @@ impl App {
                 state.set_search_artists(
                     ui_model(artist_groups.iter().map(group_to_ui).collect::<Vec<_>>()).into(),
                 );
-                state.set_search_song_count(songs as i32);
                 state.set_search_album_count(albums as i32);
                 state.set_search_artist_count(artists as i32);
+                state.set_page_loading(false);
             }
             QueryResult::Duplicates {
                 groups,

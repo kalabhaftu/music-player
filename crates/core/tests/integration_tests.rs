@@ -979,7 +979,9 @@ fn availability_reconcile_protected_prefixes_count_unavailable() {
 }
 
 #[test]
-fn reconcile_removed_paths_purges_descendants_of_deleted_folder() {
+fn reconcile_removed_paths_preserves_replaced_file_and_purges_confirmed_deletion() {
+    use music_player_core::TrackQuery;
+
     let root = temp_dir("removed-paths");
     let album = root.join("album");
     std::fs::create_dir_all(&album).unwrap();
@@ -1002,10 +1004,40 @@ fn reconcile_removed_paths_purges_descendants_of_deleted_folder() {
         .add_tracks_to_playlist("p1", &[path_1.clone(), path_2.clone()])
         .unwrap();
 
-    // Delete one file: the watcher reports the exact path.
+    store.save_queue(&[path_1.clone(), path_2.clone()]).unwrap();
+    let service =
+        TrackAvailabilityService::new(&store).with_artwork_directory(root.join("artwork"));
+
+    // Replacing a file at the same path can produce a delayed removal event.
     std::fs::remove_file(&file_1).unwrap();
-    let service = TrackAvailabilityService::new(&store);
-    let confirmed = service.reconcile_removed_paths(&[path_1.clone()]);
+    std::fs::write(&file_1, b"replacement audio").unwrap();
+    let removed = service
+        .reconcile_removed_paths(std::slice::from_ref(&path_1))
+        .unwrap();
+    assert!(removed.is_empty());
+    assert!(!store.get_track(&path_1).unwrap().unwrap().unavailable);
+    assert_eq!(store.get_playlist_entries("p1").unwrap().len(), 2);
+    assert_eq!(store.load_queue().unwrap(), vec![path_1.clone(), path_2.clone()]);
+
+    for query in [
+        TrackQuery {
+            group_column: Some("album".into()),
+            group_value: Some("Album".into()),
+            ..TrackQuery::default()
+        },
+        TrackQuery {
+            search: Some("One".into()),
+            ..TrackQuery::default()
+        },
+    ] {
+        let (tracks, _) = store.query_track_page(&query).unwrap();
+        assert!(tracks.iter().any(|track| track.path == path_1));
+    }
+
+    std::fs::remove_file(&file_1).unwrap();
+    let confirmed = service
+        .reconcile_removed_paths(std::slice::from_ref(&path_1))
+        .unwrap();
     assert_eq!(confirmed, vec![path_1.clone()]);
     assert!(store.get_track(&path_1).unwrap().is_none());
     let entries = store.get_playlist_entries("p1").unwrap();

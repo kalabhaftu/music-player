@@ -19,6 +19,8 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 - **Audio conversion:** Convert a track to FLAC, MP3, WAV, or Opus from its context menu using a selected or locally installed FFmpeg executable. Conversion runs in the background and never overwrites an existing file.
 
+- **Track visibility in albums and search:** Keep songs visible when a query fails or a filesystem event reports removal of a file that is still present. Keep search rows and counts synchronized as results refresh.
+
 - **Artwork v2 matching and startup:** Sample centered artwork with canvas-style interpolation before palette clustering, show the window before restoring the previous session, and avoid preparing unused upcoming artwork palettes.
 
 - **Navigation Motion, Search Stability, Lyrics Title Cleanup & Input Polish:** Wired **Navigation motion** (`Off`, `Subtle`, `Expressive`) into view transitions, panels, and chrome animations; preserved active Search results with live playing-row state and search focus release on play; enabled horizontal cursor-following scroll in single-line modal and top search inputs (`FindLyricsModal`, `ModalInput`, top search bar); centered toggle switch thumbs and modal footer action bars; and expanded lyrics search normalization to strip edition/release/bitrate suffixes such as `- Album Version (Edited)`, `- Single Version`, `- Bonus Track`, `- From "..."`, `[Prod. ...]`, and `(128k)`.

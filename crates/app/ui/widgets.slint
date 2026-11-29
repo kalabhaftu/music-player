@@ -739,6 +739,7 @@ export component TextBtn inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
 
+    horizontal-stretch: 0;
     min-width: 34px;
     height: 34px;
     border-radius: 6px;
@@ -2015,8 +2016,9 @@ export component Chip inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
+    horizontal-stretch: 0;
+    width: max(40px, label-text.preferred-width + 22px);
     height: 28px;
-    min-width: 40px;
     border-radius: 99px;
     background: root.active ? Palette.overlay-strong : (area.has-hover ? Palette.overlay : Palette.panel-2);
     animate background { duration: 100ms; }
@@ -2027,7 +2029,7 @@ export component Chip inherits Rectangle {
         padding-left: 11px;
         padding-right: 11px;
         alignment: center;
-        Text {
+        label-text := Text {
             text: root.label;
             color: (root.active || area.has-hover) ? Palette.text : Palette.muted;
             font-size: 10px;

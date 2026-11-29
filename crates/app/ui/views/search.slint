@@ -67,6 +67,8 @@ component SearchPagination inherits Rectangle {
 }
 
 export component SearchView inherits Rectangle {
+    property <bool> results-current: State.view-search != "" && State.view-search == State.search-results-query;
+
     search-sv := ScrollView {
       content-width: self.visible-width;
       VerticalLayout {
@@ -128,14 +130,14 @@ export component SearchView inherits Rectangle {
             }
         }
 
-        if State.view-search != "" && (
+        if root.results-current && (
             (State.search-filter == "all" && State.search-song-count + State.search-album-count + State.search-artist-count + State.search-playlist-count > 0)
             || (State.search-filter == "song" && State.search-song-count > 0)
             || (State.search-filter == "album" && State.search-album-count > 0)
             || (State.search-filter == "artist" && State.search-artist-count > 0)
             || (State.search-filter == "playlist" && State.search-playlist-count > 0)
         ) : Rectangle { height: 24px; }
-        if State.view-search != "" && !(
+        if root.results-current && !(
             (State.search-filter == "all" && State.search-song-count + State.search-album-count + State.search-artist-count + State.search-playlist-count > 0)
             || (State.search-filter == "song" && State.search-song-count > 0)
             || (State.search-filter == "album" && State.search-album-count > 0)
@@ -252,7 +254,7 @@ export component SearchView inherits Rectangle {
         }
 
         // All results: section cards and song rows with source-matched pagination
-        if State.view-search != "" && State.search-filter == "all" : VerticalLayout {
+        if root.results-current && State.search-filter == "all" : VerticalLayout {
                 spacing: 24px;
 
                 // Songs table for matched songs
@@ -338,14 +340,14 @@ export component SearchView inherits Rectangle {
                     }
                 }
 
-                if State.search-song-count + State.search-album-count + State.search-artist-count + State.search-playlist-count == 0 : EmptyState {
+                if !State.page-loading && State.search-song-count + State.search-album-count + State.search-artist-count + State.search-playlist-count == 0 : EmptyState {
                     text: "No results for “\{State.view-search}”";
                     subtitle: "Try another song, artist, album, or playlist name.";
                 }
         }
 
         // Filtered views
-        if State.view-search != "" && State.search-filter == "song" && State.search-song-count > 0 : VerticalLayout {
+        if root.results-current && State.search-filter == "song" && State.search-song-count > 0 : VerticalLayout {
             spacing: 13px;
             SearchSectionHeader {
                 title: "Songs";
@@ -366,7 +368,7 @@ export component SearchView inherits Rectangle {
             }
         }
 
-        if State.view-search != "" && State.search-filter == "album" && State.search-album-count > 0 : VerticalLayout {
+        if root.results-current && State.search-filter == "album" && State.search-album-count > 0 : VerticalLayout {
             spacing: 13px;
             SearchSectionHeader {
                 title: "Albums";
@@ -387,7 +389,7 @@ export component SearchView inherits Rectangle {
             }
         }
 
-        if State.view-search != "" && State.search-filter == "artist" && State.search-artist-count > 0 : VerticalLayout {
+        if root.results-current && State.search-filter == "artist" && State.search-artist-count > 0 : VerticalLayout {
             spacing: 13px;
             SearchSectionHeader {
                 title: "Artists";
@@ -409,7 +411,7 @@ export component SearchView inherits Rectangle {
             }
         }
 
-        if State.view-search != "" && State.search-filter == "playlist" && State.search-playlist-count > 0 : VerticalLayout {
+        if root.results-current && State.search-filter == "playlist" && State.search-playlist-count > 0 : VerticalLayout {
             spacing: 13px;
             SearchSectionHeader {
                 title: "Playlists";
@@ -424,7 +426,7 @@ export component SearchView inherits Rectangle {
             }
         }
 
-        if State.view-search != "" && (
+        if root.results-current && !State.page-loading && (
             (State.search-filter == "song" && State.search-song-count == 0)
             || (State.search-filter == "album" && State.search-album-count == 0)
             || (State.search-filter == "artist" && State.search-artist-count == 0)

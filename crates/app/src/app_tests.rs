@@ -249,3 +249,46 @@ fn test_queue_select_and_shuffle_preserves_current_track() {
     assert_eq!(queue.entries()[0], r"C:\Music\Alb\03.mp3");
     assert_eq!(queue.entries().len(), 4);
 }
+
+#[test]
+fn track_page_clamps_search_offset_to_returned_page() {
+    use crate::controllers::query_dispatcher::load_track_page;
+    use music_player_core::{LibraryStore, Track, TrackQuery};
+
+    let store = LibraryStore::in_memory().unwrap();
+    let mut track = Track::unavailable_placeholder("C:/Music/Example.mp3");
+    track.title = "Example".into();
+    track.unavailable = false;
+    store.upsert_track(&track).unwrap();
+
+    let (offset, tracks, total) = load_track_page(
+        &store,
+        TrackQuery {
+            search: Some("Example".into()),
+            offset: 40,
+            page_size: 40,
+            ..TrackQuery::default()
+        },
+        true,
+    )
+    .unwrap();
+    assert_eq!(offset, 0);
+    assert_eq!(total, 1);
+    assert_eq!(tracks[0].path, track.path);
+}
+
+#[test]
+fn track_page_passes_database_failure_to_the_view_controller() {
+    use crate::controllers::query_dispatcher::load_track_page;
+    use music_player_core::{LibraryStore, TrackQuery};
+
+    let store = LibraryStore::in_memory().unwrap();
+    store
+        .read_conn()
+        .unwrap()
+        .execute("DROP TABLE tracks", [])
+        .unwrap();
+
+    let result = load_track_page(&store, TrackQuery::default(), false);
+    assert!(result.is_err());
+}

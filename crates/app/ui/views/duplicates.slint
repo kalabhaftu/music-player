@@ -52,6 +52,7 @@ export component DuplicatesView inherits Rectangle {
             spacing: 0px;
 
             VerticalLayout {
+                vertical-stretch: 0;
                 spacing: 5px;
                 Text { text: "Duplicates"; color: Palette.text; font-size: 30px; font-weight: 700; letter-spacing: -0.65px; }
                 Text { text: State.duplicate-recordings-mode ? "\{State.duplicates-total} possible recording groups" : "\{State.duplicates-total} exact duplicate groups"; color: Palette.muted; font-size: 12px; }
@@ -90,10 +91,12 @@ export component DuplicatesView inherits Rectangle {
 
             if State.duplicates.length > 0 : DuplicateTable { }
             if State.duplicates.length == 0 && State.duplicate-loading : EmptyState {
+                vertical-stretch: 1;
                 text: "Checking for duplicates";
                 subtitle: "Comparing indexed music files.";
             }
             if State.duplicates.length == 0 && !State.duplicate-loading : EmptyState {
+                vertical-stretch: 1;
                 text: State.view-search != "" ? "No duplicate groups match" : State.duplicate-recordings-mode ? "No similar recordings found" : "No exact duplicates found";
                 subtitle: State.view-search != "" ? "Try another title, artist, or album." : "Duplicate groups are created as the library is indexed.";
             }

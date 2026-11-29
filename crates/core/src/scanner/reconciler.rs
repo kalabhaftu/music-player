@@ -206,7 +206,7 @@ impl TrackAvailabilityService {
 
     /// Reconciles filesystem deletion events and returns the indexed/queued
     /// paths confirmed missing (`ReconcileRemovedPaths`).
-    pub fn reconcile_removed_paths(&self, deleted_paths: &[String]) -> Vec<String> {
+    pub fn reconcile_removed_paths(&self, deleted_paths: &[String]) -> rusqlite::Result<Vec<String>> {
         let mut candidates: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         let mut push_unique = |path: String| {
@@ -223,10 +223,7 @@ impl TrackAvailabilityService {
             // A watcher can report an enclosing directory when a folder is
             // deleted. Resolve its indexed descendants in bounded pages
             // instead of dropping the whole root.
-            if self
-                .store
-                .get_track(&path)
-                .map_or(false, |track| track.is_some())
+            if self.store.get_track(&path)?.is_some()
                 || crate::scanner::is_supported_audio(Path::new(&path))
             {
                 push_unique(path);
@@ -237,8 +234,7 @@ impl TrackAvailabilityService {
             loop {
                 let page = self
                     .store
-                    .get_track_paths_page(Some("folder"), Some(&path), offset, PAGE_SIZE)
-                    .unwrap_or_default();
+                    .get_track_paths_page(Some("folder"), Some(&path), offset, PAGE_SIZE)?;
                 let count = page.len();
                 for track_path in page {
                     push_unique(track_path);
@@ -250,26 +246,16 @@ impl TrackAvailabilityService {
             }
         }
 
-        let mut confirmed_missing: Vec<String> = Vec::new();
-        for path in &candidates {
-            // Rename/delete notifications can race a replacement at the same path.
-            if crate::cue::playable_exists(path) || !self.is_confirmed_missing_file(path) {
-                continue;
-            }
-            let _ = self.store.set_track_unavailable(path, true);
-            confirmed_missing.push(path.clone());
-        }
-
+        // Rename/delete notifications can race a replacement at the same path.
+        let confirmed_missing: Vec<_> = candidates
+            .into_iter()
+            .filter(|path| self.is_confirmed_missing_file(path))
+            .collect();
         if !confirmed_missing.is_empty() {
-            let _ = self.store.purge_deleted_tracks(&confirmed_missing);
+            self.store.purge_deleted_tracks(&confirmed_missing)?;
             self.prune_artwork();
         }
-
-        // Purged rows no longer appear in the library; survivors stay flagged.
-        candidates
-            .into_iter()
-            .filter(|path| self.is_track_unavailable(path))
-            .collect()
+        Ok(confirmed_missing)
     }
 
     /// Clears the unavailable flag for tracks whose files exist again,
@@ -278,15 +264,6 @@ impl TrackAvailabilityService {
         self.store
             .clear_unavailable_tracks_that_exist()
             .unwrap_or_default()
-    }
-
-    fn is_track_unavailable(&self, path: &str) -> bool {
-        match self.store.get_track(path) {
-            Ok(Some(track)) => track.unavailable,
-            // A purged row is definitionally outside the available library.
-            Ok(None) => true,
-            Err(_) => false,
-        }
     }
 
     fn is_confirmed_missing_file(&self, path: &str) -> bool {

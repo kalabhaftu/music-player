@@ -410,10 +410,14 @@ impl App {
         }
     }
 
-    pub(crate) fn invalidate_view_caches(&mut self) {
-        self.library_epoch = self.library_epoch.wrapping_add(1);
+    pub(crate) fn advance_query_generation(&mut self) {
         self.query_generation = self.query_generation.wrapping_add(1);
         self.query_dispatcher.cancel_below(self.query_generation);
+    }
+
+    pub(crate) fn invalidate_view_caches(&mut self) {
+        self.library_epoch = self.library_epoch.wrapping_add(1);
+        self.advance_query_generation();
         self.track_view_cache.clear();
         self.group_view_cache.clear();
     }

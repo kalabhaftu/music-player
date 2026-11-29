@@ -719,8 +719,8 @@ impl App {
             self.watcher
                 .pump(Instant::now(), Some(&mut on_removed), Some(&mut on_rescan));
         }
-        for path in removed_paths {
-            self.on_paths_removed(&[path]);
+        if !removed_paths.is_empty() {
+            self.on_paths_removed(&removed_paths);
         }
         for (path, full) in rescan_paths {
             self.on_paths_rescan(&[path], full);

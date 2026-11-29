@@ -39,9 +39,7 @@ pub(crate) enum QueryResult {
     TrackPage {
         view: String,
         cache_key: String,
-        query_offset: u32,
-        tracks: Vec<Track>,
-        total: i64,
+        result: Result<(u32, Vec<Track>, i64), String>,
     },
     GroupPage {
         view: String,
@@ -55,7 +53,6 @@ pub(crate) enum QueryResult {
         albums: i64,
         artist_groups: Vec<music_player_core::LibraryGroup>,
         artists: i64,
-        songs: i64,
     },
     Duplicates {
         groups: Vec<ExactDuplicateGroup>,
@@ -161,35 +158,12 @@ impl QueryDispatcher {
 
             // Run database query off the UI thread using the LibraryStore reader pool
             let result = match task.payload {
-                QueryPayload::TrackPage {
-                    query,
-                    view,
-                    cache_key,
-                } => {
-                    let (mut tracks, total) =
-                        task.store.query_track_page(&query).unwrap_or_default();
-                    if view == "Search" {
-                        let last_offset = if total > 0 {
-                            (((total - 1) / 40) * 40) as u32
-                        } else {
-                            0
-                        };
-                        if query.offset > last_offset {
-                            let mut corrected_query = query.clone();
-                            corrected_query.offset = last_offset;
-                            tracks = task
-                                .store
-                                .query_track_page(&corrected_query)
-                                .unwrap_or_default()
-                                .0;
-                        }
-                    }
+                QueryPayload::TrackPage { query, view, cache_key } => {
+                    let result = load_track_page(&task.store, query, view == "Search");
                     QueryResult::TrackPage {
                         view,
                         cache_key,
-                        query_offset: query.offset,
-                        tracks,
-                        total,
+                        result,
                     }
                 }
                 QueryPayload::GroupPage {
@@ -300,26 +274,11 @@ impl QueryDispatcher {
                             )
                             .unwrap_or_default()
                     };
-                    let (_, songs) = if search.trim().is_empty() {
-                        (Vec::new(), 0)
-                    } else {
-                        task.store
-                            .query_track_page(&TrackQuery {
-                                search: Some(search.clone()),
-                                hide_duplicates: hide_dupes,
-                                sort: TrackSort::Title,
-                                descending: false,
-                                page_size: 1,
-                                ..TrackQuery::default()
-                            })
-                            .unwrap_or_default()
-                    };
                     QueryResult::SearchCounts {
                         album_groups,
                         albums,
                         artist_groups,
                         artists,
-                        songs,
                     }
                 }
                 QueryPayload::Duplicates {
@@ -429,4 +388,27 @@ impl Drop for QueryDispatcher {
             let _ = worker.join();
         }
     }
+}
+
+pub(crate) fn load_track_page(
+    store: &LibraryStore,
+    query: TrackQuery,
+    clamp_offset: bool,
+) -> Result<(u32, Vec<Track>, i64), String> {
+    let (tracks, total) = store
+        .query_track_page(&query)
+        .map_err(|error| error.to_string())?;
+    let page_size = i64::from(query.page_size.max(1));
+    let last_offset = (total.saturating_sub(1).max(0) / page_size) * page_size;
+    if clamp_offset && i64::from(query.offset) > last_offset {
+        let query = TrackQuery {
+            offset: last_offset as u32,
+            ..query
+        };
+        let (tracks, total) = store
+            .query_track_page(&query)
+            .map_err(|error| error.to_string())?;
+        return Ok((query.offset, tracks, total));
+    }
+    Ok((query.offset, tracks, total))
 }

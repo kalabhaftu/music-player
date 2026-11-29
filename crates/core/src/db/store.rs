@@ -346,7 +346,11 @@ impl LibraryStore {
     // --- View & group queries ---
     pub fn query_track_page(&self, query: &tracks::TrackQuery) -> Result<(Vec<Track>, i64)> {
         let conn = self.read_conn()?;
-        tracks::query_track_page(&conn, query)
+        // Rows and count must describe the same library snapshot during scans.
+        let snapshot = conn.unchecked_transaction()?;
+        let page = tracks::query_track_page(&snapshot, query)?;
+        snapshot.commit()?;
+        Ok(page)
     }
 
     pub fn query_group_page(
