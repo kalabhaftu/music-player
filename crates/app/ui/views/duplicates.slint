@@ -31,7 +31,7 @@ component DuplicateTable inherits Rectangle {
                 Rectangle {
                     horizontal-stretch: 3;
                     ActionBtn {
-                        label: "Show locations";
+                        label: "Review copies";
                         clicked => { Actions.open-duplicate-files(row.first-id); }
                     }
                 }
@@ -54,7 +54,7 @@ export component DuplicatesView inherits Rectangle {
             VerticalLayout {
                 spacing: 5px;
                 Text { text: "Duplicates"; color: Palette.text; font-size: 30px; font-weight: 700; letter-spacing: -0.65px; }
-                Text { text: "\{State.duplicates-total} exact duplicate groups"; color: Palette.muted; font-size: 12px; }
+                Text { text: State.duplicate-recordings-mode ? "\{State.duplicates-total} possible recording groups" : "\{State.duplicates-total} exact duplicate groups"; color: Palette.muted; font-size: 12px; }
             }
 
             Rectangle { height: 22px; }
@@ -62,6 +62,14 @@ export component DuplicatesView inherits Rectangle {
             HorizontalLayout {
                 height: 34px;
                 spacing: 7px;
+                ActionBtn {
+                    label: State.duplicate-recordings-mode ? "Show exact copies" : "Find similar recordings";
+                    enabled: !State.duplicate-loading;
+                    clicked => {
+                        State.duplicate-recordings-mode = !State.duplicate-recordings-mode;
+                        Actions.load-duplicates(State.duplicates-sort, State.duplicates-descending, 0);
+                    }
+                }
                 Text { text: "Sort"; color: Palette.muted; font-size: 11px; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
                 CustomSelect {
@@ -82,11 +90,11 @@ export component DuplicatesView inherits Rectangle {
 
             if State.duplicates.length > 0 : DuplicateTable { }
             if State.duplicates.length == 0 && State.duplicate-loading : EmptyState {
-                text: "Checking for exact duplicates";
+                text: "Checking for duplicates";
                 subtitle: "Comparing indexed music files.";
             }
             if State.duplicates.length == 0 && !State.duplicate-loading : EmptyState {
-                text: State.view-search != "" ? "No duplicate groups match" : "No exact duplicates found";
+                text: State.view-search != "" ? "No duplicate groups match" : State.duplicate-recordings-mode ? "No similar recordings found" : "No exact duplicates found";
                 subtitle: State.view-search != "" ? "Try another title, artist, or album." : "Duplicate groups are created as the library is indexed.";
             }
 

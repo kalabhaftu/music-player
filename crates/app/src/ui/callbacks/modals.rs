@@ -4,6 +4,34 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_edit_smart_playlist(move |id| a.borrow_mut().edit_smart_playlist(&id));
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_change_smart_rule(move |index, property, value| {
+                a.borrow()
+                    .change_smart_rule(index as usize, &property, value);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_add_smart_rule(move || a.borrow().resize_smart_rules(None));
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_remove_smart_rule(move |index| a.borrow().resize_smart_rules(Some(index as usize)));
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_save_smart_playlist(move || a.borrow_mut().save_smart_playlist());
+    }
     // Metadata / tags / files.
     {
         let a = app.clone();
@@ -161,15 +189,17 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         ui.global::<Actions>().on_remove_lyrics(move || {
             let mut app = a.borrow_mut();
             app.confirm_action = Some(ConfirmAction::RemoveLyrics);
-            app.ui
-                .global::<State>()
-                .set_confirm_message(ss("Remove lyrics from the audio file, sidecar, and library?"));
+            app.ui.global::<State>().set_confirm_message(ss(
+                "Remove lyrics from the audio file, sidecar, and library?",
+            ));
             app.ui
                 .global::<State>()
                 .set_confirm_button_label(ss("Remove"));
             app.ui.global::<State>().set_confirm_danger(true);
             app.open_modal("confirm");
-            app.ui.global::<State>().set_modal_title(ss("Remove lyrics?"));
+            app.ui
+                .global::<State>()
+                .set_modal_title(ss("Remove lyrics?"));
         });
     }
     {
@@ -191,7 +221,6 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 state.set_lyrics_scroll_paused(paused);
                 if !paused {
                     state.set_lyrics_scroll_nonce(state.get_lyrics_scroll_nonce() + 1);
-                    state.set_lyrics_active_line(app.lyrics_active);
                 }
             });
     }

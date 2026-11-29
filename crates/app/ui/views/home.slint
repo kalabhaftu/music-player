@@ -226,8 +226,10 @@ export component HomeView inherits Rectangle {
             padding-bottom: 32px;
             spacing: 24px;
 
-            // Page Header (.home-head)
-            VerticalLayout {
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: space-between;
+                VerticalLayout {
                 spacing: 5px;
                 Text {
                     text: State.home-greeting != "" ? State.home-greeting : "Good afternoon";
@@ -241,6 +243,9 @@ export component HomeView inherits Rectangle {
                     color: Palette.muted;
                     font-size: 12px;
                 }
+            }
+
+                ActionBtn { label: "Listening stats"; clicked => { Actions.set-view("Listening Stats", "", "", ""); } }
             }
 
             if State.library-empty : HomeEmptyState {

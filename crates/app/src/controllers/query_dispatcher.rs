@@ -26,6 +26,7 @@ pub(crate) enum QueryPayload {
         hide_dupes: bool,
     },
     Duplicates {
+        recordings: bool,
         sort: String,
         descending: bool,
         search: String,
@@ -46,6 +47,7 @@ pub(crate) enum QueryResult {
         view: String,
         cache_key: String,
         groups: Vec<music_player_core::LibraryGroup>,
+        categories: Vec<String>,
         total: i64,
     },
     SearchCounts {
@@ -113,7 +115,8 @@ impl QueryDispatcher {
     }
 
     pub(crate) fn dispatch(&self, task: QueryTask) {
-        self.latest_generation.store(task.generation, Ordering::Release);
+        self.latest_generation
+            .store(task.generation, Ordering::Release);
         let (lock, cvar) = &*self.state;
         if let Ok(mut guard) = lock.lock() {
             let gen = task.generation;
@@ -128,6 +131,7 @@ impl QueryDispatcher {
     }
 
     fn worker_loop(state: Arc<(Mutex<DispatcherState>, Condvar)>, latest_gen: Arc<AtomicU64>) {
+        let mut release_cache = std::collections::HashMap::new();
         loop {
             let task = {
                 let (lock, cvar) = &*state;
@@ -157,14 +161,27 @@ impl QueryDispatcher {
 
             // Run database query off the UI thread using the LibraryStore reader pool
             let result = match task.payload {
-                QueryPayload::TrackPage { query, view, cache_key } => {
-                    let (mut tracks, total) = task.store.query_track_page(&query).unwrap_or_default();
+                QueryPayload::TrackPage {
+                    query,
+                    view,
+                    cache_key,
+                } => {
+                    let (mut tracks, total) =
+                        task.store.query_track_page(&query).unwrap_or_default();
                     if view == "Search" {
-                        let last_offset = if total > 0 { (((total - 1) / 40) * 40) as u32 } else { 0 };
+                        let last_offset = if total > 0 {
+                            (((total - 1) / 40) * 40) as u32
+                        } else {
+                            0
+                        };
                         if query.offset > last_offset {
                             let mut corrected_query = query.clone();
                             corrected_query.offset = last_offset;
-                            tracks = task.store.query_track_page(&corrected_query).unwrap_or_default().0;
+                            tracks = task
+                                .store
+                                .query_track_page(&corrected_query)
+                                .unwrap_or_default()
+                                .0;
                         }
                     }
                     QueryResult::TrackPage {
@@ -175,19 +192,94 @@ impl QueryDispatcher {
                         total,
                     }
                 }
-                QueryPayload::GroupPage { column, search, offset, limit, hide_dupes, view, cache_key } => {
+                QueryPayload::GroupPage {
+                    column,
+                    search,
+                    offset,
+                    limit,
+                    hide_dupes,
+                    view,
+                    cache_key,
+                } => {
                     let (groups, total) = task
                         .store
                         .query_group_page(&column, search.as_deref(), offset, limit, hide_dupes)
                         .unwrap_or_default();
+                    let mut categories = Vec::new();
+                    if view == "Albums" {
+                        for group in &groups {
+                            if task.generation < latest_gen.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let mut category = None;
+                            let mut offset = 0;
+                            loop {
+                                let query = TrackQuery {
+                                    group_column: Some("album".into()),
+                                    group_value: Some(group.name.clone()),
+                                    page_size: 100,
+                                    offset,
+                                    ..TrackQuery::default()
+                                };
+                                let (tracks, total) =
+                                    task.store.query_track_page(&query).unwrap_or_default();
+                                if tracks.is_empty() {
+                                    break;
+                                }
+                                for track in &tracks {
+                                    if task.generation < latest_gen.load(Ordering::Acquire) {
+                                        break;
+                                    }
+                                    let cached = release_cache.get(&track.path).copied();
+                                    let found = match cached {
+                                        Some((modified, size, value))
+                                            if modified == track.modified_utc
+                                                && size == track.file_size =>
+                                        {
+                                            value
+                                        }
+                                        _ => {
+                                            let value =
+                                                music_player_core::metadata::read_release_category(
+                                                    Path::new(&track.path),
+                                                );
+                                            release_cache.insert(
+                                                track.path.clone(),
+                                                (track.modified_utc, track.file_size, value),
+                                            );
+                                            value
+                                        }
+                                    };
+                                    if let Some(found) = found {
+                                        category = Some(found);
+                                        break;
+                                    }
+                                }
+                                offset += tracks.len() as u32;
+                                if category.is_some()
+                                    || offset as i64 >= total
+                                    || task.generation < latest_gen.load(Ordering::Acquire)
+                                {
+                                    break;
+                                }
+                            }
+                            categories.push(category.unwrap_or("Unknown").to_string());
+                        }
+                    }
                     QueryResult::GroupPage {
                         view,
                         cache_key,
                         groups,
+                        categories,
                         total,
                     }
                 }
-                QueryPayload::SearchCounts { search, album_offset, artist_offset, hide_dupes } => {
+                QueryPayload::SearchCounts {
+                    search,
+                    album_offset,
+                    artist_offset,
+                    hide_dupes,
+                } => {
                     let (album_groups, albums) = if search.trim().is_empty() {
                         (Vec::new(), 0)
                     } else {
@@ -199,7 +291,13 @@ impl QueryDispatcher {
                         (Vec::new(), 0)
                     } else {
                         task.store
-                            .query_group_page("artist", Some(&search), artist_offset, 24, hide_dupes)
+                            .query_group_page(
+                                "artist",
+                                Some(&search),
+                                artist_offset,
+                                24,
+                                hide_dupes,
+                            )
                             .unwrap_or_default()
                     };
                     let (_, songs) = if search.trim().is_empty() {
@@ -224,8 +322,21 @@ impl QueryDispatcher {
                         songs,
                     }
                 }
-                QueryPayload::Duplicates { sort, descending, search, page, page_size } => {
-                    let mut groups = task.store.get_duplicate_groups(0, 10000).unwrap_or_default();
+                QueryPayload::Duplicates {
+                    recordings,
+                    sort,
+                    descending,
+                    search,
+                    page,
+                    page_size,
+                } => {
+                    let mut groups = if recordings {
+                        task.store.get_recording_groups().unwrap_or_default()
+                    } else {
+                        task.store
+                            .get_duplicate_groups(0, 10000)
+                            .unwrap_or_default()
+                    };
                     if !search.trim().is_empty() {
                         let needle = search.trim().to_lowercase();
                         groups.retain(|group| {
@@ -244,7 +355,8 @@ impl QueryDispatcher {
                     groups.sort_by(|left, right| {
                         let left_track = &left.representative;
                         let right_track = &right.representative;
-                        let compare_text = |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase());
+                        let compare_text =
+                            |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase());
                         match sort.to_ascii_lowercase().as_str() {
                             "artist" => compare_text(&left_track.artist, &right_track.artist),
                             "album" => compare_text(&left_track.album, &right_track.album),
@@ -252,7 +364,9 @@ impl QueryDispatcher {
                             "added" => left_track.added_utc.cmp(&right_track.added_utc),
                             "duration" => left_track.duration_ms.cmp(&right_track.duration_ms),
                             "playcount" => left_track.play_count.cmp(&right_track.play_count),
-                            "lastplayed" => left_track.last_played_utc.cmp(&right_track.last_played_utc),
+                            "lastplayed" => {
+                                left_track.last_played_utc.cmp(&right_track.last_played_utc)
+                            }
                             "path" => compare_text(&left_track.path, &right_track.path),
                             "rating" => left_track.rating.cmp(&right_track.rating),
                             _ => compare_text(&left_track.title, &right_track.title),

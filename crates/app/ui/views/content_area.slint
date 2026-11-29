@@ -1,6 +1,7 @@
 import { State } from "../state.slint";
 import { Palette } from "../widgets.slint";
 import { HomeView } from "home.slint";
+import { ListeningStatsView } from "listening_stats.slint";
 import { SearchView } from "search.slint";
 import { SongsView, GridView, ArtistsView, FoldersView, DetailView } from "library.slint";
 import { PlaylistsView, PlaylistView } from "playlists.slint";
@@ -47,6 +48,7 @@ export component ContentArea inherits Rectangle {
             easing: ease-out;
         }
 
+        if State.view == "Listening Stats" : ListeningStatsView { width: 100%; height: 100%; }
         if State.view == "Home" : HomeView { width: 100%; height: 100%; }
         if State.view == "Search" : SearchView { width: 100%; height: 100%; }
         if State.view == "Songs" : SongsView { width: 100%; height: 100%; }

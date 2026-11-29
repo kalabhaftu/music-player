@@ -12,6 +12,34 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     }
     {
         let a = app.clone();
+        ui.global::<Actions>().on_set_sleep_timer(move |choice| {
+            let minutes = match choice.as_str() {
+                "15 minutes" => 15,
+                "30 minutes" => 30,
+                "45 minutes" => 45,
+                "1 hour" => 60,
+                "90 minutes" => 90,
+                "2 hours" => 120,
+                _ => 0,
+            };
+            let mut app = a.borrow_mut();
+            app.sleep_deadline =
+                (minutes > 0).then(|| Instant::now() + Duration::from_secs(minutes * 60));
+            app.ui
+                .global::<State>()
+                .set_sleep_timer_choice(ss(if minutes == 0 { "Off" } else { choice.as_str() }));
+            app.show_notice(
+                if minutes == 0 {
+                    "Sleep timer cancelled.".to_string()
+                } else {
+                    format!("Playback will pause in {choice}.")
+                },
+                NoticeSeverity::Informational,
+            );
+        });
+    }
+    {
+        let a = app.clone();
         ui.global::<Actions>()
             .on_move_navigation(move |view, delta| a.borrow_mut().move_navigation(&view, delta));
     }
@@ -82,11 +110,13 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_set_accent_preset(move |name| {
             let mut app = a.borrow_mut();
-            if app
-                .settings
-                .raw(music_player_core::settings::keys::ACCENT_MODE)
+            if app.settings.raw(music_player_core::settings::keys::ACCENT_MODE)
                 .as_deref()
                 == Some("ArtworkV2")
+                && !app.settings.bool_or(
+                    music_player_core::settings::keys::TRANSPARENT_WINDOW,
+                    false,
+                )
             {
                 return;
             }
@@ -297,10 +327,20 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     }
     {
         let a = app.clone();
+        ui.global::<Actions>()
+            .on_toggle_mini_player(move || a.borrow_mut().toggle_mini_player());
+    }
+    {
+        let a = app.clone();
         ui.global::<Actions>().on_minimize_window(move || {
             use slint::winit_030::WinitWindowAccessor;
             let app = a.borrow();
-            if app.ui.window().with_winit_window(|win| win.set_minimized(true)).is_none() {
+            if app
+                .ui
+                .window()
+                .with_winit_window(|win| win.set_minimized(true))
+                .is_none()
+            {
                 app.ui.window().set_minimized(true);
             }
         });
@@ -446,8 +486,8 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_close_immersive_player(move || {
             let app = a.borrow();
-            let was_fullscreen =
-                app.ui.window().is_fullscreen() || app.ui.global::<State>().get_immersive_fullscreen();
+            let was_fullscreen = app.ui.window().is_fullscreen()
+                || app.ui.global::<State>().get_immersive_fullscreen();
             let state = app.ui.global::<State>();
             state.set_immersive_fullscreen(false);
             state.set_immersive_player_open(false);

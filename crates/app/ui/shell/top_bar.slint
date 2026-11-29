@@ -3,10 +3,12 @@ import { Palette, IcBtn, TextBtn, DelayedTooltip } from "../widgets.slint";
 
 // ---- Top bar -----------------------------------------------------------------
 export component TopBar inherits Rectangle {
+    in property <int> focus-request: 0;
     out property <bool> search-has-focus: search-input.has-focus;
     public function focus-search() {
         search-input.focus();
     }
+    changed focus-request => { root.focus-search(); }
 
     height: 56px;
     background: Palette.surface;
@@ -239,16 +241,16 @@ export component TopBar inherits Rectangle {
         }
 
         VerticalLayout {
-            visible: State.window-width <= 1180 || !State.right-panel-open;
+            visible: State.right-panel-space-available && (State.window-width <= 1180 || !State.right-panel-open);
             alignment: center;
             IcBtn {
                 width: State.window-width <= 650 ? 28px : 32px;
                 height: State.window-width <= 650 ? 28px : 32px;
                 icon: @image-url("../../assets/icons/queue.svg");
                 icon-size: 16px;
-                tint: State.right-panel-open ? State.accent : Palette.muted;
+                tint: State.effective-right-panel-open ? State.accent : Palette.muted;
                 rest-background: Palette.is-light ? Palette.control : Palette.canvas;
-                tooltip: State.right-panel-open ? "Hide Now Playing panel" : "Show Now Playing panel";
+                tooltip: State.effective-right-panel-open ? "Hide Now Playing panel" : "Show Now Playing panel";
                 clicked => { Actions.toggle-right-panel(); }
             }
         }
@@ -352,7 +354,7 @@ export component ToolsMenuOverlay inherits Rectangle {
     background: #00000000;
     TouchArea { clicked => { State.tools-menu-open = false; } }
     Rectangle {
-        x: max(10px, parent.width - (State.right-panel-open ? State.right-panel-width * 1px : 0px) - 216px - (State.window-width <= 700 ? 8px : 16px));
+        x: max(10px, parent.width - (State.effective-right-panel-open ? State.right-panel-width * 1px : 0px) - 216px - (State.window-width <= 700 ? 8px : 16px));
         y: 58px;
         width: 216px;
         height: menu-col.preferred-height + 2px;
@@ -366,6 +368,7 @@ export component ToolsMenuOverlay inherits Rectangle {
         menu-col := VerticalLayout {
             padding: 6px;
             spacing: 2px;
+            ToolMenuRow { label: "Mini player"; icon: @image-url("../../assets/icons/expand.svg"); clicked => { State.tools-menu-open = false; Actions.toggle-mini-player(); } }
             ToolMenuRow { label: "Settings"; icon: @image-url("../../assets/icons/settings.svg"); clicked => { Actions.open-settings(); State.tools-menu-open = false; } }
             ToolMenuRow { label: "Scan library"; icon: @image-url("../../assets/icons/refresh.svg"); clicked => { Actions.scan-library(); State.tools-menu-open = false; } }
             ToolMenuRow { label: "Shortcuts & help"; icon: @image-url("../../assets/icons/spark.svg"); clicked => { Actions.open-modal("help"); State.tools-menu-open = false; } }

@@ -3,6 +3,7 @@ import { Palette, IcBtn, PlayerSlider, DelayedTooltip, SyncedLyricsList } from "
 
 export component ImmersivePlayerOverlay inherits Rectangle {
     property <bool> show-lyrics: State.immersive-lyrics-open;
+    property <bool> v2-layout: State.immersive-layout == "V2" && root.show-lyrics && !root.narrow-layout;
     property <bool> v2-adaptive: State.artwork-palette-v2 && State.immersive-v2-style == "Adaptive";
     property <bool> v2-light: root.v2-adaptive && State.art-is-light;
     property <color> fg-primary: root.v2-adaptive ? State.art-text : #ffffff;
@@ -183,7 +184,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 width: 100%;
                 clip: true;
 
-                property <length> meta-reserve: root.short-height ? 76px : 88px;
+                property <length> meta-reserve: root.v2-layout ? 138px : (root.short-height ? 76px : 88px);
                 property <length> solo-art-size: clamp(
                     min(
                         max(72px, self.height - meta-reserve - 8px),
@@ -199,12 +200,12 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 property <length> split-art-size: clamp(
                     min(
                         max(72px, self.height - meta-reserve - 8px),
-                        min(split-left-max, root.short-height ? 260px : (root.medium-height ? 340px : 380px))
+                        min(split-left-max, root.v2-layout ? 560px : (root.short-height ? 260px : (root.medium-height ? 340px : 380px)))
                     ),
                     72px,
-                    380px
+                    560px
                 );
-                property <length> split-col-width: min(split-left-max, max(split-art-size, 240px), 460px);
+                property <length> split-col-width: min(split-left-max, max(split-art-size, 240px), root.v2-layout ? 560px : 460px);
 
                 // Mode 1: Lyrics closed -> dead-center art + title/artist/heart directly beneath
                 if !root.show-lyrics : HorizontalLayout {
@@ -340,6 +341,32 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             }
                         }
 
+                        if root.v2-layout : HorizontalLayout {
+                            width: 100%;
+                            height: 22px;
+                            spacing: 10px;
+                            Text { text: State.current-time; color: root.fg-subtle; font-size: 12px; vertical-alignment: center; }
+                            PlayerSlider {
+                                horizontal-stretch: 1;
+                                commit-on-release: true;
+                                minimum: 0.0;
+                                maximum: 1.0;
+                                value: State.progress;
+                                fill-color: root.fg-primary;
+                                track-color: root.fg-secondary.with-alpha(0.3);
+                                thumb-color: root.fg-primary;
+                                preview(val) => { Actions.preview-seek-fraction(val); }
+                                finished(val) => { Actions.seek-fraction(val); }
+                                scrolled(event) => {
+                                    if (!State.has-track) { return reject; }
+                                    let delta = event.delta-y > 0px ? 5 : (event.delta-y < 0px ? -5 : 0);
+                                    if (delta != 0) { Actions.seek-wheel(delta); return accept; }
+                                    reject
+                                }
+                            }
+                            Text { text: State.total-time; color: root.fg-subtle; font-size: 12px; vertical-alignment: center; }
+                        }
+
                         HorizontalLayout {
                             width: 100%;
                             spacing: 12px;
@@ -353,6 +380,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 Text {
                                     width: 100%;
                                     text: State.has-track ? State.current-title : "Nothing playing";
+                                    horizontal-alignment: root.v2-layout ? center : left;
                                     color: root.fg-primary;
                                     font-size: clamp(root.width * 0.02, 18px, 25px);
                                     font-weight: 800;
@@ -362,13 +390,22 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 Text {
                                     width: 100%;
                                     text: State.has-track ? State.current-artist : "Choose a song from your library";
+                                    horizontal-alignment: root.v2-layout ? center : left;
                                     color: root.fg-secondary;
                                     font-size: clamp(root.width * 0.012, 12px, 14px);
                                     overflow: elide;
                                 }
+                                if root.v2-layout && State.current-album != "" : Text {
+                                    width: 100%;
+                                    text: State.current-album;
+                                    color: root.fg-subtle;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
                             }
 
-                            if State.has-track : VerticalLayout {
+                            if State.has-track && !root.v2-layout : VerticalLayout {
                                 alignment: center;
                                 IcBtn {
                                     icon: State.current-favorite ? @image-url("../../assets/icons/heart-filled.svg") : @image-url("../../assets/icons/heart.svg");
@@ -411,7 +448,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                     vertical-alignment: center;
                                 }
                                 if State.lyrics-source != "" && State.lyrics-source != "none" : Text {
-                                    text: State.lyrics-source == "sidecar" ? "Sidecar" : (State.lyrics-source == "embedded" ? "Embedded" : "LRCLIB (online)");
+                                    text: State.lyrics-source == "sidecar" ? "Sidecar" : (State.lyrics-source == "embedded" ? "Embedded" : (State.lyrics-source == "lrclib" ? "LRCLIB (online)" : State.lyrics-source));
                                     color: root.fg-subtle;
                                     font-size: 10px;
                                     font-weight: 500;
@@ -460,19 +497,20 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             if State.has-lyrics && State.lyrics-lines.length > 0 : SyncedLyricsList {
                                 width: 100%;
                                 height: 100%;
+                                left-aligned: root.v2-layout;
                                 top-pad: max(40px, lyrics-scroll-area.height * 0.30);
                                 bottom-pad: max(120px, lyrics-scroll-area.height * 0.45);
                                 side-pad: 14px;
                                 max-line-width: 1000px;
-                                active-font-size: clamp(root.width * 0.021, 20px, 26px);
-                                inactive-font-size: clamp(root.width * 0.015, 15px, 19px);
+                                active-font-size: root.v2-layout ? clamp(root.width * 0.033, 26px, 48px) : clamp(root.width * 0.021, 20px, 26px);
+                                inactive-font-size: root.v2-layout ? clamp(root.width * 0.03, 23px, 44px) : clamp(root.width * 0.015, 15px, 19px);
                                 active-font-weight: 800;
                                 inactive-font-weight: 600;
                                 active-pad-v: 13px;
                                 inactive-pad-v: 9px;
                                 active-color: root.fg-primary;
                                 inactive-color: root.fg-secondary;
-                                inactive-opacity: 0.44;
+                                inactive-opacity: root.v2-layout ? 0.32 : 0.44;
                                 hover-bg: root.pill-bg;
                                 resume-bg: root.v2-adaptive ? Palette.panel-3 : #181c19f0;
                             }
@@ -655,7 +693,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
             }
 
             // Timeline (.immersive-timeline)
-            VerticalLayout {
+            if !root.v2-layout : VerticalLayout {
                 width: 100%;
                 spacing: 6px;
                 HorizontalLayout {

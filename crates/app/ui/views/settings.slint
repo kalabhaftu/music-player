@@ -93,6 +93,7 @@ component SettingComboRow inherits Rectangle {
     in property <string> search-query: "";
     in property <[string]> options;
     in property <string> value;
+    in property <bool> enabled: true;
     out property <bool> is-match: root.search-query != "" && Actions.setting-matches("\{root.label} \{root.description} \{root.keywords}", root.search-query);
     callback changed(string);
 
@@ -101,7 +102,7 @@ component SettingComboRow inherits Rectangle {
     background: root.is-match ? State.accent.with-alpha(0.11) : transparent;
     border-width: root.is-match ? 1.5px : 0px;
     border-color: root.is-match ? State.accent : transparent;
-    opacity: root.search-query == "" || root.is-match ? 1.0 : 0.45;
+    opacity: !root.enabled ? 0.42 : (root.search-query == "" || root.is-match ? 1.0 : 0.45);
     animate background { duration: 140ms; }
     animate opacity { duration: 140ms; }
 
@@ -130,6 +131,7 @@ component SettingComboRow inherits Rectangle {
                 width: clamp(State.content-avail-width * 0.35, 140px, 220px);
                 options: root.options;
                 current-value: root.value;
+                enabled: root.enabled;
                 selected(value) => { root.changed(value); }
             }
         }
@@ -532,7 +534,7 @@ export component SettingsView inherits Rectangle {
         || row-dupes.is-match || row-col-artwork.is-match || row-col-artist.is-match
         || row-col-album.is-match || row-col-added.is-match || row-col-year.is-match
         || row-col-duration.is-match || row-col-fav.is-match || row-autoplay.is-match
-        || row-open-panel.is-match || row-auto-lyrics.is-match || row-seek-lyrics.is-match
+        || row-sleep.is-match || row-open-panel.is-match || row-auto-lyrics.is-match || row-lyrics-provider.is-match || row-lyrics-style.is-match || row-seek-lyrics.is-match
         || row-lyrics-storage.is-match || row-tray.is-match || row-nav-width.is-match
         || row-browse-width.is-match || row-nav-order.is-match || row-updates.is-match
         || row-version.is-match || row-privacy.is-match;
@@ -581,8 +583,11 @@ export component SettingsView inherits Rectangle {
         if (row-browse-width.is-match) { return layout-section.y + row-browse-width.y; }
         if (row-nav-order.is-match) { return layout-section.y + row-nav-order.y; }
         if (row-autoplay.is-match) { return playback-section.y + row-autoplay.y; }
+        if (row-sleep.is-match) { return playback-section.y + row-sleep.y; }
         if (row-open-panel.is-match) { return playback-section.y + row-open-panel.y; }
         if (row-auto-lyrics.is-match) { return playback-section.y + row-auto-lyrics.y; }
+        if (row-lyrics-provider.is-match) { return playback-section.y + row-lyrics-provider.y; }
+        if (row-lyrics-style.is-match) { return playback-section.y + row-lyrics-style.y; }
         if (row-seek-lyrics.is-match) { return playback-section.y + row-seek-lyrics.y; }
         if (row-lyrics-storage.is-match) { return playback-section.y + row-lyrics-storage.y; }
         if (row-tray.is-match) { return system-section.y + row-tray.y; }
@@ -728,46 +733,57 @@ export component SettingsView inherits Rectangle {
                         }
                         row-accent := SettingComboRow {
                             label: "Accent style";
-                            description: "Keep the Music Player lime or let album artwork color the interface (v2 also adapts text with WCAG contrast).";
+                            description: State.transparent-window ? "Unavailable while Transparent window is enabled." : "Keep the Music Player lime or let album artwork color the interface (v2 also adapts text with WCAG contrast).";
                             keywords: "color colour artwork theme palette v2 adaptive";
                             search-query: root.search-query;
                             options: ["Lime", "Album artwork", "Album artwork v2"];
                             value: State.accent-mode == "Native" ? "Lime" : (State.accent-mode == "ArtworkV2" ? "Album artwork v2" : "Album artwork");
+                            enabled: !State.transparent-window;
                             changed(value) => {
                                 Actions.set-setting("accent-mode", value == "Lime" ? "Native" : (value == "Album artwork v2" ? "ArtworkV2" : "Artwork"));
                             }
                         }
+                        SettingComboRow {
+                            label: "Immersive player layout";
+                            description: "Choose the classic player or a larger artwork and lyrics layout.";
+                            keywords: "immersive player layout artwork lyrics v2";
+                            search-query: root.search-query;
+                            options: ["Classic", "V2"];
+                            value: State.immersive-layout;
+                            changed(value) => { Actions.set-setting("immersive-layout", value); }
+                        }
                         if State.accent-mode == "ArtworkV2" : SettingComboRow {
-                            label: "Immersive player style";
-                            description: "Use adaptive v2 solid colors or keep the blurred album artwork backdrop.";
+                            label: "Immersive background";
+                            description: State.transparent-window ? "Unavailable while Transparent window is enabled." : "Use adaptive v2 colors or the blurred album artwork backdrop.";
                             keywords: "immersive background blurred adaptive v2";
                             search-query: root.search-query;
                             options: ["Adaptive colors", "Blurred artwork"];
                             value: State.immersive-v2-style == "Blurred" ? "Blurred artwork" : "Adaptive colors";
+                            enabled: !State.transparent-window;
                             changed(value) => {
                                 Actions.set-setting("immersive-v2-style", value == "Blurred artwork" ? "Blurred" : "Adaptive");
                             }
                         }
                         row-custom-accent := SettingSwitchRow {
                             label: "Use a custom accent";
-                            description: State.accent-mode == "ArtworkV2" ? "Disabled while Album artwork v2 is active." : "Choose a color for active controls.";
+                            description: State.accent-mode == "ArtworkV2" && !State.transparent-window ? "Disabled while Album artwork v2 is active." : "Choose a color for active controls.";
                             keywords: "color colour theme highlight";
                             search-query: root.search-query;
                             checked: State.accent-manual-enabled;
-                            opacity: State.accent-mode == "ArtworkV2" ? 0.42 : (root.search-query == "" || self.is-match ? 1.0 : 0.45);
+                            opacity: State.accent-mode == "ArtworkV2" && !State.transparent-window ? 0.42 : (root.search-query == "" || self.is-match ? 1.0 : 0.45);
                             toggled(value) => {
-                                if (State.accent-mode != "ArtworkV2") {
+                                if (State.accent-mode != "ArtworkV2" || State.transparent-window) {
                                     Actions.set-setting("accent-manual", value ? "true" : "false");
                                 }
                             }
                         }
                         row-accent-color := SettingColorRow {
                             label: "Custom accent color";
-                            description: State.accent-mode == "ArtworkV2" ? "Unavailable with Album artwork v2." : "Applied to controls when enabled; artwork still colors the interface.";
+                            description: State.accent-mode == "ArtworkV2" && !State.transparent-window ? "Unavailable with Album artwork v2." : (State.transparent-window ? "Applied to controls when enabled." : "Applied to controls when enabled; artwork still colors the interface.");
                             keywords: "colour swatch palette";
                             search-query: root.search-query;
                             swatch: State.accent-manual;
-                            enabled: State.accent-manual-enabled && State.accent-mode != "ArtworkV2";
+                            enabled: State.accent-manual-enabled && (State.accent-mode != "ArtworkV2" || State.transparent-window);
                             setting: "accent-color";
                         }
                         row-sel-mode := SettingComboRow {
@@ -807,6 +823,14 @@ export component SettingsView inherits Rectangle {
                             enabled: State.transparent-window;
                             setting: "window-transparency";
                         }
+                        SettingSwitchRow {
+                            label: "Open songs in mini player";
+                            description: "Open audio files from Explorer in the compact, always-on-top player.";
+                            keywords: "mini compact floating always-on-top explorer launch";
+                            search-query: root.search-query;
+                            checked: State.mini-player-on-open;
+                            toggled(value) => { Actions.set-setting("mini-player-on-open", value ? "true" : "false"); }
+                        }
                         row-motion := SettingComboRow {
                             label: "Navigation motion";
                             description: "Respect accessibility animation preferences.";
@@ -823,12 +847,12 @@ export component SettingsView inherits Rectangle {
                             background: self.is-match ? State.accent.with-alpha(0.11) : transparent;
                             border-width: self.is-match ? 1.5px : 0px;
                             border-color: self.is-match ? State.accent : transparent;
-                            opacity: State.accent-mode == "ArtworkV2" ? 0.42 : (root.search-query == "" || self.is-match ? 1.0 : 0.45);
+                            opacity: State.accent-mode == "ArtworkV2" && !State.transparent-window ? 0.42 : (root.search-query == "" || self.is-match ? 1.0 : 0.45);
                             HorizontalLayout {
                                 padding-left: row-presets.is-match ? 12px : 0px;
                                 padding-right: row-presets.is-match ? 8px : 0px;
                                 spacing: 18px;
-                                SettingRow { label: "Accent presets"; description: State.accent-mode == "ArtworkV2" ? "Unavailable with Album artwork v2." : "Quick choices for the custom accent."; highlighted: row-presets.is-match; horizontal-stretch: 1; }
+                                SettingRow { label: "Accent presets"; description: State.accent-mode == "ArtworkV2" && !State.transparent-window ? "Unavailable with Album artwork v2." : "Quick choices for the custom accent."; highlighted: row-presets.is-match; horizontal-stretch: 1; }
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 0;
@@ -843,7 +867,7 @@ export component SettingsView inherits Rectangle {
                                             border-color: #ffffff;
                                             background: preset == "Sky" ? #59d7ff : (preset == "Violet" ? #a878ff : (preset == "Rose" ? #ff6e91 : (preset == "Amber" ? #ffb04a : #b7ff2d)));
                                             TouchArea {
-                                                enabled: State.accent-mode != "ArtworkV2";
+                                                enabled: State.accent-mode != "ArtworkV2" || State.transparent-window;
                                                 clicked => { Actions.set-accent-preset(preset); }
                                             }
                                         }
@@ -1034,12 +1058,30 @@ export component SettingsView inherits Rectangle {
                         Text { text: "Queue autoplay, lyrics lookup/storage, and equalizer controls."; color: Palette.muted; font-size: 11px; }
                         Rectangle { height: 8px; }
                         row-autoplay := SettingSwitchRow {
-                            label: "Autoplay similar music";
-                            description: "Automatically queue and play songs from similar genres, artists, and favorites when playback ends.";
-                            keywords: "similar radio queue end";
+                            label: "Auto DJ";
+                            description: "Keep the queue playing with varied tracks from your library when it reaches the end.";
+                            keywords: "autoplay auto dj similar radio queue end";
                             search-query: root.search-query;
                             checked: State.autoplay-similar;
                             toggled(value) => { Actions.set-setting("autoplay-similar", value ? "true" : "false"); }
+                        }
+                        row-sleep := SettingComboRow {
+                            label: "Sleep timer";
+                            description: "Pause playback after the selected time. The timer resets when the app closes.";
+                            keywords: "sleep timer pause bedtime";
+                            search-query: root.search-query;
+                            options: ["Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "90 minutes", "2 hours"];
+                            value: State.sleep-timer-choice;
+                            changed(value) => { Actions.set-sleep-timer(value); }
+                        }
+                        SettingComboRow {
+                            label: "Files dropped into the queue";
+                            description: "Choose whether the queue drop zone inserts files after the current song or at the end.";
+                            keywords: "drag drop queue play next end files";
+                            search-query: root.search-query;
+                            options: ["Play next", "End of queue"];
+                            value: State.drop-queue-position;
+                            changed(value) => { Actions.set-setting("drop-queue-position", value); }
                         }
                         row-open-panel := SettingSwitchRow {
                             label: "Open the Now Playing pane when a song starts";
@@ -1057,6 +1099,24 @@ export component SettingsView inherits Rectangle {
                             checked: State.auto-load-lyrics;
                             toggled(value) => { Actions.set-setting("auto-load-lyrics", value ? "true" : "false"); }
                         }
+                        row-lyrics-provider := SettingComboRow {
+                            label: "Automatic lyrics providers";
+                            description: "Online sources receive track metadata. Lokal providers prefer word timing. Spicy Lyrics requires MUSIC_PLAYER_SPICY_LYRICS_KEY.";
+                            keywords: "lyrics provider online lrclib ovh";
+                            search-query: root.search-query;
+                            options: ["LRCLIB", "LRCLIB + lyrics.ovh", "Lokal providers", "BiniLyrics", "BetterLyrics", "BetterLyrics Portato", "LyricsPlus", "Unison", "KuGou", "Spicy Lyrics", "lyrics.ovh"];
+                            value: State.lyrics-provider;
+                            changed(value) => { Actions.set-setting("lyrics-provider", value); }
+                        }
+                        row-lyrics-style := SettingComboRow {
+                            label: "Lyrics style";
+                            description: "Choose classic lines or highlight individual words when the lyrics include word timing.";
+                            keywords: "lyrics animation style karaoke word timing";
+                            search-query: root.search-query;
+                            options: ["Classic", "Word by word"];
+                            value: State.lyrics-style;
+                            changed(value) => { Actions.set-setting("lyrics-style", value); }
+                        }
                         row-seek-lyrics := SettingSwitchRow {
                             label: "Seek when selecting a lyric line";
                             description: "Jump playback to a timed lyric. Plain, untimed lyrics cannot seek.";
@@ -1067,7 +1127,7 @@ export component SettingsView inherits Rectangle {
                         }
                         row-lyrics-storage := SettingComboRow {
                             label: "Lyrics storage";
-                            description: "Choose whether fetched or edited lyrics embed inside the audio file or save as an LRC file beside it.";
+                            description: "Choose where manually saved lyrics are written. Automatically fetched lyrics are kept in the library cache.";
                             keywords: "embed sidecar lrc file";
                             search-query: root.search-query;
                             options: ["Embed in audio file", "Save beside audio file"];

@@ -38,12 +38,11 @@ use music_player_core::metadata::tag_reader::{
 };
 use music_player_core::scanner::scan::default_roots;
 use music_player_core::{
-    artwork_cache_dir, parse_lrc, read_sidecar, write_sidecar,
-    ExactDuplicateGroup, HybridMetadataEngine, IndexResult, LibraryFileWatcher,
-    LibraryScanCoordinator, LibraryStats, LibraryStore, LocalAppLog, PlaybackSession,
-    PlayerSettings, PlaylistSummary, QueueCoordinator, RepeatMode, ScanProgress,
-    TagBackup, TagEdit, TagEditor, Track, TrackAvailabilityService, TrackQuery, TrackSort,
-    EQUALIZER_BANDS,
+    artwork_cache_dir, read_sidecar, write_sidecar, ExactDuplicateGroup, HybridMetadataEngine,
+    IndexResult, LibraryFileWatcher, LibraryScanCoordinator, LibraryStats, LibraryStore,
+    LocalAppLog, PlaybackSession, PlayerSettings, PlaylistSummary, QueueCoordinator, RepeatMode,
+    ScanProgress, TagBackup, TagEdit, TagEditor, Track, TrackAvailabilityService, TrackQuery,
+    TrackSort, EQUALIZER_BANDS,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::json;
@@ -139,15 +138,30 @@ pub(crate) struct App {
     pub(crate) engine: music_player_core::AudioEngine,
     pub(crate) coordinator: PlaybackCoordinator,
     pub(crate) listening: PlaybackListeningTracker,
+    pub(crate) pending_listening_ms: u64,
     pub(crate) scan: LibraryScanCoordinator,
     pub(crate) watcher: LibraryFileWatcher,
     pub(crate) availability: TrackAvailabilityService,
     pub(crate) scan_progress_rx: Option<Receiver<ScanProgress>>,
     pub(crate) lyrics_rx: Option<Receiver<std::result::Result<Vec<LyricsSearchResult>, String>>>,
-    pub(crate) auto_lyrics_rx: Option<Receiver<(String, std::result::Result<Option<music_player_core::lyrics::LyricsMatch>, String>)>>,
-    pub(crate) prefetch_lyrics_tx: Sender<(String, Option<music_player_core::lyrics::LyricsMatch>, bool)>,
-    pub(crate) prefetch_lyrics_rx: Receiver<(String, Option<music_player_core::lyrics::LyricsMatch>, bool)>,
-    pub(crate) lyrics_cache: HashMap<String, (Instant, Option<music_player_core::lyrics::LyricsMatch>, bool)>,
+    pub(crate) auto_lyrics_rx: Option<
+        Receiver<(
+            String,
+            std::result::Result<Option<music_player_core::lyrics::LyricsMatch>, String>,
+        )>,
+    >,
+    pub(crate) prefetch_lyrics_tx:
+        Sender<(String, Option<music_player_core::lyrics::LyricsMatch>, bool)>,
+    pub(crate) prefetch_lyrics_rx:
+        Receiver<(String, Option<music_player_core::lyrics::LyricsMatch>, bool)>,
+    pub(crate) lyrics_cache: HashMap<
+        String,
+        (
+            Instant,
+            Option<music_player_core::lyrics::LyricsMatch>,
+            bool,
+        ),
+    >,
     pub(crate) lyrics_in_flight: HashSet<String>,
     pub(crate) lyrics_results: Vec<LyricsSearchResult>,
     pub(crate) notice_timer: Timer,
@@ -167,6 +181,7 @@ pub(crate) struct App {
     pub(crate) volume: u32,
     pub(crate) persisted_volume: i64,
     pub(crate) pending_volume: Option<u32>,
+    pub(crate) sleep_deadline: Option<Instant>,
     pub(crate) last_session_save: Instant,
     pub(crate) last_wal: Instant,
     pub(crate) last_vol_debounce: Instant,
@@ -194,7 +209,6 @@ pub(crate) struct App {
     pub(crate) lyrics_doc: Option<music_player_core::LyricsDocument>,
     pub(crate) lyrics_raw: Option<String>,
     pub(crate) lyrics_timed: bool,
-    pub(crate) lyrics_active: i32,
     pub(crate) edit_target: Option<String>,
     pub(crate) context_target: Option<String>,
     pub(crate) confirm_action: Option<ConfirmAction>,
@@ -210,7 +224,8 @@ pub(crate) struct App {
     pub(crate) video_attach_gen: u64,
     pub(crate) pending_video_path: Option<String>,
     pub(crate) audio_devices: Vec<os_shell::AudioOutputDevice>,
-    pub(crate) vlc_prep: Option<std::thread::JoinHandle<Option<music_player_core::audio::PreparedVlc>>>,
+    pub(crate) vlc_prep:
+        Option<std::thread::JoinHandle<Option<music_player_core::audio::PreparedVlc>>>,
     pub(crate) deferred_audio_pending: bool,
     pub(crate) pending_session_resume: Option<(Track, u64)>,
     pub(crate) search_debounce: Option<(Instant, String)>,
@@ -224,7 +239,16 @@ pub(crate) struct App {
     pub(crate) allow_quit: bool,
     pub(crate) library_epoch: u64,
     pub(crate) query_generation: u64,
-    pub(crate) track_view_cache: HashMap<String, (u64, Vec<TrackItem>, Vec<String>, HashMap<String, String>, i64)>,
+    pub(crate) track_view_cache: HashMap<
+        String,
+        (
+            u64,
+            Vec<TrackItem>,
+            Vec<String>,
+            HashMap<String, String>,
+            i64,
+        ),
+    >,
     pub(crate) group_view_cache: HashMap<String, (u64, Vec<GroupItem>, i64)>,
     pub(crate) metadata_engine: HybridMetadataEngine,
     pub(crate) query_dispatcher: QueryDispatcher,
@@ -294,6 +318,7 @@ impl App {
             engine,
             coordinator,
             listening: PlaybackListeningTracker::new(),
+            pending_listening_ms: 0,
             scan,
             watcher,
             scan_progress_rx: None,
@@ -321,6 +346,7 @@ impl App {
             volume,
             persisted_volume,
             pending_volume: None,
+            sleep_deadline: None,
             last_session_save: now,
             last_wal: now,
             last_vol_debounce: now,
@@ -348,7 +374,6 @@ impl App {
             lyrics_doc: None,
             lyrics_raw: None,
             lyrics_timed: false,
-            lyrics_active: -1,
             edit_target: None,
             context_target: None,
             confirm_action: None,
@@ -401,19 +426,29 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     // Native file association registration and COM DropTarget local server:
     if cli_args.iter().any(|a| a == "--shell-drop-target") {
         if let Err(e) = shell_drop::run_drop_target_server() {
-            LocalAppLog::shared().error("shell-selection", "Explorer drop-target server failed.", Some(&e));
+            LocalAppLog::shared().error(
+                "shell-selection",
+                "Explorer drop-target server failed.",
+                Some(&e),
+            );
             std::process::exit(1);
         }
         return Ok(());
     }
-    if cli_args.iter().any(|a| a == "--register-associations" || a == "registerassociations") {
+    if cli_args
+        .iter()
+        .any(|a| a == "--register-associations" || a == "registerassociations")
+    {
         if let Err(e) = os_associations::register_associations() {
             eprintln!("Failed to register file associations: {e}");
             std::process::exit(1);
         }
         return Ok(());
     }
-    if cli_args.iter().any(|a| a == "--unregister-associations" || a == "unregisterassociations") {
+    if cli_args
+        .iter()
+        .any(|a| a == "--unregister-associations" || a == "unregisterassociations")
+    {
         if let Err(e) = os_associations::unregister_associations() {
             eprintln!("Failed to unregister file associations: {e}");
             std::process::exit(1);
@@ -426,10 +461,6 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     if !os::acquire_single_instance(&cli_args) {
         return Ok(());
     }
-    let startup = splash::Splash::try_show();
-    if let Some(splash) = &startup {
-        splash.set_status("Preparing your library…");
-    }
     // Pre-warm LibVLC plugin initialization off the UI thread in parallel with window creation.
     let vlc_prep = std::thread::Builder::new()
         .name("vlc-prewarm".into())
@@ -438,13 +469,34 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let app = Rc::new(RefCell::new(App::new(ui.clone_strong())));
     app.borrow_mut().vlc_prep = vlc_prep;
+    let (activation_verb, activation_paths) = os::parse_activation_args(&cli_args);
+    let launch_mini_player = activation_verb == "play"
+        && !activation_paths.is_empty()
+        && app.borrow().settings.bool_or("mini-player-on-open", false);
+    let startup = if launch_mini_player {
+        None
+    } else {
+        splash::Splash::try_show()
+    };
+    if let Some(splash) = &startup {
+        splash.set_status("Preparing your library…");
+    }
     APP_INSTANCE.with(|cell| *cell.borrow_mut() = Some(app.clone()));
 
     // Register all Slint action callbacks.
     ui::callbacks::register_all(&ui, app.clone());
 
-    // Restore window dimensions from database settings, or default to middle size 1024x640.
-    {
+    // Explorer launches can start with the compact surface before the full library UI is shown.
+    if launch_mini_player {
+        let state = ui.global::<State>();
+        state.set_mini_player_mode(true);
+        state.set_mini_player_on_open(true);
+        state.set_transparent_window(app.borrow().settings.bool_or("transparent-window", false));
+        state.set_window_transparency(app.borrow().settings.int_or("window-transparency", 0) as i32);
+        ui.window().set_size(slint::LogicalSize::new(380.0, 440.0));
+    } else {
+        ui.set_full_player_enabled(true);
+        // Restore window dimensions from database settings, or default to middle size 1024x640.
         let store = &app.borrow().store;
         let w = store
             .get_setting("window-width")
@@ -460,12 +512,19 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             .and_then(|s| s.parse::<u32>().ok())
             .unwrap_or(640)
             .clamp(520, 920);
-        ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
+        ui.window()
+            .set_size(slint::LogicalSize::new(w as f32, h as f32));
     }
 
     // Show UI and dismiss splash immediately for instantaneous launch
     ui.show()?;
     drop(startup);
+    if launch_mini_player {
+        use slint::winit_030::{winit::window::WindowLevel, WinitWindowAccessor};
+        ui.window().with_winit_window(|window| {
+            window.set_window_level(WindowLevel::AlwaysOnTop);
+        });
+    }
 
     // Intercept window close button to keep running in the Windows notification
     // area when `minimize-to-tray` is enabled (matching TrayIconService.cs).
@@ -497,34 +556,41 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             _ => None,
         })
         .unwrap_or(0);
-    native_io::restore_window_placement(hwnd, &app.borrow().store);
+    if !launch_mini_player {
+        native_io::restore_window_placement(hwnd, &app.borrow().store);
+    }
 
     // Run heavy non-critical hydration (LibVLC attach, audio device discovery,
     // session track pre-open, smart playlist counts, background scan) right after the
     // first frame paints so the window opens nearly instantaneously.
     {
         let a = app.clone();
+        let initial_verb = activation_verb.clone();
+        let initial_paths = activation_paths.clone();
         Timer::single_shot(Duration::from_millis(16), move || {
             let mut app = a.borrow_mut();
-            if !app.started {
-                app.startup();
-            }
-            // Restore the session before handling Explorer activations so it cannot
-            // overwrite the requested track or queue.
-            if !cli_args.is_empty() {
-                let (verb, paths) = os::parse_activation_args(&cli_args);
-                if !paths.is_empty() {
+            if launch_mini_player {
+                app.ensure_audio_engine_ready();
+                app.play_external_files(&initial_paths);
+                app.publish_appearance();
+            } else {
+                if !app.started {
+                    app.startup();
+                }
+                // Restore the session before handling Explorer activations so it cannot
+                // overwrite the requested track or queue.
+                if !initial_paths.is_empty() {
                     app.ensure_audio_engine_ready();
-                    if verb == "addtoqueue" {
-                        app.add_external_files_to_queue(&paths);
-                    } else if verb == "createplaylist" {
-                        app.create_playlist_with_external_files(&paths);
+                    if initial_verb == "addtoqueue" {
+                        app.add_external_files_to_queue(&initial_paths);
+                    } else if initial_verb == "createplaylist" {
+                        app.create_playlist_with_external_files(&initial_paths);
                     } else {
-                        app.play_external_files(&paths);
+                        app.play_external_files(&initial_paths);
                     }
                 }
+                app.complete_deferred_startup();
             }
-            app.complete_deferred_startup();
         });
     }
 
@@ -532,20 +598,47 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
         let drop_queue: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
         let drop_timer = Rc::new(Timer::default());
+        let drop_add_to_queue = Rc::new(RefCell::new(false));
         let a = app.clone();
         let dq = drop_queue.clone();
         let dt = drop_timer.clone();
-        ui.window().on_winit_window_event(move |_win, event| {
-            if let WindowEvent::DroppedFile(path) = event {
-                dq.borrow_mut().push(path.clone());
-                let a2 = a.clone();
-                let dq2 = dq.clone();
-                dt.start(TimerMode::SingleShot, Duration::from_millis(40), move || {
-                    let paths = std::mem::take(&mut *dq2.borrow_mut());
-                    if !paths.is_empty() {
-                        a2.borrow_mut().handle_dropped_paths(&paths);
-                    }
-                });
+        let datq = drop_add_to_queue.clone();
+        ui.window().on_winit_window_event(move |win, event| {
+            match event {
+                WindowEvent::CursorMoved { position, .. }
+                    if a.borrow().ui.global::<State>().get_file_drop_visible() =>
+                {
+                    let add = position.x >= f64::from(win.size().width) / 2.0;
+                    *datq.borrow_mut() = add;
+                    a.borrow()
+                        .ui
+                        .global::<State>()
+                        .set_file_drop_target(ss(if add { "Add to queue" } else { "Play now" }));
+                }
+                WindowEvent::HoveredFile(_) => {
+                    a.borrow().ui.global::<State>().set_file_drop_visible(true);
+                }
+                WindowEvent::HoveredFileCancelled => {
+                    a.borrow().ui.global::<State>().set_file_drop_visible(false);
+                }
+                WindowEvent::DroppedFile(path) => {
+                    a.borrow().ui.global::<State>().set_file_drop_visible(false);
+                    dq.borrow_mut().push(path.clone());
+                    let a2 = a.clone();
+                    let dq2 = dq.clone();
+                    let add_to_queue = *datq.borrow();
+                    dt.start(
+                        TimerMode::SingleShot,
+                        Duration::from_millis(40),
+                        move || {
+                            let paths = std::mem::take(&mut *dq2.borrow_mut());
+                            if !paths.is_empty() {
+                                a2.borrow_mut().handle_dropped_paths(&paths, add_to_queue);
+                            }
+                        },
+                    );
+                }
+                _ => {}
             }
             EventResult::Propagate
         });
@@ -560,6 +653,30 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         });
     }
 
+    // Refresh word timing only while lyrics are actually visible. The main clock
+    // remains at 250 ms for playback, polling, and background work.
+    let lyrics_clock = Timer::default();
+    {
+        let a = app.clone();
+        lyrics_clock.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+            let mut app = a.borrow_mut();
+            let state = app.ui.global::<State>();
+            let visible = state.get_view() == "Lyrics"
+                || (state.get_immersive_player_open() && state.get_immersive_lyrics_open());
+            if visible
+                && state.get_lyrics_style() == "Word by word"
+                && app.engine.is_playing()
+                && app
+                    .lyrics_doc
+                    .as_ref()
+                    .is_some_and(|doc| doc.lines.iter().any(|line| !line.words.is_empty()))
+            {
+                let position = app.engine.position_ms();
+                app.update_lyrics_position(position);
+            }
+        });
+    }
+
     ui.run()?;
     native_io::save_window_placement(hwnd, &app.borrow().store);
     os_shell::detach();
@@ -567,6 +684,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         let mut app_borrow = app.borrow_mut();
         app_borrow.close_video_window(false);
         app_borrow.scan.cancel();
+        app_borrow.persist_listening_time();
         app_borrow.flush_pending_persistence();
     }
     APP_INSTANCE.with(|cell| *cell.borrow_mut() = None);

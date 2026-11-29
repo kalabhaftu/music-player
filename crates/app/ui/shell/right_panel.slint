@@ -142,7 +142,7 @@ component PanelTab inherits Rectangle {
 
 // ---- Right panel ---------------------------------------------------------------
 export component RightPanel inherits Rectangle {
-    width: State.right-panel-open ? State.right-panel-width * 1px : 0px;
+    width: State.effective-right-panel-open ? State.right-panel-width * 1px : 0px;
     background: Palette.surface;
     animate width { duration: Palette.motion-nav; easing: ease-out; }
     animate background { duration: Palette.motion-slow; easing: ease-in-out; }
@@ -157,7 +157,7 @@ export component RightPanel inherits Rectangle {
         background: Palette.border;
     }
 
-    if State.right-panel-open : VerticalLayout {
+    if State.effective-right-panel-open : VerticalLayout {
         padding-top: 16px;
         padding-left: 12px;
         padding-right: 12px;

@@ -309,7 +309,7 @@ export component LyricsView inherits Rectangle {
                 }
                 Text {
                     text: State.has-track
-                        ? "\{State.current-title} · \{State.current-artist}" + (State.lyrics-source != "" && State.lyrics-source != "none" ? " · " + (State.lyrics-source == "sidecar" ? "Sidecar file" : (State.lyrics-source == "embedded" ? "Embedded in audio tags" : "LRCLIB (online)")) : "")
+                        ? "\{State.current-title} · \{State.current-artist}" + (State.lyrics-source != "" && State.lyrics-source != "none" ? " · " + (State.lyrics-source == "sidecar" ? "Sidecar file" : (State.lyrics-source == "embedded" ? "Embedded in audio tags" : (State.lyrics-source == "lrclib" ? "LRCLIB (online)" : State.lyrics-source))) : "")
                         : "Choose a song to view lyrics.";
                     color: Palette.muted;
                     font-size: 12px;

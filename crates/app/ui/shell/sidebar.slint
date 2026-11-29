@@ -178,7 +178,7 @@ export component PanelResizeHandle inherits Rectangle {
     y: 0px;
     width: 8px;
     height: root.available-height;
-    visible: !State.immersive-player-open && (root.right-side ? State.right-panel-open : !State.navigation-collapsed);
+    visible: !State.immersive-player-open && (root.right-side ? State.effective-right-panel-open : !State.navigation-collapsed);
     background: root.drag-active || divider.has-hover ? State.accent.with-alpha(0.28) : #00000000;
 
     divider := TouchArea {

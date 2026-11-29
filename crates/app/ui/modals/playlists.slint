@@ -1,7 +1,7 @@
 import { State, Actions } from "../state.slint";
-import { Palette, ActionBtn } from "../widgets.slint";
+import { CustomSelect, Palette, ActionBtn } from "../widgets.slint";
 import { ScrollView } from "std-widgets.slint";
-import { ModalField, ModalFooterBar } from "common.slint";
+import { ModalInput, ModalField, ModalFooterBar } from "common.slint";
 
 export component AddToPlaylistModal inherits Rectangle {
     VerticalLayout {
@@ -72,7 +72,7 @@ export component AddToPlaylistModal inherits Rectangle {
 
         ModalFooterBar {
             ActionBtn {
-                label: "New playlist…";
+                label: "Add playlist…";
                 clicked => { Actions.open-modal("new-playlist"); }
             }
             Rectangle { horizontal-stretch: 1; }
@@ -119,6 +119,88 @@ export component NameModal inherits Rectangle {
                 primary: true;
                 clicked => { root.submit(State.modal-text); }
             }
+        }
+    }
+}
+
+export component SmartPlaylistModal inherits Rectangle {
+    VerticalLayout {
+        spacing: 0px;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            ModalInput { horizontal-stretch: 1; text <=> State.smart-name; placeholder: "Playlist name"; }
+            HorizontalLayout {
+                spacing: 8px;
+                CustomSelect {
+                    width: 120px;
+                    options: ["All rules", "Any rule"];
+                    current-value: State.smart-match;
+                    selected(value) => { State.smart-match = value; }
+                }
+                CustomSelect {
+                    width: 140px;
+                    options: ["Title", "Artist", "Album", "Newest year", "Recently added", "Recently played", "Most played"];
+                    current-value: State.smart-sort;
+                    selected(value) => { State.smart-sort = value; }
+                }
+                ModalInput { horizontal-stretch: 1; text <=> State.smart-limit; placeholder: "Track limit (optional)"; numeric: true; }
+            }
+        }
+
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                width: scroll.visible-width;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+                for rule[index] in State.smart-rules : HorizontalLayout {
+                    spacing: 6px;
+                    height: 36px;
+                    CustomSelect {
+                        width: 120px;
+                        options: ["Title", "Artist", "Album", "Genre", "Folder", "Year", "Plays", "Rating", "Length (minutes)", "Last played", "Date added", "Favorite"];
+                        current-value: rule.field;
+                        selected(value) => { Actions.change-smart-rule(index, "field", value); }
+                    }
+                    CustomSelect {
+                        width: 145px;
+                        options: rule.field == "Favorite" ? ["Yes", "No"] :
+                            rule.field == "Folder" ? ["Is in", "Is not in"] :
+                            rule.field == "Last played" ? ["Within last days", "Before last days", "Never"] :
+                            rule.field == "Date added" ? ["Within last days", "Before last days"] :
+                            rule.field == "Year" || rule.field == "Plays" || rule.field == "Rating" || rule.field == "Length (minutes)" ? ["At least", "At most", "Exactly"] :
+                            ["Contains", "Does not contain", "Is", "Is not"];
+                        current-value: rule.operator;
+                        selected(value) => { Actions.change-smart-rule(index, "operator", value); }
+                    }
+                    if rule.field != "Favorite" && rule.operator != "Never" : ModalInput {
+                        horizontal-stretch: 1;
+                        text: rule.value;
+                        placeholder: rule.field == "Folder" ? "Folder path" :
+                            rule.field == "Last played" || rule.field == "Date added" ? "Number of days" : "Value";
+                        edited(value) => { Actions.change-smart-rule(index, "value", value); }
+                    }
+                    if rule.field == "Favorite" || rule.operator == "Never" : Rectangle { horizontal-stretch: 1; }
+                    ActionBtn { label: "Remove"; clicked => { Actions.remove-smart-rule(index); } }
+                }
+            }
+        }
+
+        Text {
+            text: State.smart-error;
+            visible: self.text != "";
+            color: Palette.muted;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        ModalFooterBar {
+            ActionBtn { label: "Add rule"; clicked => { Actions.add-smart-rule(); } }
+            Rectangle { horizontal-stretch: 1; }
+            ActionBtn { label: "Cancel"; clicked => { Actions.close-modal(); } }
+            ActionBtn { label: "Save playlist"; primary: true; clicked => { Actions.save-smart-playlist(); } }
         }
     }
 }

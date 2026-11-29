@@ -43,6 +43,8 @@ pub enum MediaCommand {
     Pause,
     PlayPause,
     Next,
+    Favorite,
+    CycleRepeat,
     Quit,
 }
 

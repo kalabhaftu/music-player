@@ -13,7 +13,6 @@ component ExtensionRow inherits Rectangle {
         padding-top: 6px;
         padding-bottom: 6px;
         spacing: 12px;
-        alignment: center;
 
         VerticalLayout {
             horizontal-stretch: 1;
@@ -34,26 +33,20 @@ component ExtensionRow inherits Rectangle {
             }
         }
 
-        VerticalLayout {
-            alignment: center;
-            CustomToggle {
-                checked: root.enabled;
-                toggled(v) => { Actions.set-extension-enabled(root.extension, v); }
-            }
+        CustomToggle {
+            checked: root.enabled;
+            toggled(v) => { Actions.set-extension-enabled(root.extension, v); }
         }
 
-        VerticalLayout {
-            alignment: center;
-            IcBtn {
-                icon: @image-url("../../assets/icons/close.svg");
-                icon-size: 11px;
-                width: 28px;
-                height: 28px;
-                tint: Palette.muted-2;
-                hover-tint: #ff5b74;
-                tooltip: "Disable or remove format";
-                clicked => { Actions.remove-extension(root.extension); }
-            }
+        IcBtn {
+            icon: @image-url("../../assets/icons/close.svg");
+            icon-size: 11px;
+            width: 32px;
+            height: 32px;
+            tint: Palette.muted-2;
+            hover-tint: #ff5b74;
+            tooltip: "Disable or remove format";
+            clicked => { Actions.remove-extension(root.extension); }
         }
     }
     Rectangle {
@@ -70,14 +63,16 @@ export component FolderRootsPanel inherits VerticalLayout {
     VerticalLayout {
         spacing: 0px;
         for rootEntry in State.folder-roots : Rectangle {
+            width: 100%;
             min-height: 54px;
             background: transparent;
 
             HorizontalLayout {
+                width: 100%;
                 padding-top: 8px;
                 padding-bottom: 8px;
                 spacing: 14px;
-                alignment: center;
+                alignment: space-between;
 
                 VerticalLayout {
                     alignment: center;
@@ -149,6 +144,8 @@ export component FolderRootsPanel inherits VerticalLayout {
 
 export component ExclusionsPanel inherits VerticalLayout {
     spacing: 14px;
+    in-out property <bool> audio-formats-expanded: false;
+    in-out property <bool> video-formats-expanded: false;
 
     Text {
         text: "Toggle formats individually or use Select all. Changes take effect immediately: newly enabled formats trigger a scan, and disabled formats are removed from the library and cache.";
@@ -169,13 +166,22 @@ export component ExclusionsPanel inherits VerticalLayout {
             HorizontalLayout {
                 height: 30px;
                 spacing: 10px;
-                Text {
-                    text: "Audio formats (\{State.exclusion-audio-extensions.length})";
-                    color: Palette.text;
-                    font-size: 12px;
-                    font-weight: 700;
-                    vertical-alignment: center;
+                TouchArea {
                     horizontal-stretch: 1;
+                    height: 30px;
+                    mouse-cursor: pointer;
+                    clicked => { root.audio-formats-expanded = !root.audio-formats-expanded; }
+                    Text {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        text: (root.audio-formats-expanded ? "▾" : "▸") + "  Audio formats (\{State.exclusion-audio-extensions.length})";
+                        color: Palette.text;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
                 }
                 Text {
                     text: "Select all";
@@ -183,19 +189,18 @@ export component ExclusionsPanel inherits VerticalLayout {
                     font-size: 11px;
                     vertical-alignment: center;
                 }
-                VerticalLayout {
-                    alignment: center;
-                    CustomToggle {
-                        checked: State.exclusion-audio-all-enabled;
-                        toggled(v) => { Actions.set-extension-kind-all("Audio", v); }
-                    }
+                CustomToggle {
+                    checked: State.exclusion-audio-all-enabled;
+                    toggled(v) => { Actions.set-extension-kind-all("Audio", v); }
                 }
             }
-            Rectangle { height: 1px; background: Palette.border; }
-            for ext in State.exclusion-audio-extensions : ExtensionRow {
-                extension: ext.extension;
-                kind: ext.kind;
-                enabled: ext.enabled;
+            if root.audio-formats-expanded : VerticalLayout {
+                Rectangle { height: 1px; background: Palette.border; }
+                for ext in State.exclusion-audio-extensions : ExtensionRow {
+                    extension: ext.extension;
+                    kind: ext.kind;
+                    enabled: ext.enabled;
+                }
             }
         }
     }
@@ -212,13 +217,22 @@ export component ExclusionsPanel inherits VerticalLayout {
             HorizontalLayout {
                 height: 30px;
                 spacing: 10px;
-                Text {
-                    text: "Video formats (\{State.exclusion-video-extensions.length})";
-                    color: Palette.text;
-                    font-size: 12px;
-                    font-weight: 700;
-                    vertical-alignment: center;
+                TouchArea {
                     horizontal-stretch: 1;
+                    height: 30px;
+                    mouse-cursor: pointer;
+                    clicked => { root.video-formats-expanded = !root.video-formats-expanded; }
+                    Text {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        text: (root.video-formats-expanded ? "▾" : "▸") + "  Video formats (\{State.exclusion-video-extensions.length})";
+                        color: Palette.text;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
                 }
                 Text {
                     text: "Select all";
@@ -226,19 +240,18 @@ export component ExclusionsPanel inherits VerticalLayout {
                     font-size: 11px;
                     vertical-alignment: center;
                 }
-                VerticalLayout {
-                    alignment: center;
-                    CustomToggle {
-                        checked: State.exclusion-video-all-enabled;
-                        toggled(v) => { Actions.set-extension-kind-all("Video", v); }
-                    }
+                CustomToggle {
+                    checked: State.exclusion-video-all-enabled;
+                    toggled(v) => { Actions.set-extension-kind-all("Video", v); }
                 }
             }
-            Rectangle { height: 1px; background: Palette.border; }
-            for ext in State.exclusion-video-extensions : ExtensionRow {
-                extension: ext.extension;
-                kind: ext.kind;
-                enabled: ext.enabled;
+            if root.video-formats-expanded : VerticalLayout {
+                Rectangle { height: 1px; background: Palette.border; }
+                for ext in State.exclusion-video-extensions : ExtensionRow {
+                    extension: ext.extension;
+                    kind: ext.kind;
+                    enabled: ext.enabled;
+                }
             }
         }
     }
@@ -249,6 +262,7 @@ export component ExclusionsPanel inherits VerticalLayout {
         alignment: start;
 
         ModalInput {
+            min-width: 180px;
             horizontal-stretch: 1;
             height: 34px;
             placeholder: ".opus or .mkv";
@@ -288,12 +302,14 @@ export component ExclusionsPanel inherits VerticalLayout {
         VerticalLayout {
             spacing: 0px;
             for dir in State.ignored-directories : Rectangle {
+                width: 100%;
                 min-height: 44px;
                 HorizontalLayout {
+                    width: 100%;
                     padding-top: 6px;
                     padding-bottom: 6px;
                     spacing: 12px;
-                    alignment: center;
+                    alignment: space-between;
                     Text {
                         text: dir;
                         color: Palette.text-subtle;
@@ -393,27 +409,36 @@ export component LocationsModal inherits Rectangle {
                 padding: 18px;
                 spacing: 0px;
 
-                for location in State.duplicate-locations : Rectangle {
+                for location[index] in State.duplicate-reviewed-copies : Rectangle {
                     min-height: 48px;
                     HorizontalLayout {
                         padding-top: 6px;
                         padding-bottom: 6px;
                         spacing: 12px;
                         alignment: center;
-                        Text {
-                            text: location;
-                            color: Palette.text-subtle;
-                            font-size: 11px;
+                        VerticalLayout {
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            wrap: word-wrap;
-                            vertical-alignment: center;
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: index == 0 ? "Suggested copy · " + location.details : location.details;
+                                color: Palette.text;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: location.path;
+                                color: Palette.text-subtle;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
                         }
                         VerticalLayout {
                             alignment: center;
                             ActionBtn {
                                 label: "Show in folder";
-                                clicked => { Actions.open-file-location-at(location); }
+                                clicked => { Actions.open-file-location-at(location.path); }
                             }
                         }
                     }

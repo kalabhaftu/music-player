@@ -1,0 +1,80 @@
+import { State, Actions } from "../state.slint";
+import { ListeningRankItem } from "../models.slint";
+import { ActionBtn, EmptyState, Palette, SectionTitle } from "../widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component ListeningRanks inherits VerticalLayout {
+    in property <string> title;
+    in property <[ListeningRankItem]> entries;
+    spacing: 6px;
+    SectionTitle { text: root.title; }
+    Text {
+        text: "No plays yet";
+        visible: root.entries.length == 0;
+        color: Palette.muted;
+        font-size: 12px;
+    }
+    for entry[index] in root.entries : HorizontalLayout {
+        height: 28px;
+        spacing: 10px;
+        Text {
+            text: "\{index + 1}";
+            width: 22px;
+            color: Palette.muted;
+            vertical-alignment: center;
+        }
+        Text {
+            text: entry.label;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+            color: Palette.text;
+            vertical-alignment: center;
+        }
+        Text { text: entry.plays; color: Palette.muted; vertical-alignment: center; }
+    }
+}
+
+export component ListeningStatsView inherits Rectangle {
+    scroll := ScrollView {
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding: 24px;
+            spacing: 20px;
+            HorizontalLayout {
+                Text { text: "Listening stats"; color: Palette.text; font-size: 30px; font-weight: 700; horizontal-stretch: 1; }
+                ActionBtn { label: "Recently played tracks"; clicked => { Actions.set-view("Recently Played", "", "", ""); } }
+            }
+            if State.stats-loading : EmptyState { text: "Loading listening stats"; }
+            if State.stats-error != "" : EmptyState { text: State.stats-error; }
+            if !State.stats-loading && State.stats-error == "" : VerticalLayout {
+                spacing: 20px;
+                HorizontalLayout {
+                    spacing: 24px;
+                    Text { text: State.stats-total-plays + " library plays"; color: Palette.text; font-size: 18px; }
+                    Text { text: State.stats-listening-time + " listened since tracking began"; color: Palette.muted; font-size: 13px; vertical-alignment: center; }
+                }
+                ListeningRanks { title: "Top tracks"; entries: State.stats-tracks; }
+                ListeningRanks { title: "Top artists"; entries: State.stats-artists; }
+                ListeningRanks { title: "Top genres"; entries: State.stats-genres; }
+                VerticalLayout {
+                    spacing: 5px;
+                    SectionTitle { text: "Play history"; }
+                    if State.stats-history.length == 0 : Text {
+                        text: "New plays will appear here once you listen to at least half a track.";
+                        color: Palette.muted;
+                        wrap: word-wrap;
+                    }
+                    for item in State.stats-history : HorizontalLayout {
+                        height: 28px;
+                        spacing: 10px;
+                        Text { text: item.title; color: Palette.text; horizontal-stretch: 2; min-width: 0px; overflow: elide; vertical-alignment: center; }
+                        Text { text: item.artist; color: Palette.muted; horizontal-stretch: 1; min-width: 0px; overflow: elide; vertical-alignment: center; }
+                        Text { text: item.timestamp; color: Palette.muted; font-size: 11px; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

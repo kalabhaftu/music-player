@@ -9,7 +9,9 @@ impl App {
         music_player_core::clean_stale_temp_files(&tag_backups_dir());
         self.publish_settings_initial();
         self.load_roots();
-        self.restore_session();
+        if self.current.is_none() {
+            self.restore_session();
+        }
         self.restore_view_context();
         self.refresh_view();
         self.publish_playback();
@@ -35,10 +37,58 @@ impl App {
             .raw(music_player_core::settings::keys::AUDIO_OUTPUT_DEVICE)
             .unwrap_or_default();
         if !selected_device.trim().is_empty() {
-            let direct_sound = os_shell::direct_sound_device_id(&selected_device).unwrap_or_default();
+            let direct_sound =
+                os_shell::direct_sound_device_id(&selected_device).unwrap_or_default();
             let _ = self.engine.set_audio_output_device(&direct_sound);
         }
         self.apply_equalizer();
+    }
+
+    pub(crate) fn cycle_repeat(&mut self) {
+        self.cancel_crossfade();
+        self.coordinator.queue_mut().cycle_repeat_mode();
+        self.publish_playback();
+        self.save_session();
+    }
+
+    pub(crate) fn toggle_mini_player(&mut self) {
+        use slint::winit_030::{winit::window::WindowLevel, WinitWindowAccessor};
+
+        let state = self.ui.global::<State>();
+        let mini = !state.get_mini_player_mode();
+        if !mini {
+            self.ui.set_full_player_enabled(true);
+        }
+        state.set_mini_player_mode(mini);
+        drop(state);
+
+        self.ui.window().with_winit_window(|window| {
+            window.set_maximized(false);
+        });
+        let size = if mini {
+            (380, 440)
+        } else {
+            (
+                self.settings.int_or("window-width", 1024).clamp(800, 1440) as u32,
+                self.settings.int_or("window-height", 640).clamp(520, 920) as u32,
+            )
+        };
+        self.ui
+            .window()
+            .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
+        self.ui.window().with_winit_window(|window| {
+            window.set_window_level(if mini {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            });
+        });
+        self.publish_appearance();
+
+        if !mini && !self.started {
+            self.startup();
+            self.complete_deferred_startup();
+        }
     }
 
     pub(crate) fn complete_deferred_startup(&mut self) {
@@ -95,11 +145,8 @@ impl App {
     pub(crate) fn clear_stale_artwork(&mut self) {
         let store = self.store.clone();
         let cache = artwork_cache_dir();
-        let verify_embedded = self
-            .settings
-            .raw("artwork-embedded-verified-v1")
-            .as_deref()
-            != Some("true");
+        let verify_embedded =
+            self.settings.raw("artwork-embedded-verified-v1").as_deref() != Some("true");
         let (tx, rx) = mpsc::channel();
         self.artwork_repair_rx = Some(rx);
         let video_exts: HashSet<String> = self
@@ -186,9 +233,7 @@ impl App {
                 .collect();
             let mut repair_paths = Vec::new();
             if !missing.is_empty() {
-                let affected = store
-                    .tracks_with_artwork_refs(&missing)
-                    .unwrap_or_default();
+                let affected = store.tracks_with_artwork_refs(&missing).unwrap_or_default();
                 repair_paths.extend(affected);
             }
             if let Ok(paths) = store.tracks_missing_artwork() {
@@ -413,11 +458,28 @@ impl App {
         // Startup runs from the first clock tick, after the window has painted.
         // Doing it before `ui.run()` blocked the first frame behind artwork
         // decoding and library queries.
-        if !self.started {
+        if !self.started && !self.ui.global::<State>().get_mini_player_mode() {
             self.started = true;
             self.startup();
         }
         self.attach_os();
+        if self
+            .sleep_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.sleep_deadline = None;
+            self.cancel_crossfade();
+            if self.engine.is_playing() {
+                let _ = self.engine.pause();
+            }
+            let _ = self.engine.take_end_reached();
+            self.ui.global::<State>().set_sleep_timer_choice(ss("Off"));
+            self.publish_playback();
+            self.show_notice(
+                "Sleep timer paused playback.",
+                NoticeSeverity::Informational,
+            );
+        }
 
         // Search debouncing (150 ms).
         if let Some((when, query)) = self.search_debounce.clone() {
@@ -449,6 +511,12 @@ impl App {
             }
         }
         for payload in activations {
+            if payload.verb == "play"
+                && self.settings.bool_or("mini-player-on-open", false)
+                && !self.ui.global::<State>().get_mini_player_mode()
+            {
+                self.toggle_mini_player();
+            }
             if payload.verb == "addtoqueue" {
                 self.add_external_files_to_queue(&payload.paths);
             } else if payload.verb == "createplaylist" {
@@ -480,15 +548,24 @@ impl App {
 
         // A track counts as a play once half of it has been heard (silent background update).
         if let Some(track) = self.current.clone() {
-            if self.listening.observe(
+            let before = self.listening.heard_milliseconds();
+            let counted = self.listening.observe(
                 true,
                 self.engine.is_playing(),
                 position as i64,
                 duration as i64,
-            ) {
-                let path = track.path.clone();
-                let _ = self.store.record_play(&path);
+            );
+            self.pending_listening_ms +=
+                self.listening.heard_milliseconds().saturating_sub(before) as u64;
+            if self.pending_listening_ms >= 15_000 {
+                self.persist_listening_time();
+            }
+            if counted {
+                let _ = self.store.record_play(&track.path);
                 self.invalidate_view_caches();
+                if self.ui.global::<State>().get_view() == "Listening Stats" {
+                    self.publish_listening_profile();
+                }
             }
         }
 
@@ -621,7 +698,7 @@ impl App {
         self.poll_artwork_images();
         self.poll_duplicate_load();
         self.poll_os_commands();
-        if self.startup_scan_deferred {
+        if self.startup_scan_deferred && !self.ui.global::<State>().get_mini_player_mode() {
             self.startup_scan_deferred = false;
             self.startup_scan();
             self.check_updates_if_enabled();
@@ -686,14 +763,7 @@ impl App {
                 0,
                 LR_DEFAULTSIZE | LR_SHARED,
             );
-            let icon_small = LoadImageW(
-                hinstance,
-                1 as *const u16,
-                IMAGE_ICON,
-                16,
-                16,
-                LR_SHARED,
-            );
+            let icon_small = LoadImageW(hinstance, 1 as *const u16, IMAGE_ICON, 16, 16, LR_SHARED);
             if icon_big != std::ptr::null_mut() {
                 SendMessageW(hwnd as _, WM_SETICON, ICON_BIG as _, icon_big as isize);
                 SetClassLongPtrW(hwnd as _, GCLP_HICON, icon_big as isize);
@@ -727,6 +797,9 @@ impl App {
         for command in commands {
             match command {
                 os::MediaCommand::Open => {
+                    if self.ui.global::<State>().get_mini_player_mode() {
+                        self.toggle_mini_player();
+                    }
                     let _ = self.ui.show();
                     if let Ok(handle) = self.ui.window().window_handle().window_handle() {
                         if let RawWindowHandle::Win32(win32) = handle.as_raw() {
@@ -788,6 +861,13 @@ impl App {
                     }
                 }
                 os::MediaCommand::Next => self.advance_queue(false),
+                os::MediaCommand::Favorite => {
+                    if let Some(track) = self.current.clone() {
+                        let id = music_player_core::track_id_for_path(&track.path);
+                        self.toggle_favorite(&id);
+                    }
+                }
+                os::MediaCommand::CycleRepeat => self.cycle_repeat(),
                 os::MediaCommand::Quit => {
                     self.allow_quit = true;
                     self.close_video_window(false);
@@ -806,6 +886,7 @@ impl App {
             "theme" => "theme",
             "accent-mode" => "accentMode",
             "immersive-v2-style" => "immersiveV2Style",
+            "immersive-layout" => "immersiveLayout",
             "accent-manual" => "accentManual",
             "accent-color" => "accentColor",
             "selection-color-mode" => "selectionColorMode",
@@ -819,6 +900,8 @@ impl App {
             "autoplay-similar" => "autoplaySimilar",
             "auto-open-side-panel" => "autoOpenPanel",
             "auto-load-lyrics" => "autoLoadLyrics",
+            "lyrics-provider" => "lyricsProvider",
+            "lyrics-style" => "lyricsStyle",
             "seek-from-lyrics" => "seekFromLyrics",
             "show-list-artwork" => "showArtwork",
             "show-list-artist" => "showArtist",
@@ -827,6 +910,7 @@ impl App {
             "show-list-year" => "showYear",
             "show-list-duration" => "showDuration",
             "show-list-favorite" => "showFavorite",
+            "drop-queue-position" => "dropQueuePosition",
             "check-updates" => "checkUpdates",
             "minimize-to-tray" => "minimizeToTray",
             "right-panel-open" => "rightPanelOpen",
@@ -844,14 +928,14 @@ impl App {
             json!(value)
         };
         match web_name {
-            "theme" | "accentMode" | "immersiveV2Style" | "accentManual" | "accentColor"
-            | "windowTransparency"
-            | "selectionColorMode" | "selectionColor" | "navigationWidth" | "browseWidth"
-            | "motionStyle" | "transparentWindow" | "hideDuplicates" | "autoplaySimilar"
-            | "autoOpenPanel" | "autoLoadLyrics" | "seekFromLyrics" | "showArtwork"
+            "theme" | "accentMode" | "immersiveV2Style" | "immersiveLayout" | "accentManual"
+            | "accentColor" | "windowTransparency" | "selectionColorMode" | "selectionColor"
+            | "navigationWidth" | "browseWidth" | "motionStyle" | "transparentWindow"
+            | "hideDuplicates" | "autoplaySimilar" | "autoOpenPanel" | "autoLoadLyrics"
+            | "lyricsProvider" | "lyricsStyle" | "seekFromLyrics" | "showArtwork"
             | "showArtist" | "showAlbum" | "showAdded" | "showYear" | "showDuration"
             | "showFavorite" | "checkUpdates" | "minimizeToTray" | "rightPanelOpen"
-            | "rightPanelWidth" | "tagBackupMaxMb" => {
+            | "rightPanelWidth" | "tagBackupMaxMb" | "dropQueuePosition" => {
                 if let Err(message) = self.settings.update_web_setting(web_name, &json_value) {
                     self.show_notice(message, NoticeSeverity::Warning);
                 }
@@ -866,14 +950,13 @@ impl App {
                 .int_or(music_player_core::settings::keys::WINDOW_TRANSPARENCY, 0)
                 == 0
         {
-            self.settings.set_raw(
-                music_player_core::settings::keys::WINDOW_TRANSPARENCY,
-                "35",
-            );
+            self.settings
+                .set_raw(music_player_core::settings::keys::WINDOW_TRANSPARENCY, "35");
         }
         if name == "tag-backup-max-mb" {
             let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
-            let _ = music_player_core::prune_backup_directory_to_bytes(&tag_backups_dir(), max_bytes);
+            let _ =
+                music_player_core::prune_backup_directory_to_bytes(&tag_backups_dir(), max_bytes);
         }
         // Keep the live UI in sync with settings without waiting for restart.
         self.publish_settings();

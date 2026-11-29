@@ -76,18 +76,16 @@ export component TagsModal inherits Rectangle {
                         }
                     }
                     for field[index] in State.tags-custom : HorizontalLayout {
+                        horizontal-stretch: 1;
                         spacing: 8px;
-                        alignment: center;
                         ModalInput {
                             width: 150px;
-                            height: 32px;
                             text: field.key;
                             placeholder: "Field name";
                             edited(v) => { Actions.tags-custom-key-changed(index, v); }
                         }
                         ModalInput {
                             horizontal-stretch: 1;
-                            height: 32px;
                             text: field.value;
                             placeholder: "Value";
                             edited(v) => { Actions.tags-custom-value-changed(index, v); }
@@ -95,8 +93,8 @@ export component TagsModal inherits Rectangle {
                         IcBtn {
                             icon: @image-url("../../assets/icons/close.svg");
                             icon-size: 11px;
-                            width: 28px;
-                            height: 28px;
+                            width: 32px;
+                            height: 32px;
                             tint: Palette.muted-2;
                             hover-tint: #ff5b74;
                             clicked => { Actions.tags-remove-custom(index); }
@@ -115,8 +113,8 @@ export component TagsModal inherits Rectangle {
                         font-weight: 700;
                     }
                     for field[index] in State.tags-additional : HorizontalLayout {
+                        horizontal-stretch: 1;
                         spacing: 10px;
-                        alignment: center;
                         Text {
                             text: field.key;
                             color: Palette.muted;
@@ -127,7 +125,6 @@ export component TagsModal inherits Rectangle {
                         }
                         ModalInput {
                             horizontal-stretch: 1;
-                            height: 32px;
                             text: field.value;
                             edited(v) => { Actions.tags-field-changed(index, v); }
                         }

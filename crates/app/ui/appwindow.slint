@@ -19,6 +19,7 @@ import { ContextMenuOverlay } from "shell/context_menu.slint";
 import { NoticeOverlay } from "shell/notice.slint";
 import { ImmersivePlayerOverlay } from "shell/immersive.slint";
 import { FramelessWindowChrome } from "shell/frameless_chrome.slint";
+import { MiniPlayer } from "shell/mini_player.slint";
 
 // Export globals and DTO structs to the Rust host.
 export { State, Actions } from "state.slint";
@@ -31,36 +32,43 @@ export {
 } from "models.slint";
 
 export component AppWindow inherits Window {
+    in-out property <bool> full-player-enabled: false;
+    property <bool> search-has-focus: false;
+    property <int> search-focus-request: 0;
     title: State.current-title == "" ? "Music Player" : "\{State.current-title} — \{State.current-artist} | Music Player";
     icon: @image-url("../assets/MusicPlayer-dark.png");
-    no-frame: State.immersive-player-open;
-    min-width: 720px;
-    min-height: 500px;
-    preferred-width: 1024px;
-    preferred-height: 640px;
+    no-frame: State.immersive-player-open || State.mini-player-mode;
+    min-width: State.mini-player-mode ? 320px : 720px;
+    min-height: State.mini-player-mode ? 360px : 500px;
+    preferred-width: State.mini-player-mode ? 380px : 1024px;
+    preferred-height: State.mini-player-mode ? 440px : 640px;
     background: State.transparent-window ? #00000000 : Palette.canvas;
     animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 
     property <string> _focus-sync-track: State.current-id;
     property <string> _focus-sync-view: State.view;
     changed _focus-sync-track => {
-        if (topbar.search-has-focus) {
+        if (root.search-has-focus) {
             key-handler.focus();
         }
     }
     changed _focus-sync-view => {
-        if (State.view != "Search" && State.view != "Settings" && topbar.search-has-focus) {
+        if (State.view != "Search" && State.view != "Settings" && root.search-has-focus) {
             key-handler.focus();
         }
     }
 
     changed width => {
-        State.window-width = round(self.width / 1px);
-        Actions.window-resized(round(self.width / 1px), round(self.height / 1px));
+        if (!State.mini-player-mode) {
+            State.window-width = round(self.width / 1px);
+            Actions.window-resized(round(self.width / 1px), round(self.height / 1px));
+        }
     }
     changed height => {
-        State.window-height = round(self.height / 1px);
-        Actions.window-resized(round(self.width / 1px), round(self.height / 1px));
+        if (!State.mini-player-mode) {
+            State.window-height = round(self.height / 1px);
+            Actions.window-resized(round(self.width / 1px), round(self.height / 1px));
+        }
     }
 
     init => { Actions.ui-ready(); }
@@ -101,7 +109,7 @@ export component AppWindow inherits Window {
                 if (State.view != "Search" && State.view != "Settings") {
                     Actions.set-view("Search", State.view-search, "", "");
                 }
-                topbar.focus-search();
+                root.search-focus-request += 1;
                 return accept;
             }
 
@@ -121,7 +129,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
 
-            if (State.modal == "" && !State.context-visible && !topbar.search-has-focus) {
+            if (State.modal == "" && !State.context-visible && !root.search-has-focus) {
                 if (event.text == "?") {
                     Actions.open-modal("help");
                     return accept;
@@ -211,7 +219,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    Rectangle {
+    if root.full-player-enabled && !State.mini-player-mode : Rectangle {
         x: 0px;
         y: 0px;
         width: root.width;
@@ -227,7 +235,10 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
                     min-width: 0px;
-                    topbar := TopBar { }
+                    topbar := TopBar {
+                        focus-request: root.search-focus-request;
+                        changed search-has-focus => { root.search-has-focus = self.search-has-focus; }
+                    }
                     Rectangle {
                         horizontal-stretch: 1;
                         vertical-stretch: 1;
@@ -243,13 +254,14 @@ export component AppWindow inherits Window {
         }
     }
 
-    PanelResizeHandle { available-width: parent.width; available-height: parent.height - 88px; }
-    PanelResizeHandle { right-side: true; available-width: parent.width; available-height: parent.height - 88px; }
+    if root.full-player-enabled && !State.mini-player-mode : PanelResizeHandle { available-width: parent.width; available-height: parent.height - 88px; }
+    if root.full-player-enabled && !State.mini-player-mode : PanelResizeHandle { right-side: true; available-width: parent.width; available-height: parent.height - 88px; }
 
-    if State.immersive-player-open : ImmersivePlayerOverlay { width: 100%; height: 100%; }
+    if State.mini-player-mode : MiniPlayer { width: 100%; height: 100%; }
+    if root.full-player-enabled && !State.mini-player-mode && State.immersive-player-open : ImmersivePlayerOverlay { width: 100%; height: 100%; }
 
     // Immersive drawer overlay: re-parents the content area with Queue/Audio.
-    if State.immersive-open && State.immersive-player-open : Rectangle {
+    if root.full-player-enabled && !State.mini-player-mode && State.immersive-open && State.immersive-player-open : Rectangle {
         x: parent.width - self.width - 20px;
         y: 68px;
         width: min(State.immersive-kind == "Queue" ? 480px : 780px, parent.width - 40px);
@@ -288,11 +300,47 @@ export component AppWindow inherits Window {
         }
     }
 
-    if State.immersive-player-open && !State.immersive-fullscreen : FramelessWindowChrome { width: 100%; height: 100%; }
+    if root.full-player-enabled && !State.mini-player-mode && State.immersive-player-open && !State.immersive-fullscreen : FramelessWindowChrome { width: 100%; height: 100%; }
 
-    TooltipOverlay { width: 100%; height: 100%; }
-    if State.tools-menu-open : ToolsMenuOverlay { width: 100%; height: 100%; }
-    if State.context-visible : ContextMenuOverlay { width: 100%; height: 100%; }
-    if State.notice-visible : NoticeOverlay { width: 100%; height: 100%; }
-    if State.modal != "" : ModalHost { width: 100%; height: 100%; }
+    if root.full-player-enabled && !State.mini-player-mode && State.file-drop-visible : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Palette.canvas.with-alpha(0.96);
+        HorizontalLayout {
+            padding: 24px;
+            spacing: 16px;
+            Rectangle {
+                border-radius: 18px;
+                border-width: 2px;
+                border-color: State.file-drop-target == "Play now" ? Palette.selection : Palette.border-hover;
+                background: State.file-drop-target == "Play now" ? Palette.selection.with-alpha(0.14) : Palette.panel;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Image { source: @image-url("../assets/icons/play.svg"); colorize: State.file-drop-target == "Play now" ? Palette.selection : Palette.text-subtle; width: 36px; height: 36px; }
+                    Text { text: "Play now"; color: Palette.text; font-size: 22px; font-weight: 750; horizontal-alignment: center; }
+                    Text { text: "Replace the active play sequence with these files"; color: Palette.muted; font-size: 11px; horizontal-alignment: center; }
+                }
+            }
+            Rectangle {
+                border-radius: 18px;
+                border-width: 2px;
+                border-color: State.file-drop-target == "Add to queue" ? Palette.selection : Palette.border-hover;
+                background: State.file-drop-target == "Add to queue" ? Palette.selection.with-alpha(0.14) : Palette.panel;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Image { source: @image-url("../assets/icons/queue.svg"); colorize: State.file-drop-target == "Add to queue" ? Palette.selection : Palette.text-subtle; width: 36px; height: 36px; }
+                    Text { text: "Add to queue"; color: Palette.text; font-size: 22px; font-weight: 750; horizontal-alignment: center; }
+                    Text { text: State.drop-queue-position == "End of queue" ? "Add after everything already queued" : "Play after the current song"; color: Palette.muted; font-size: 11px; horizontal-alignment: center; }
+                }
+            }
+        }
+    }
+
+    if root.full-player-enabled && !State.mini-player-mode : TooltipOverlay { width: 100%; height: 100%; }
+    if root.full-player-enabled && !State.mini-player-mode && State.tools-menu-open : ToolsMenuOverlay { width: 100%; height: 100%; }
+    if root.full-player-enabled && !State.mini-player-mode && State.context-visible : ContextMenuOverlay { width: 100%; height: 100%; }
+    if root.full-player-enabled && !State.mini-player-mode && State.notice-visible : NoticeOverlay { width: 100%; height: 100%; }
+    if root.full-player-enabled && !State.mini-player-mode && State.modal != "" : ModalHost { width: 100%; height: 100%; }
 }

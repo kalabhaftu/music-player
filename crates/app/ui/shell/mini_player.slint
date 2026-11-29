@@ -1,0 +1,188 @@
+import { State, Actions } from "../state.slint";
+import { Palette, IcBtn, PlayerSlider } from "../widgets.slint";
+
+export component MiniPlayer inherits Rectangle {
+    background: Palette.canvas;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            height: 28px;
+            spacing: 4px;
+
+            TouchArea {
+                horizontal-stretch: 1;
+                mouse-cursor: grab;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        Actions.drag-window();
+                    }
+                }
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "⠿";
+                    color: Palette.muted;
+                    font-size: 15px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    opacity: parent.has-hover ? 1.0 : 0.0;
+                }
+            }
+
+            IcBtn {
+                icon: @image-url("../../assets/icons/expand.svg");
+                icon-size: 13px;
+                width: 28px;
+                height: 28px;
+                tooltip: "Open full player";
+                clicked => { Actions.toggle-mini-player(); }
+            }
+            IcBtn {
+                icon: @image-url("../../assets/icons/close.svg");
+                icon-size: 13px;
+                width: 28px;
+                height: 28px;
+                tooltip: "Close player";
+                clicked => { Actions.close-window(); }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 150px;
+            border-radius: 10px;
+            background: Palette.panel-2;
+            clip: true;
+
+            if State.current-has-cover : Image {
+                width: min(parent.width - 18px, parent.height - 16px);
+                height: min(parent.width - 18px, parent.height - 16px);
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: State.current-cover;
+                image-fit: ImageFit.cover;
+            }
+            if !State.current-has-cover && State.current-id != "" : Text {
+                width: parent.width;
+                height: parent.height;
+                text: State.current-initials;
+                color: Palette.text;
+                font-size: 48px;
+                font-weight: 750;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if !State.current-has-cover && State.current-id == "" : VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                HorizontalLayout {
+                    alignment: center;
+                    height: 54px;
+                    Image {
+                        source: @image-url("../../assets/icons/headphones-brand.svg");
+                        width: 54px;
+                        height: 54px;
+                        colorize: Palette.muted-2;
+                    }
+                }
+                Text {
+                    text: "Open a song to start listening";
+                    color: Palette.muted;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: State.current-title != "" ? State.current-title : "Nothing playing";
+                color: Palette.text-strong;
+                font-size: 15px;
+                font-weight: 750;
+                overflow: elide;
+            }
+            Text {
+                text: State.current-artist;
+                color: Palette.muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        if State.current-id != "" : HorizontalLayout {
+            height: 14px;
+            spacing: 6px;
+            Text {
+                text: State.current-time;
+                color: Palette.muted;
+                font-size: 10px;
+                vertical-alignment: center;
+            }
+            PlayerSlider {
+                horizontal-stretch: 1;
+                value: State.progress;
+                commit-on-release: true;
+                fill-color: Palette.text;
+                track-color: Palette.border;
+                thumb-color: Palette.text;
+                finished(value) => { Actions.seek-fraction(value); }
+            }
+            Text {
+                text: State.total-time;
+                color: Palette.muted;
+                font-size: 10px;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 8px;
+            alignment: center;
+
+            IcBtn {
+                enabled: State.current-id != "";
+                icon: @image-url("../../assets/icons/skip-back.svg");
+                icon-size: 17px;
+                tooltip: "Previous track";
+                clicked => { Actions.previous(); }
+            }
+            IcBtn {
+                width: 42px;
+                height: 42px;
+                enabled: State.current-id != "";
+                icon-size: 20px;
+                icon: State.is-playing ? @image-url("../../assets/icons/pause.svg") : @image-url("../../assets/icons/play.svg");
+                tint: Palette.text;
+                hover-tint: Palette.text;
+                tooltip: State.is-playing ? "Pause" : "Play";
+                clicked => { Actions.toggle-play(); }
+            }
+            IcBtn {
+                enabled: State.current-id != "";
+                icon: @image-url("../../assets/icons/skip-forward.svg");
+                icon-size: 17px;
+                tooltip: "Next track";
+                clicked => { Actions.next(); }
+            }
+            IcBtn {
+                enabled: State.current-id != "";
+                icon: State.current-favorite ? @image-url("../../assets/icons/heart-filled.svg") : @image-url("../../assets/icons/heart.svg");
+                tint: State.current-favorite ? State.accent : Palette.muted;
+                tooltip: State.current-favorite ? "Remove from Favorites" : "Add to Favorites";
+                clicked => { if (State.current-id != "") { Actions.toggle-favorite(State.current-id); } }
+            }
+            IcBtn {
+                icon: @image-url("../../assets/icons/repeat.svg");
+                tint: State.repeat-mode == "Off" ? Palette.muted : State.accent;
+                tooltip: "Repeat mode";
+                clicked => { Actions.cycle-repeat(); }
+            }
+        }
+    }
+}

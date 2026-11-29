@@ -79,7 +79,10 @@ struct ShellState {
     taskbar: Option<ITaskbarList3>,
     buttons_added: bool,
     has_track: bool,
+    has_current: bool,
     playing: bool,
+    favorite: bool,
+    repeat: bool,
     icons: ThumbIcons,
 }
 
@@ -94,7 +97,10 @@ impl Default for ShellState {
             taskbar: None,
             buttons_added: false,
             has_track: false,
+            has_current: false,
             playing: false,
+            favorite: false,
+            repeat: false,
             icons: ThumbIcons::default(),
         }
     }
@@ -114,6 +120,9 @@ struct ThumbIcons {
     play: Option<windows::Win32::UI::WindowsAndMessaging::HICON>,
     pause: Option<windows::Win32::UI::WindowsAndMessaging::HICON>,
     next: Option<windows::Win32::UI::WindowsAndMessaging::HICON>,
+    favorite: Option<windows::Win32::UI::WindowsAndMessaging::HICON>,
+    favorite_filled: Option<windows::Win32::UI::WindowsAndMessaging::HICON>,
+    repeat: Option<windows::Win32::UI::WindowsAndMessaging::HICON>,
 }
 
 fn ensure_com() {
@@ -170,6 +179,9 @@ pub fn attach_main_window(hwnd: isize, commands: Sender<MediaCommand>) -> bool {
         play: create_thumb_icon(IconGlyph::Play),
         pause: create_thumb_icon(IconGlyph::Pause),
         next: create_thumb_icon(IconGlyph::Next),
+        favorite: create_thumb_icon(IconGlyph::Favorite),
+        favorite_filled: create_thumb_icon(IconGlyph::FavoriteFilled),
+        repeat: create_thumb_icon(IconGlyph::Repeat),
     };
 
     // Publish the state before the subclass is installed so the first message
@@ -222,6 +234,9 @@ pub fn detach() {
                 state.icons.play.take(),
                 state.icons.pause.take(),
                 state.icons.next.take(),
+                state.icons.favorite.take(),
+                state.icons.favorite_filled.take(),
+                state.icons.repeat.take(),
             ]
             .into_iter()
             .flatten()
@@ -295,26 +310,38 @@ pub fn update_playback(
     album: &str,
     artwork: Option<&str>,
     has_track: bool,
+    has_current: bool,
     playing: bool,
     position_ms: u64,
     duration_ms: u64,
+    favorite: bool,
+    repeat: bool,
 ) {
     // Snapshot everything Win32/COM needs, then release the `RefCell` before
     // calling into the shell. ThumbBarUpdateButtons can dispatch messages
     // synchronously back into `shell_wnd_proc`.
-    let (hwnd, buttons_added, taskbar, buttons) = SHELL.with(|cell| {
+    let (hwnd, buttons_added, buttons_changed, taskbar, buttons) = SHELL.with(|cell| {
         let mut state = cell.borrow_mut();
+        let buttons_changed = state.has_track != has_track
+            || state.has_current != has_current
+            || state.playing != playing
+            || state.favorite != favorite
+            || state.repeat != repeat;
         state.has_track = has_track;
+        state.has_current = has_current;
         state.playing = playing;
+        state.favorite = favorite;
+        state.repeat = repeat;
         let buttons = thumb_buttons(&state);
         (
             state.hwnd,
             state.buttons_added,
+            buttons_changed,
             state.taskbar.clone(),
             buttons,
         )
     });
-    if buttons_added {
+    if buttons_added && buttons_changed {
         if let Some(taskbar) = taskbar {
             let _ = unsafe { taskbar.ThumbBarUpdateButtons(hwnd, &buttons) };
         }
@@ -425,10 +452,29 @@ fn thumb_buttons(state: &ShellState) -> Vec<THUMBBUTTON> {
     } else {
         THBF_DISABLED
     };
+    let favorite_flags = if state.has_current {
+        THBF_ENABLED
+    } else {
+        THBF_DISABLED
+    };
     vec![
-        thumb_button(1, state.icons.previous, "Previous track", flags),
         thumb_button(
-            2,
+            1,
+            if state.favorite {
+                state.icons.favorite_filled
+            } else {
+                state.icons.favorite
+            },
+            if state.favorite {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
+            },
+            favorite_flags,
+        ),
+        thumb_button(2, state.icons.previous, "Previous track", flags),
+        thumb_button(
+            3,
             if state.playing {
                 state.icons.pause
             } else {
@@ -437,7 +483,13 @@ fn thumb_buttons(state: &ShellState) -> Vec<THUMBBUTTON> {
             if state.playing { "Pause" } else { "Play" },
             flags,
         ),
-        thumb_button(3, state.icons.next, "Next track", flags),
+        thumb_button(4, state.icons.next, "Next track", flags),
+        thumb_button(
+            5,
+            state.icons.repeat,
+            if state.repeat { "Repeat on" } else { "Repeat off" },
+            flags,
+        ),
     ]
 }
 
@@ -556,9 +608,11 @@ unsafe extern "system" fn shell_wnd_proc(
         if command == THBN_CLICKED as u64 {
             let id = (wparam.0 as u64) & 0xffff;
             let command = match id {
-                1 => Some(MediaCommand::Previous),
-                2 => Some(MediaCommand::PlayPause),
-                3 => Some(MediaCommand::Next),
+                1 => Some(MediaCommand::Favorite),
+                2 => Some(MediaCommand::Previous),
+                3 => Some(MediaCommand::PlayPause),
+                4 => Some(MediaCommand::Next),
+                5 => Some(MediaCommand::CycleRepeat),
                 _ => None,
             };
             if let Some(command) = command {
@@ -628,12 +682,15 @@ unsafe extern "system" fn shell_wnd_proc(
 // Hand-drawn 32 px transport icons (port of TaskbarPeekControls.CreateIcon)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum IconGlyph {
     Previous,
     Play,
     Pause,
     Next,
+    Favorite,
+    FavoriteFilled,
+    Repeat,
 }
 
 fn create_thumb_icon(
@@ -744,6 +801,28 @@ fn glyph_contains(glyph: IconGlyph, x: f64, y: f64) -> bool {
             rect(x, y, 26.0, 7.0, 29.0, 25.0)
                 || triangle(x, y, 17.0, 7.0, 17.0, 25.0, 28.0, 16.0)
                 || triangle(x, y, 7.0, 7.0, 7.0, 25.0, 19.0, 16.0)
+        }
+        IconGlyph::Favorite | IconGlyph::FavoriteFilled => {
+            let ellipse = |cx: f64, cy: f64, rx: f64, ry: f64| {
+                ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0
+            };
+            let outer = ellipse(10.5, 10.5, 7.0, 7.0)
+                || ellipse(21.5, 10.5, 7.0, 7.0)
+                || triangle(x, y, 4.0, 12.0, 28.0, 12.0, 16.0, 29.0);
+            if glyph == IconGlyph::FavoriteFilled || !outer {
+                outer
+            } else {
+                let inner = ellipse(11.0, 10.0, 4.0, 4.0)
+                    || ellipse(21.0, 10.0, 4.0, 4.0)
+                    || triangle(x, y, 9.0, 14.0, 23.0, 14.0, 16.0, 24.0);
+                !inner
+            }
+        }
+        IconGlyph::Repeat => {
+            rect(x, y, 7.0, 7.0, 23.0, 11.0)
+                || triangle(x, y, 22.0, 3.0, 29.0, 9.0, 22.0, 15.0)
+                || rect(x, y, 9.0, 21.0, 25.0, 25.0)
+                || triangle(x, y, 10.0, 17.0, 3.0, 23.0, 10.0, 29.0)
         }
     }
 }
