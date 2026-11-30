@@ -144,8 +144,8 @@ export component FindLyricsModal inherits Rectangle {
                         border-width: 1px;
                         border-color: result-area.has-hover ? State.accent : Palette.border;
                         background: result-area.has-hover ? Palette.hover : Palette.raised;
-                        animate background { duration: 120ms; }
-                        animate border-color { duration: 120ms; }
+                        animate background { duration: Palette.motion-fast; }
+                        animate border-color { duration: Palette.motion-fast; }
 
                         result-area := TouchArea {
                             mouse-cursor: pointer;
