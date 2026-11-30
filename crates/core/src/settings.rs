@@ -46,6 +46,7 @@ pub mod keys {
     pub const RIGHT_PANEL_OPEN: &str = "right-panel-open";
     pub const RIGHT_PANEL_WIDTH: &str = "right-panel-width";
     pub const SIDEBAR_COLLAPSED: &str = "sidebar-collapsed";
+    pub const NAVIGATION_MODE: &str = "navigation-mode";
     pub const SONG_COLUMN_WIDTHS: &str = "song-column-widths";
     pub const TAG_BACKUP_MAX_MB: &str = "tag-backup-max-mb";
 
@@ -476,6 +477,7 @@ impl PlayerSettings {
                     self.set_raw(keys::BROWSE_WIDTH, "280");
                     self.set_raw(keys::RIGHT_PANEL_WIDTH, "294");
                     self.set_raw(keys::SIDEBAR_COLLAPSED, "auto");
+                    self.set_raw(keys::NAVIGATION_MODE, "Expanded");
                     self.set_raw(keys::AUTO_OPEN_PANEL, "true");
                     self.set_raw(keys::RIGHT_SIDEBAR_MODE, "Queue");
                     self.set_raw(keys::RIGHT_PANEL_OPEN, "auto");

@@ -5,6 +5,9 @@ Changes to Music Player are documented here. The app name, executable, package i
 ## [Unreleased]
 
 - **Compact player and Windows shell controls:** Added a compact always-on-top player that can be used for Explorer launches and expanded back to the full library; added taskbar favorite and repeat buttons; and kept artwork palettes out of native acrylic transparency mode.
+- **Sidebar layouts:** Choose an expanded sidebar, a compact icon-only navigation rail with hover labels, or a fully hidden sidebar; the selection is saved separately from the Now Playing panel.
+- **Mini-player controls:** Keep its launch button in the responsive player bar, show transport controls over the artwork on hover, and add a visible close control, move grip, and edge resizing.
+- **Drop targets and format headers:** Split Play now and Add to queue into equal half-window targets, and vertically align audio/video format icons with their labels.
 - **Listening and library care:** Added editable smart-playlist rules, local listening statistics, review of possible duplicate recordings, and CUE sheet chapter indexing.
 - **Lyrics providers:** Added Lokal-compatible provider choices and TTML lyrics parsing, including timed words, backing vocals, and available translations.
 

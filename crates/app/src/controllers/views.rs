@@ -926,7 +926,15 @@ impl App {
         state.set_check_updates(s.bool_or(k::CHECK_UPDATES, true));
         state.set_minimize_to_tray(s.bool_or(k::MINIMIZE_TO_TRAY, true));
         state.set_navigation_width(s.int_or(k::NAVIGATION_WIDTH, 232) as i32);
-        state.set_navigation_collapsed(s.bool_or(k::SIDEBAR_COLLAPSED, false));
+        let navigation_mode = s.raw(k::NAVIGATION_MODE).unwrap_or_else(|| {
+            if s.bool_or(k::SIDEBAR_COLLAPSED, false) {
+                "Hidden".into()
+            } else {
+                "Expanded".into()
+            }
+        });
+        state.set_navigation_collapsed(navigation_mode == "Hidden");
+        state.set_navigation_icon_only(navigation_mode == "Icons");
         state.set_browse_width(s.int_or(k::BROWSE_WIDTH, 280) as i32);
         state.set_right_panel_width(s.int_or(k::RIGHT_PANEL_WIDTH, 294) as i32);
         state.set_right_panel_open(

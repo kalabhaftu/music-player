@@ -11,7 +11,7 @@ import {
 import { Palette, IcBtn, PlayerSlider, TooltipOverlay } from "widgets.slint";
 import { ContentArea, QueueView, AudioView } from "views.slint";
 import { ModalHost } from "modals/modal_host.slint";
-import { NavRail, PanelResizeHandle } from "shell/sidebar.slint";
+import { NavRail, PanelResizeHandle, SidebarModeOverlay } from "shell/sidebar.slint";
 import { TopBar, ToolsMenuOverlay } from "shell/top_bar.slint";
 import { RightPanel } from "shell/right_panel.slint";
 import { PlayerBar } from "shell/player_bar.slint";
@@ -306,39 +306,54 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
         background: Palette.canvas.with-alpha(0.96);
-        HorizontalLayout {
-            padding: 24px;
-            spacing: 16px;
-            Rectangle {
-                border-radius: 18px;
-                border-width: 2px;
-                border-color: State.file-drop-target == "Play now" ? Palette.selection : Palette.border-hover;
-                background: State.file-drop-target == "Play now" ? Palette.selection.with-alpha(0.14) : Palette.panel;
-                VerticalLayout {
+        Rectangle {
+            x: 24px;
+            y: 24px;
+            width: max(0px, (root.width - 64px) / 2);
+            height: max(0px, root.height - 48px);
+            border-radius: 18px;
+            border-width: 2px;
+            border-color: State.file-drop-target == "Play now" ? Palette.selection : Palette.border-hover;
+            background: State.file-drop-target == "Play now" ? Palette.selection.with-alpha(0.14) : Palette.panel;
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                HorizontalLayout {
+                    width: 100%;
+                    height: 36px;
                     alignment: center;
-                    spacing: 10px;
                     Image { source: @image-url("../assets/icons/play.svg"); colorize: State.file-drop-target == "Play now" ? Palette.selection : Palette.text-subtle; width: 36px; height: 36px; }
-                    Text { text: "Play now"; color: Palette.text; font-size: 22px; font-weight: 750; horizontal-alignment: center; }
-                    Text { text: "Replace the active play sequence with these files"; color: Palette.muted; font-size: 11px; horizontal-alignment: center; }
                 }
+                Text { text: "Play now"; color: Palette.text; font-size: 22px; font-weight: 750; horizontal-alignment: center; }
+                Text { text: "Replace the active play sequence with these files"; color: Palette.muted; font-size: 11px; horizontal-alignment: center; }
             }
-            Rectangle {
-                border-radius: 18px;
-                border-width: 2px;
-                border-color: State.file-drop-target == "Add to queue" ? Palette.selection : Palette.border-hover;
-                background: State.file-drop-target == "Add to queue" ? Palette.selection.with-alpha(0.14) : Palette.panel;
-                VerticalLayout {
+        }
+        Rectangle {
+            x: root.width / 2 + 8px;
+            y: 24px;
+            width: max(0px, (root.width - 64px) / 2);
+            height: max(0px, root.height - 48px);
+            border-radius: 18px;
+            border-width: 2px;
+            border-color: State.file-drop-target == "Add to queue" ? Palette.selection : Palette.border-hover;
+            background: State.file-drop-target == "Add to queue" ? Palette.selection.with-alpha(0.14) : Palette.panel;
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                HorizontalLayout {
+                    width: 100%;
+                    height: 36px;
                     alignment: center;
-                    spacing: 10px;
                     Image { source: @image-url("../assets/icons/queue.svg"); colorize: State.file-drop-target == "Add to queue" ? Palette.selection : Palette.text-subtle; width: 36px; height: 36px; }
-                    Text { text: "Add to queue"; color: Palette.text; font-size: 22px; font-weight: 750; horizontal-alignment: center; }
-                    Text { text: State.drop-queue-position == "End of queue" ? "Add after everything already queued" : "Play after the current song"; color: Palette.muted; font-size: 11px; horizontal-alignment: center; }
                 }
+                Text { text: "Add to queue"; color: Palette.text; font-size: 22px; font-weight: 750; horizontal-alignment: center; }
+                Text { text: State.drop-queue-position == "End of queue" ? "Add after everything already queued" : "Play after the current song"; color: Palette.muted; font-size: 11px; horizontal-alignment: center; }
             }
         }
     }
 
     if root.full-player-enabled && !State.mini-player-mode : TooltipOverlay { width: 100%; height: 100%; }
+    if root.full-player-enabled && !State.mini-player-mode && State.sidebar-mode-menu-open : SidebarModeOverlay { width: 100%; height: 100%; }
     if root.full-player-enabled && !State.mini-player-mode && State.tools-menu-open : ToolsMenuOverlay { width: 100%; height: 100%; }
     if root.full-player-enabled && !State.mini-player-mode && State.context-visible : ContextMenuOverlay { width: 100%; height: 100%; }
     if root.full-player-enabled && !State.mini-player-mode && State.notice-visible : NoticeOverlay { width: 100%; height: 100%; }

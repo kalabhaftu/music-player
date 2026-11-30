@@ -171,16 +171,43 @@ export component ExclusionsPanel inherits VerticalLayout {
                     height: 30px;
                     mouse-cursor: pointer;
                     clicked => { root.audio-formats-expanded = !root.audio-formats-expanded; }
-                    Text {
-                        x: 0px;
-                        y: 0px;
-                        width: parent.width;
-                        height: parent.height;
-                        text: (root.audio-formats-expanded ? "▾" : "▸") + "  Audio formats (\{State.exclusion-audio-extensions.length})";
-                        color: Palette.text;
-                        font-size: 12px;
-                        font-weight: 700;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        width: 100%;
+                        height: 30px;
+                        spacing: 8px;
+                        alignment: start;
+                        Rectangle {
+                            width: 12px;
+                            height: 30px;
+                            Image {
+                                source: root.audio-formats-expanded
+                                    ? @image-url("../../assets/icons/chevron-down.svg")
+                                    : @image-url("../../assets/icons/chevron-right.svg");
+                                width: 12px;
+                                height: 12px;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Palette.muted;
+                            }
+                        }
+                        Rectangle {
+                            width: 16px;
+                            height: 30px;
+                            Image {
+                                source: @image-url("../../assets/icons/music.svg");
+                                width: 16px;
+                                height: 16px;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Palette.selection;
+                            }
+                        }
+                        Text {
+                            text: "Audio formats (\{State.exclusion-audio-extensions.length})";
+                            height: 30px;
+                            color: Palette.text;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
                     }
                 }
                 Text {
@@ -222,16 +249,43 @@ export component ExclusionsPanel inherits VerticalLayout {
                     height: 30px;
                     mouse-cursor: pointer;
                     clicked => { root.video-formats-expanded = !root.video-formats-expanded; }
-                    Text {
-                        x: 0px;
-                        y: 0px;
-                        width: parent.width;
-                        height: parent.height;
-                        text: (root.video-formats-expanded ? "▾" : "▸") + "  Video formats (\{State.exclusion-video-extensions.length})";
-                        color: Palette.text;
-                        font-size: 12px;
-                        font-weight: 700;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        width: 100%;
+                        height: 30px;
+                        spacing: 8px;
+                        alignment: start;
+                        Rectangle {
+                            width: 12px;
+                            height: 30px;
+                            Image {
+                                source: root.video-formats-expanded
+                                    ? @image-url("../../assets/icons/chevron-down.svg")
+                                    : @image-url("../../assets/icons/chevron-right.svg");
+                                width: 12px;
+                                height: 12px;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Palette.muted;
+                            }
+                        }
+                        Rectangle {
+                            width: 16px;
+                            height: 30px;
+                            Image {
+                                source: @image-url("../../assets/icons/film.svg");
+                                width: 16px;
+                                height: 16px;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Palette.selection;
+                            }
+                        }
+                        Text {
+                            text: "Video formats (\{State.exclusion-video-extensions.length})";
+                            height: 30px;
+                            color: Palette.text;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
                     }
                 }
                 Text {

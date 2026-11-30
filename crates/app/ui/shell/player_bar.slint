@@ -363,19 +363,6 @@ export component PlayerBar inherits Rectangle {
                     }
                 }
             }
-            if State.window-width > 480 : VerticalLayout {
-                alignment: center;
-                IcBtn {
-                    width: 30px;
-                    height: 30px;
-                    icon: State.immersive-fullscreen ? @image-url("../../assets/icons/compress.svg") : @image-url("../../assets/icons/expand.svg");
-                    icon-size: 16px;
-                    tint: Palette.icon-muted;
-                    tooltip: "Immersive Player (F11)";
-                    clicked => { Actions.open-immersive-player(); }
-                }
-            }
-
             // Volume control container (inline responsive matching WebUI)
             vol-box := Rectangle {
                 width: (State.window-width <= 650 ? 27px : 30px) + 6px + (State.window-width > 1100 ? 88px : (State.window-width > 680 ? 66px : 44px));
@@ -435,6 +422,32 @@ export component PlayerBar inherits Rectangle {
                             }
                         }
                     }
+                }
+            }
+
+            if State.window-width > 520 : VerticalLayout {
+                alignment: center;
+                IcBtn {
+                    width: State.window-width <= 760 ? 26px : 30px;
+                    height: State.window-width <= 760 ? 26px : 30px;
+                    icon: @image-url("../../assets/icons/mini-player.svg");
+                    icon-size: State.window-width <= 760 ? 16px : 18px;
+                    tint: Palette.icon-muted;
+                    tooltip: "Mini player";
+                    clicked => { Actions.toggle-mini-player(); }
+                }
+            }
+
+            if State.window-width > 520 : VerticalLayout {
+                alignment: center;
+                IcBtn {
+                    width: 30px;
+                    height: 30px;
+                    icon: State.immersive-fullscreen ? @image-url("../../assets/icons/compress.svg") : @image-url("../../assets/icons/expand.svg");
+                    icon-size: 16px;
+                    tint: Palette.icon-muted;
+                    tooltip: "Immersive Player (F11)";
+                    clicked => { Actions.open-immersive-player(); }
                 }
             }
         }

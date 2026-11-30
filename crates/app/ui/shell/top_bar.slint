@@ -34,9 +34,9 @@ export component TopBar inherits Rectangle {
                 height: State.window-width <= 650 ? 28px : 32px;
                 icon: @image-url("../../assets/icons/panel-left.svg");
                 icon-size: 16px;
-                tint: Palette.muted;
+                tint: State.navigation-collapsed ? Palette.muted : (State.navigation-icon-only ? State.accent : Palette.muted);
                 rest-background: State.transparent-window || Palette.is-light ? Palette.control : Palette.canvas;
-                tooltip: State.navigation-collapsed ? "Show sidebar" : "Hide sidebar";
+                tooltip: "Choose sidebar layout";
                 clicked => { Actions.toggle-sidebar(); }
             }
         }
@@ -368,7 +368,6 @@ export component ToolsMenuOverlay inherits Rectangle {
         menu-col := VerticalLayout {
             padding: 6px;
             spacing: 2px;
-            ToolMenuRow { label: "Mini player"; icon: @image-url("../../assets/icons/expand.svg"); clicked => { State.tools-menu-open = false; Actions.toggle-mini-player(); } }
             ToolMenuRow { label: "Settings"; icon: @image-url("../../assets/icons/settings.svg"); clicked => { Actions.open-settings(); State.tools-menu-open = false; } }
             ToolMenuRow { label: "Scan library"; icon: @image-url("../../assets/icons/refresh.svg"); clicked => { Actions.scan-library(); State.tools-menu-open = false; } }
             ToolMenuRow { label: "Shortcuts & help"; icon: @image-url("../../assets/icons/spark.svg"); clicked => { Actions.open-modal("help"); State.tools-menu-open = false; } }
