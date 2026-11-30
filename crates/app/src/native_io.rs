@@ -380,9 +380,20 @@ const DETAIL_MAX_SIDE: u32 = 512;
 const ARTWORK_TASK_QUEUE_CAPACITY: usize = 4096;
 const ARTWORK_RESULT_QUEUE_CAPACITY: usize = 64;
 const FAILED_ARTWORK_PATH_LIMIT: usize = 65536;
+static ARTWORK_OVERFLOW_RETRY_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 /// Bounded worker pool size (empirically benchmarked: 3 workers yield 2.29x speedup
 /// and cut queue wait times by 57.8% while keeping working set memory bounded at ~10 MB).
 const ARTWORK_WORKERS: usize = 3;
+
+fn schedule_artwork_queue_retry() {
+    if !ARTWORK_OVERFLOW_RETRY_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        slint::Timer::single_shot(std::time::Duration::from_millis(750), || {
+            ARTWORK_OVERFLOW_RETRY_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+            crate::with_app(|app| app.refresh_view());
+        });
+    }
+}
 
 /// Decodes to RGBA on a worker thread; the UI thread only creates the Slint
 /// image, so scrolling a 200-row list never blocks on JPEG decoding.
@@ -568,6 +579,7 @@ pub fn artwork_preview(path: &Path) -> Option<slint::Image> {
         if let Ok(mut requested) = loader.requested.lock() {
             requested.remove(path);
         }
+        schedule_artwork_queue_retry();
     }
     None
 }

@@ -2,7 +2,7 @@ use super::query_dispatcher::*;
 use crate::*;
 
 const LYRICS_CACHE_MAX_ENTRIES: usize = 4096;
-const LYRICS_RETRY_MAX_ENTRIES: usize = 4096;
+const LYRICS_RETRY_MAX_ENTRIES: usize = 16384;
 
 impl App {
     fn cache_lyrics_match(
@@ -15,26 +15,14 @@ impl App {
             path.to_string(),
             (Instant::now(), matched, already_persisted),
         );
-        while self.lyrics_cache.len() > LYRICS_CACHE_MAX_ENTRIES {
-            let oldest = self
-                .lyrics_cache
-                .iter()
-                .min_by_key(|(_, (cached_at, _, _))| *cached_at)
-                .map(|(path, _)| path.clone());
-            let Some(oldest) = oldest else { break };
-            self.lyrics_cache.remove(&oldest);
+        if self.lyrics_cache.len() > LYRICS_CACHE_MAX_ENTRIES {
+            self.lyrics_cache.clear();
         }
     }
 
     fn trim_lyrics_retry_schedule(&mut self) {
-        while self.lyrics_retry_schedule.len() > LYRICS_RETRY_MAX_ENTRIES {
-            let latest = self
-                .lyrics_retry_schedule
-                .iter()
-                .max_by_key(|(_, (deadline, _))| *deadline)
-                .map(|(path, _)| path.clone());
-            let Some(latest) = latest else { break };
-            self.lyrics_retry_schedule.remove(&latest);
+        if self.lyrics_retry_schedule.len() > LYRICS_RETRY_MAX_ENTRIES {
+            self.lyrics_retry_schedule.clear();
         }
     }
 
