@@ -260,7 +260,6 @@ export global State {
     in-out property <bool> tools-menu-open: false;
     in-out property <bool> navigation-collapsed: false;
     in-out property <bool> navigation-icon-only: false;
-    in-out property <bool> sidebar-mode-menu-open: false;
     in-out property <bool> scan-details-open: false;
     in-out property <bool> immersive-player-open: false;
     in-out property <bool> immersive-fullscreen: false;
@@ -573,7 +572,6 @@ export global Actions {
     callback toggle-immersive-lyrics();
     callback toggle-tools-menu();
     callback toggle-sidebar();
-    callback set-navigation-mode(string);
     callback toggle-scan-details();
     callback toggle-right-panel();
     callback set-right-tab(string);

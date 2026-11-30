@@ -40,8 +40,6 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_window_resized(move |w, h| {
             let mut app = a.borrow_mut();
-            let _ = app.store.set_setting("window-width", &w.to_string());
-            let _ = app.store.set_setting("window-height", &h.to_string());
             let hwnd = app
                 .ui
                 .window()
@@ -53,7 +51,14 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                     _ => None,
                 })
                 .unwrap_or(0);
-            native_io::save_window_placement(hwnd, &app.store);
+            if app.ui.global::<State>().get_mini_player_mode() {
+                let _ = app.store.set_setting("mini-window-width", &w.to_string());
+                let _ = app.store.set_setting("mini-window-height", &h.to_string());
+            } else {
+                let _ = app.store.set_setting("window-width", &w.to_string());
+                let _ = app.store.set_setting("window-height", &h.to_string());
+                native_io::save_window_placement(hwnd, &app.store);
+            }
             if app.os_attached {
                 use slint::winit_030::WinitWindowAccessor;
                 app.ui.window().with_winit_window(|win| {

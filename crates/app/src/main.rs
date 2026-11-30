@@ -535,7 +535,19 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         state.set_transparent_window(app.borrow().settings.bool_or("transparent-window", false));
         state
             .set_window_transparency(app.borrow().settings.int_or("window-transparency", 0) as i32);
-        ui.window().set_size(slint::LogicalSize::new(380.0, 440.0));
+        let mini_size = {
+            let app = app.borrow();
+            (
+                app.settings
+                    .int_or("mini-window-width", 320)
+                    .clamp(320, 2000) as f32,
+                app.settings
+                    .int_or("mini-window-height", 360)
+                    .clamp(360, 1400) as f32,
+            )
+        };
+        ui.window()
+            .set_size(slint::LogicalSize::new(mini_size.0, mini_size.1));
     } else {
         ui.set_full_player_enabled(true);
         // Restore window dimensions from database settings, or default to middle size 1024x640.
@@ -598,7 +610,9 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             _ => None,
         })
         .unwrap_or(0);
-    if !launch_mini_player {
+    if launch_mini_player {
+        native_io::restore_mini_window_placement(hwnd, &app.borrow().store);
+    } else {
         native_io::restore_window_placement(hwnd, &app.borrow().store);
     }
 
@@ -720,7 +734,16 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     }
 
     ui.run()?;
-    native_io::save_window_placement(hwnd, &app.borrow().store);
+    let mini_player_mode = app
+        .borrow()
+        .ui
+        .global::<State>()
+        .get_mini_player_mode();
+    if mini_player_mode {
+        native_io::save_mini_window_placement(hwnd, &app.borrow().store);
+    } else {
+        native_io::save_window_placement(hwnd, &app.borrow().store);
+    }
     os_shell::detach();
     {
         let mut app_borrow = app.borrow_mut();

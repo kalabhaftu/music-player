@@ -1109,6 +1109,68 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
     }
 }
 
+pub fn save_mini_window_placement(hwnd: isize, store: &music_player_core::LibraryStore) {
+    if hwnd == 0 {
+        return;
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};
+        let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
+        wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        if GetWindowPlacement(hwnd as _, &mut wp) != 0 {
+            let norm = wp.rcNormalPosition;
+            let width = (norm.right - norm.left).max(320);
+            let height = (norm.bottom - norm.top).max(360);
+            let _ = store.set_setting("mini-window-pos-x", &norm.left.to_string());
+            let _ = store.set_setting("mini-window-pos-y", &norm.top.to_string());
+            let _ = store.set_setting("mini-window-width", &width.to_string());
+            let _ = store.set_setting("mini-window-height", &height.to_string());
+        }
+    }
+}
+
+pub fn restore_mini_window_placement(hwnd: isize, store: &music_player_core::LibraryStore) {
+    if hwnd == 0 {
+        return;
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+
+        let get = |key| {
+            store
+                .get_setting(key)
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse::<i32>().ok())
+        };
+        if let (Some(x), Some(y)) = (get("mini-window-pos-x"), get("mini-window-pos-y")) {
+            let width = get("mini-window-width").unwrap_or(320).clamp(320, 2000);
+            let height = get("mini-window-height").unwrap_or(360).clamp(360, 1400);
+            let rect = RECT {
+                left: x,
+                top: y,
+                right: x + width,
+                bottom: y + height,
+            };
+            if !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_null() {
+                SetWindowPos(
+                    hwnd as _,
+                    std::ptr::null_mut(),
+                    x,
+                    y,
+                    width,
+                    height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+}
+
 /// Forces Win32/DWM and the OpenGL window surface to re-evaluate the client rectangle
 /// after toggling native window decorations (`WM_NCCALCSIZE`), preventing a stale
 /// top-edge offset or viewport size mismatch.

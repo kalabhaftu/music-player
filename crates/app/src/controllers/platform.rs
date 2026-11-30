@@ -78,6 +78,22 @@ impl App {
 
         let state = self.ui.global::<State>();
         let mini = !state.get_mini_player_mode();
+        let hwnd = self
+            .ui
+            .window()
+            .window_handle()
+            .window_handle()
+            .ok()
+            .and_then(|handle| match handle.as_raw() {
+                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        if mini {
+            native_io::save_window_placement(hwnd, &self.store);
+        } else {
+            native_io::save_mini_window_placement(hwnd, &self.store);
+        }
         if !mini {
             self.ui.set_full_player_enabled(true);
         }
@@ -88,7 +104,14 @@ impl App {
             window.set_maximized(false);
         });
         let size = if mini {
-            (380, 440)
+            (
+                self.settings
+                    .int_or("mini-window-width", 320)
+                    .clamp(320, 2000) as u32,
+                self.settings
+                    .int_or("mini-window-height", 360)
+                    .clamp(360, 1400) as u32,
+            )
         } else {
             (
                 self.settings.int_or("window-width", 1024).clamp(800, 1440) as u32,
@@ -98,6 +121,11 @@ impl App {
         self.ui
             .window()
             .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
+        if mini {
+            native_io::restore_mini_window_placement(hwnd, &self.store);
+        } else {
+            native_io::restore_window_placement(hwnd, &self.store);
+        }
         self.ui.window().with_winit_window(|window| {
             window.set_window_level(if mini {
                 WindowLevel::AlwaysOnTop

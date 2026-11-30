@@ -89,15 +89,14 @@ component NavEntryRow inherits Rectangle {
                 text: root.label;
                 active: State.navigation-icon-only && nav-area.has-hover;
                 pressed: nav-area.pressed;
-                anchor-x: root.absolute-position.x;
-                anchor-y: root.absolute-position.y;
-                anchor-width: root.width;
-                anchor-height: root.height;
+                anchor-x: nav-area.absolute-position.x;
+                anchor-y: nav-area.absolute-position.y;
+                anchor-width: nav-area.width;
+                anchor-height: nav-area.height;
             }
         }
     }
 }
-
 // ---- Navigation rail ---------------------------------------------------------
 export component NavRail inherits Rectangle {
     width: State.navigation-visible-width * 1px;
@@ -210,108 +209,6 @@ export component PanelResizeHandle inherits Rectangle {
                 root.drag-active = false;
                 if (root.right-side) { Actions.set-setting("right-panel-width", "\{State.right-panel-width}"); }
                 else { Actions.set-setting("navigation-width", "\{State.navigation-width}"); }
-            }
-        }
-    }
-}
-
-component SidebarModeChoice inherits Rectangle {
-    in property <string> mode;
-    in property <string> label;
-    in property <string> detail;
-    in property <image> icon;
-    in property <bool> selected: false;
-    callback choose(string);
-
-    height: 44px;
-    border-radius: 7px;
-    background: selected ? Palette.raised : (choice-area.has-hover ? Palette.hover : transparent);
-
-    choice-area := TouchArea {
-        clicked => { root.choose(root.mode); }
-    }
-
-    HorizontalLayout {
-        padding-left: 9px;
-        padding-right: 9px;
-        spacing: 10px;
-        Image {
-            source: root.icon;
-            width: 18px;
-            height: 18px;
-            colorize: root.selected ? State.accent : Palette.muted;
-        }
-        VerticalLayout {
-            vertical-stretch: 1;
-            alignment: center;
-            spacing: 1px;
-            Text { text: root.label; color: Palette.text; font-size: 12px; font-weight: 650; }
-            Text { text: root.detail; color: Palette.muted; font-size: 10px; }
-        }
-        Text {
-            text: root.selected ? "✓" : "";
-            color: State.accent;
-            font-size: 13px;
-            font-weight: 800;
-            vertical-alignment: center;
-        }
-    }
-}
-
-export component SidebarModeOverlay inherits Rectangle {
-    background: #00000000;
-    z: 300;
-
-    TouchArea {
-        clicked => { State.sidebar-mode-menu-open = false; }
-    }
-
-    Rectangle {
-        x: max(4px, min(16px, parent.width - self.width - 4px));
-        y: 60px;
-        width: min(260px, parent.width - 8px);
-        height: mode-layout.preferred-height + 2px;
-        border-radius: 10px;
-        background: Palette.panel;
-        border-width: 1px;
-        border-color: Palette.border;
-        drop-shadow-blur: 14px;
-        drop-shadow-color: #00000050;
-
-        mode-layout := VerticalLayout {
-            padding: 8px;
-            spacing: 2px;
-            Text {
-                text: "Sidebar layout";
-                color: Palette.text;
-                font-size: 12px;
-                font-weight: 750;
-                height: 23px;
-                vertical-alignment: center;
-            }
-            SidebarModeChoice {
-                mode: "Expanded";
-                label: "Expanded";
-                detail: "Icons with labels";
-                icon: @image-url("../../assets/icons/panel-left.svg");
-                selected: !State.navigation-collapsed && !State.navigation-icon-only;
-                choose(mode) => { Actions.set-navigation-mode(mode); }
-            }
-            SidebarModeChoice {
-                mode: "Icons";
-                label: "Icon-only";
-                detail: "Compact navigation rail";
-                icon: @image-url("../../assets/icons/music.svg");
-                selected: State.navigation-icon-only;
-                choose(mode) => { Actions.set-navigation-mode(mode); }
-            }
-            SidebarModeChoice {
-                mode: "Hidden";
-                label: "Hidden";
-                detail: "Use the full window for content";
-                icon: @image-url("../../assets/icons/close.svg");
-                selected: State.navigation-collapsed;
-                choose(mode) => { Actions.set-navigation-mode(mode); }
             }
         }
     }

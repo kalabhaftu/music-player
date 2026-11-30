@@ -263,10 +263,10 @@ export component IcBtn inherits Rectangle {
         text: root.tooltip;
         active: area.has-hover && root.enabled;
         pressed: area.pressed;
-        anchor-x: root.absolute-position.x;
-        anchor-y: root.absolute-position.y;
-        anchor-width: parent.width;
-        anchor-height: parent.height;
+        anchor-x: area.absolute-position.x;
+        anchor-y: area.absolute-position.y;
+        anchor-width: root.width;
+        anchor-height: root.height;
         use-global: root.global-tooltip;
     }
 }
@@ -540,10 +540,10 @@ export component SyncedLyricsList inherits Rectangle {
             text: "Jump to current lyric";
             active: resume-ta.has-hover;
             pressed: resume-ta.pressed;
-            anchor-x: resume-btn.absolute-position.x;
-            anchor-y: resume-btn.absolute-position.y;
-            anchor-width: parent.width;
-            anchor-height: parent.height;
+            anchor-x: resume-ta.absolute-position.x;
+            anchor-y: resume-ta.absolute-position.y;
+            anchor-width: resume-ta.width;
+            anchor-height: resume-ta.height;
         }
     }
 }
@@ -931,7 +931,17 @@ component LyricsMenuRow inherits Rectangle {
         padding-left: 9px;
         padding-right: 8px;
         spacing: 9px;
-        Image { source: root.icon; width: 14px; height: 14px; colorize: hit.has-hover ? Palette.text : Palette.muted; }
+        VerticalLayout {
+            width: 14px;
+            height: 32px;
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 14px;
+                height: 14px;
+                colorize: hit.has-hover ? Palette.text : Palette.muted;
+            }
+        }
         Text {
             text: root.label;
             color: hit.has-hover ? Palette.text : Palette.text-subtle;

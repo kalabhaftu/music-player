@@ -142,10 +142,10 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             text: State.immersive-fullscreen ? "Exit fullscreen (F11)" : "Fullscreen (F11)";
                             active: fs-ta.has-hover;
                             pressed: fs-ta.pressed;
-                            anchor-x: fs-btn.absolute-position.x;
-                            anchor-y: fs-btn.absolute-position.y;
-                            anchor-width: parent.width;
-                            anchor-height: parent.height;
+                            anchor-x: fs-ta.absolute-position.x;
+                            anchor-y: fs-ta.absolute-position.y;
+                            anchor-width: fs-ta.width;
+                            anchor-height: fs-ta.height;
                         }
                     }
                 }
@@ -188,10 +188,10 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             text: "Exit immersive view (Esc)";
                             active: close-ta.has-hover;
                             pressed: close-ta.pressed;
-                            anchor-x: close-btn.absolute-position.x;
-                            anchor-y: close-btn.absolute-position.y;
-                            anchor-width: parent.width;
-                            anchor-height: parent.height;
+                            anchor-x: close-ta.absolute-position.x;
+                            anchor-y: close-ta.absolute-position.y;
+                            anchor-width: close-ta.width;
+                            anchor-height: close-ta.height;
                         }
                     }
                 }
@@ -369,11 +369,16 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             HorizontalLayout {
                                 alignment: center;
                                 spacing: 6px;
-                                Image {
-                                    source: @image-url("../../assets/icons/disc.svg");
+                                VerticalLayout {
                                     width: 13px;
-                                    height: 13px;
-                                    colorize: player-button.has-hover ? root.fg-primary : root.fg-secondary;
+                                    height: 34px;
+                                    alignment: center;
+                                    Image {
+                                        source: @image-url("../../assets/icons/disc.svg");
+                                        width: 13px;
+                                        height: 13px;
+                                        colorize: player-button.has-hover ? root.fg-primary : root.fg-secondary;
+                                    }
                                 }
                                 Text {
                                     text: "Player";
@@ -625,10 +630,10 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                         text: "Close lyrics";
                                         active: lc-ta.has-hover;
                                         pressed: lc-ta.pressed;
-                                        anchor-x: lc-btn.absolute-position.x;
-                                        anchor-y: lc-btn.absolute-position.y;
-                                        anchor-width: parent.width;
-                                        anchor-height: parent.height;
+                                        anchor-x: lc-ta.absolute-position.x;
+                                        anchor-y: lc-ta.absolute-position.y;
+                                        anchor-width: lc-ta.width;
+                                        anchor-height: lc-ta.height;
                                     }
                                 }
                                 }
@@ -947,10 +952,10 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             text: State.is-playing ? "Pause (Space)" : "Play (Space)";
                             active: play-ta.has-hover;
                             pressed: play-ta.pressed;
-                            anchor-x: imm-play-btn.absolute-position.x;
-                            anchor-y: imm-play-btn.absolute-position.y;
-                            anchor-width: parent.width;
-                            anchor-height: parent.height;
+                            anchor-x: play-ta.absolute-position.x;
+                            anchor-y: play-ta.absolute-position.y;
+                            anchor-width: play-ta.width;
+                            anchor-height: play-ta.height;
                         }
                     }
                 }

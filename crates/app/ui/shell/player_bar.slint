@@ -68,10 +68,10 @@ export component PlayerBar inherits Rectangle {
                     text: State.is-playing ? "Pause (Space)" : "Play (Space)";
                     active: play-area.has-hover;
                     pressed: play-area.pressed;
-                    anchor-x: play-btn.absolute-position.x;
-                    anchor-y: play-btn.absolute-position.y;
-                    anchor-width: parent.width;
-                    anchor-height: parent.height;
+                    anchor-x: play-area.absolute-position.x;
+                    anchor-y: play-area.absolute-position.y;
+                    anchor-width: play-area.width;
+                    anchor-height: play-area.height;
                 }
             }
             IcBtn {
@@ -149,10 +149,10 @@ export component PlayerBar inherits Rectangle {
                     text: State.repeat-a != "" && State.repeat-b != "" ? "Clear A–B loop" : (State.repeat-a != "" ? "Set A–B loop end (B)" : "Set A–B loop start (A)");
                     active: ab-area.has-hover;
                     pressed: ab-area.pressed;
-                    anchor-x: ab-btn.absolute-position.x;
-                    anchor-y: ab-btn.absolute-position.y;
-                    anchor-width: parent.width;
-                    anchor-height: parent.height;
+                    anchor-x: ab-area.absolute-position.x;
+                    anchor-y: ab-area.absolute-position.y;
+                    anchor-width: ab-area.width;
+                    anchor-height: ab-area.height;
                 }
             }
         }

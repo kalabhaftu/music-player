@@ -366,8 +366,12 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_close_window(move || {
             let mut app = a.borrow_mut();
-            app.flush_pending_persistence();
-            let _ = app.ui.hide();
+            if app.ui.global::<State>().get_mini_player_mode() {
+                app.toggle_mini_player();
+            } else {
+                app.flush_pending_persistence();
+                let _ = app.ui.hide();
+            }
         });
     }
     {
@@ -490,22 +494,15 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         ui.global::<Actions>().on_toggle_sidebar(move || {
             let app = a.borrow();
             let state = app.ui.global::<State>();
-            state.set_sidebar_mode_menu_open(!state.get_sidebar_mode_menu_open());
-        });
-    }
-    {
-        let a = app.clone();
-        ui.global::<Actions>().on_set_navigation_mode(move |mode| {
-            let app = a.borrow();
-            let (collapsed, icon_only, mode) = match mode.as_str() {
-                "Icons" => (false, true, "Icons"),
-                "Hidden" => (true, false, "Hidden"),
-                _ => (false, false, "Expanded"),
+            let (collapsed, icon_only, mode) = if state.get_navigation_collapsed() {
+                (false, false, "Expanded")
+            } else if state.get_navigation_icon_only() {
+                (true, false, "Hidden")
+            } else {
+                (false, true, "Icons")
             };
-            let state = app.ui.global::<State>();
             state.set_navigation_collapsed(collapsed);
             state.set_navigation_icon_only(icon_only);
-            state.set_sidebar_mode_menu_open(false);
             app.settings
                 .set_raw(music_player_core::settings::keys::NAVIGATION_MODE, mode);
             app.settings.set_raw(

@@ -36,7 +36,9 @@ export component TopBar inherits Rectangle {
                 icon-size: 16px;
                 tint: State.navigation-collapsed ? Palette.muted : (State.navigation-icon-only ? State.accent : Palette.muted);
                 rest-background: State.transparent-window || Palette.is-light ? Palette.control : Palette.canvas;
-                tooltip: "Choose sidebar layout";
+                tooltip: State.navigation-collapsed
+                    ? "Show expanded sidebar"
+                    : (State.navigation-icon-only ? "Hide sidebar" : "Show icons only");
                 clicked => { Actions.toggle-sidebar(); }
             }
         }
@@ -232,10 +234,10 @@ export component TopBar inherits Rectangle {
                     text: State.scan-paused ? "Scan paused — click for details" : "Scanning library — click for details";
                     active: scan-area.has-hover;
                     pressed: scan-area.pressed;
-                    anchor-x: scan-btn.absolute-position.x;
-                    anchor-y: scan-btn.absolute-position.y;
-                    anchor-width: parent.width;
-                    anchor-height: parent.height;
+                    anchor-x: scan-area.absolute-position.x;
+                    anchor-y: scan-area.absolute-position.y;
+                    anchor-width: scan-area.width;
+                    anchor-height: scan-area.height;
                 }
             }
         }
