@@ -1964,19 +1964,31 @@ fn writer_ape_roundtrip_preserves_binary_and_id3v1() {
 }
 
 #[test]
-fn writer_ogg_copy_only_and_unsupported_formats() {
+fn writer_ogg_family_refuses_unsupported_formats() {
     let root = temp_dir("writer-ogg-unsupported");
     let editor = TagEditor::new(&root.join("backups"));
 
-    // The OGG family is copy-only: the file bytes stay identical.
-    let ogg = root.join("song.ogg");
-    std::fs::write(&ogg, b"OggS-fake-ogg-payload").unwrap();
     let edit = TagEdit {
-        title: Some("Ogg Title".to_string()),
+        title: Some("Edited Title".to_string()),
         ..Default::default()
     };
-    editor.save(&ogg, &edit).unwrap();
-    assert_eq!(std::fs::read(&ogg).unwrap(), b"OggS-fake-ogg-payload");
+
+    // OGG-family writes are not implemented; fail clearly and preserve the
+    // original bytes instead of claiming a successful copy-only edit.
+    for (name, bytes) in [
+        ("song.ogg", b"OggS-fake-ogg-payload".as_slice()),
+        ("song.oga", b"OggS-fake-oga-payload".as_slice()),
+        ("song.opus", b"OggS-fake-opus-payload".as_slice()),
+    ] {
+        let file = root.join(name);
+        std::fs::write(&file, bytes).unwrap();
+        let err = editor.save(&file, &edit).unwrap_err().to_string();
+        assert!(
+            err.contains("Tag editing is not available"),
+            "{name}: {err}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name} was changed");
+    }
 
     // DFF, TTA and unknown extensions report TagLib's error.
     for (name, bytes) in [
