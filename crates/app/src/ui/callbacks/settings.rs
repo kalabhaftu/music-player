@@ -137,6 +137,21 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             .on_check_updates(move || a.borrow_mut().check_updates_manual());
     }
     {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_open_update_download(move || a.borrow().open_update_download());
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_download_update(move || a.borrow_mut().download_update());
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_install_update(move || a.borrow_mut().install_downloaded_update());
+    }
+    {
         ui.global::<Actions>().on_open_url(move |url| {
             let allowed = [
                 "https://github.com/kalabhaftu/music-player",

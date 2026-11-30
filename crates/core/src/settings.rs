@@ -76,6 +76,10 @@ pub mod keys {
     pub const UPDATE_RELEASE_TAG: &str = "update-release-tag";
     pub const UPDATE_RELEASE_URL: &str = "update-release-url";
     pub const UPDATE_RELEASE_CHANNEL: &str = "update-release-channel";
+    pub const UPDATE_RELEASE_NOTES: &str = "update-release-notes";
+    pub const UPDATE_RELEASE_INSTALLER_URL: &str = "update-release-installer-url";
+    pub const UPDATE_RELEASE_HISTORY: &str = "update-release-history";
+    pub const UPDATE_NOTIFIED_TAG: &str = "update-notified-tag";
 
     pub const ROOT_SCOPE_V2: &str = "selected-music-folders-v2";
     pub const DEFAULT_ACCENT: &str = "#b7ff2d";

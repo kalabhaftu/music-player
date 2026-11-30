@@ -948,6 +948,19 @@ impl App {
             .raw(k::DROP_QUEUE_POSITION)
             .unwrap_or_else(|| "Play next".into())));
         state.set_check_updates(s.bool_or(k::CHECK_UPDATES, true));
+        state.set_update_tag(ss(s.raw(k::UPDATE_RELEASE_TAG).unwrap_or_default()));
+        state.set_update_available(
+            s.raw(k::UPDATE_RELEASE_TAG)
+                .and_then(|tag| updates::ReleaseVersion::parse(&tag))
+                .zip(updates::ReleaseVersion::parse(updates::current_version()))
+                .is_some_and(|(available, installed)| available > installed),
+        );
+        state.set_update_notes(ss(s.raw(k::UPDATE_RELEASE_NOTES).unwrap_or_default()));
+        let cached_installer = s
+            .raw(k::UPDATE_RELEASE_INSTALLER_URL)
+            .filter(|url| updates::is_installer_url(url))
+            .unwrap_or_default();
+        state.set_update_installer_url(ss(cached_installer));
         state.set_minimize_to_tray(s.bool_or(k::MINIMIZE_TO_TRAY, true));
         state.set_navigation_width(s.int_or(k::NAVIGATION_WIDTH, 232) as i32);
         let navigation_mode = s.raw(k::NAVIGATION_MODE).unwrap_or_else(|| {
@@ -1205,6 +1218,26 @@ impl App {
         state.set_ignored_directories(ui_model(ignored).into());
     }
 
+    pub(crate) fn publish_release_history(&self) {
+        use music_player_core::settings::keys as k;
+        let releases = self
+            .settings
+            .raw(k::UPDATE_RELEASE_HISTORY)
+            .and_then(|json| serde_json::from_str::<Vec<updates::Release>>(&json).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .take(8)
+            .map(|release| ReleaseItem {
+                tag: ss(release.tag),
+                prerelease: release.prerelease,
+                url: ss(release.url),
+            })
+            .collect::<Vec<_>>();
+        self.ui
+            .global::<State>()
+            .set_release_history(ui_model(releases).into());
+    }
+
     pub(crate) fn publish_about(&mut self) {
         let stats = self.store.get_library_stats().unwrap_or(LibraryStats {
             total_tracks: 0,
@@ -1280,38 +1313,10 @@ impl App {
                 source: ss("microsoft/windows-rs"),
             },
         ];
-        let mut releases = vec![
-            ReleaseItem {
-                tag: ss("v1.0.4"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.4"),
-            },
-            ReleaseItem {
-                tag: ss("v1.0.3"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.3"),
-            },
-            ReleaseItem {
-                tag: ss("v1.0.2"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.2"),
-            },
-            ReleaseItem {
-                tag: ss("v1.0.1"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.1"),
-            },
-            ReleaseItem {
-                tag: ss("v1.0.0"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.0"),
-            },
-        ];
-        releases.truncate(8);
         let state = self.ui.global::<State>();
         state.set_about_rows(ui_model(rows).into());
         state.set_about_components(ui_model(components).into());
-        state.set_release_history(ui_model(releases).into());
+        self.publish_release_history();
     }
 
     // ---- View data (port of MainWindow.WebUi.Data.cs query layer) -----------
@@ -2591,8 +2596,8 @@ impl App {
                         .get(&path)
                         .map(|(_, attempts)| *attempts)
                         .unwrap_or(1);
-                    self.trim_lyrics_retry_schedule();
-                    self.lyrics_retry_schedule.insert(
+                self.trim_lyrics_retry_schedule();
+                self.lyrics_retry_schedule.insert(
                         path.to_lowercase(),
                         (now + Duration::from_secs(3600), attempts),
                     );
@@ -2612,8 +2617,8 @@ impl App {
                         .get(&path)
                         .map(|(_, attempts)| *attempts)
                         .unwrap_or(1);
-                self.trim_lyrics_retry_schedule();
-                self.lyrics_retry_schedule.insert(
+                    self.trim_lyrics_retry_schedule();
+                    self.lyrics_retry_schedule.insert(
                         path.to_lowercase(),
                         (now + Duration::from_secs(3600), attempts),
                     );

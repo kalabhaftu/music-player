@@ -2857,6 +2857,7 @@ dependencies = [
  "image",
  "music-player-core",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",

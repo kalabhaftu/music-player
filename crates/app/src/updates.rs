@@ -136,17 +136,22 @@ fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
 // Release records and URL validation (GitHubUpdates.cs)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Release {
     pub tag: String,
     pub url: String,
     pub draft: bool,
     pub prerelease: bool,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub installer_url: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct UpdateCheck {
     pub release: Option<Release>,
+    pub releases: Vec<Release>,
     pub etag: Option<String>,
 }
 
@@ -185,7 +190,33 @@ pub fn read_cached_release(tag: Option<&str>, url: Option<&str>) -> Option<Relea
         url: url.to_string(),
         draft: false,
         prerelease: tag.to_ascii_lowercase().contains("-preview."),
+        body: String::new(),
+        installer_url: None,
     })
+}
+
+/// Only the project's x64 Inno Setup package is eligible for an in-app update.
+/// This keeps arbitrary release assets and external URLs out of the installer path.
+pub fn is_installer_url(value: &str) -> bool {
+    let Some((host, path)) = split_https_url(value) else {
+        return false;
+    };
+    if !host.eq_ignore_ascii_case(RELEASES_PAGE_HOST) {
+        return false;
+    }
+    let Some(path) = path.strip_prefix("/kalabhaftu/music-player/releases/download/") else {
+        return false;
+    };
+    let mut parts = path.split('/');
+    let Some(tag) = parts.next() else {
+        return false;
+    };
+    let Some(name) = parts.next() else {
+        return false;
+    };
+    parts.next().is_none()
+        && ReleaseVersion::parse(tag).is_some()
+        && name == "MusicPlayer-Setup-x64.exe"
 }
 
 fn split_https_url(value: &str) -> Option<(&str, &str)> {
@@ -195,7 +226,13 @@ fn split_https_url(value: &str) -> Option<(&str, &str)> {
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
-    let host = authority.split(':').next().unwrap_or(authority);
+    let (host, port) = authority
+        .split_once(':')
+        .map(|(host, port)| (host, Some(port)))
+        .unwrap_or((authority, None));
+    if port.is_some_and(|port| port != "443") {
+        return None;
+    }
     if !host.eq_ignore_ascii_case(RELEASES_PAGE_HOST) {
         return None;
     }
@@ -378,6 +415,34 @@ fn query_string(handle: *mut c_void, info: u32) -> Option<String> {
     Some(text.trim().to_string())
 }
 
+fn query_option_string(handle: *mut c_void, option: u32) -> Option<String> {
+    let mut length = 0u32;
+    unsafe {
+        wh::WinHttpQueryOption(handle, option, std::ptr::null_mut(), &mut length);
+    }
+    if length == 0 || unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER {
+        return None;
+    }
+    let mut buffer = vec![0u8; length as usize];
+    if unsafe {
+        wh::WinHttpQueryOption(
+            handle,
+            option,
+            buffer.as_mut_ptr() as *mut c_void,
+            &mut length,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let units: Vec<u16> = buffer
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .take_while(|unit| *unit != 0)
+        .collect();
+    Some(String::from_utf16_lossy(&units).trim().to_owned())
+}
+
 fn read_body(request: *mut c_void) -> Result<Vec<u8>, UpdateError> {
     let mut body = Vec::new();
     let deadline = Instant::now() + REQUEST_TIMEOUT;
@@ -398,13 +463,14 @@ fn read_body(request: *mut c_void) -> Result<Vec<u8>, UpdateError> {
         if available == 0 {
             break;
         }
-        let mut chunk = vec![0u8; available as usize];
+        let mut chunk = vec![0u8; available.min(64 * 1024) as usize];
+        let requested = chunk.len() as u32;
         let mut read = 0u32;
         if unsafe {
             wh::WinHttpReadData(
                 request,
                 chunk.as_mut_ptr() as *mut c_void,
-                available,
+                requested,
                 &mut read,
             )
         } == 0
@@ -417,18 +483,32 @@ fn read_body(request: *mut c_void) -> Result<Vec<u8>, UpdateError> {
         if read == 0 {
             break;
         }
+        if body.len().saturating_add(read as usize) > 8 * 1024 * 1024 {
+            return Err(UpdateError::new(
+                UpdateErrorKind::InvalidData,
+                "GitHub release metadata exceeded the supported size.",
+            ));
+        }
         body.extend_from_slice(&chunk[..read as usize]);
     }
     Ok(body)
 }
 
-fn get(
+struct OpenResponse {
+    _connect: Handle,
+    request: Handle,
+    status: u32,
+    etag: Option<String>,
+    final_url: Option<String>,
+}
+
+fn open_response(
     session: &Handle,
     host: &str,
     path: &str,
     headers: &str,
     follow_redirects: bool,
-) -> Result<Response, UpdateError> {
+) -> Result<OpenResponse, UpdateError> {
     let host = wide(host);
     let connect = Handle(unsafe { wh::WinHttpConnect(session.0, host.as_ptr(), 443, 0) });
     if connect.0.is_null() {
@@ -496,15 +576,271 @@ fn get(
     .unwrap_or(0);
     let etag = query_string(request.0, wh::WINHTTP_QUERY_ETAG).filter(|value| is_entity_tag(value));
     let final_url = follow_redirects
-        .then(|| query_string(request.0, wh::WINHTTP_OPTION_URL))
+        .then(|| query_option_string(request.0, wh::WINHTTP_OPTION_URL))
         .flatten();
-    let body = read_body(request.0)?;
-    Ok(Response {
+    Ok(OpenResponse {
+        _connect: connect,
+        request,
         status,
         etag,
-        body,
         final_url,
     })
+}
+
+fn get(
+    session: &Handle,
+    host: &str,
+    path: &str,
+    headers: &str,
+    follow_redirects: bool,
+) -> Result<Response, UpdateError> {
+    let response = open_response(session, host, path, headers, follow_redirects)?;
+    let body = read_body(response.request.0)?;
+    Ok(Response {
+        status: response.status,
+        etag: response.etag,
+        body,
+        final_url: response.final_url,
+    })
+}
+
+fn trusted_asset_redirect(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("https://") else {
+        return false;
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let (host, port) = authority
+        .split_once(':')
+        .map(|(host, port)| (host, Some(port)))
+        .unwrap_or((authority, None));
+    if port.is_some_and(|port| port != "443") {
+        return false;
+    }
+    host.eq_ignore_ascii_case("github.com")
+        || host.eq_ignore_ascii_case("release-assets.githubusercontent.com")
+        || host.eq_ignore_ascii_case("objects.githubusercontent.com")
+        || host
+            .to_ascii_lowercase()
+            .ends_with(".githubusercontent.com")
+}
+
+/// Stream the GitHub release installer to a temporary file. The release URL
+/// is restricted to this repository's x64 setup asset and the
+/// final redirect must remain on GitHub's release asset hosts.
+pub fn download_installer(
+    url: &str,
+    destination: &std::path::Path,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), UpdateError> {
+    use std::io::Write;
+
+    if !is_installer_url(url) {
+        return Err(UpdateError::new(
+            UpdateErrorKind::InvalidData,
+            "The release does not contain a valid Music Player installer URL.",
+        ));
+    }
+    let (host, path) = split_https_url(url).ok_or_else(|| {
+        UpdateError::new(
+            UpdateErrorKind::InvalidData,
+            "Invalid installer download URL.",
+        )
+    })?;
+    let session = open_session()?;
+    let download_timeout = Duration::from_secs(60).as_millis() as i32;
+    unsafe {
+        wh::WinHttpSetTimeouts(
+            session.0,
+            download_timeout,
+            download_timeout,
+            download_timeout,
+            download_timeout,
+        );
+    }
+    let response = open_response(&session, host, path, "", true)?;
+    if !(200..300).contains(&response.status) {
+        return Err(UpdateError::new(
+            UpdateErrorKind::Network,
+            format!(
+                "GitHub returned HTTP {} for the installer download",
+                response.status
+            ),
+        ));
+    }
+    if !response
+        .final_url
+        .as_deref()
+        .is_some_and(trusted_asset_redirect)
+    {
+        return Err(UpdateError::new(
+            UpdateErrorKind::InvalidData,
+            "The installer download redirected outside GitHub's release asset service.",
+        ));
+    }
+
+    const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
+    let total = query_string(response.request.0, wh::WINHTTP_QUERY_CONTENT_LENGTH)
+        .and_then(|length| length.parse::<u64>().ok());
+    if total.is_some_and(|length| length == 0 || length > MAX_INSTALLER_BYTES) {
+        return Err(UpdateError::new(
+            UpdateErrorKind::InvalidData,
+            "The installer size is invalid or exceeds 512 MiB.",
+        ));
+    }
+
+    let parent = destination.parent().ok_or_else(|| {
+        UpdateError::new(
+            UpdateErrorKind::InvalidData,
+            "Invalid installer destination.",
+        )
+    })?;
+    std::fs::create_dir_all(parent).map_err(|error| {
+        UpdateError::new(
+            UpdateErrorKind::Network,
+            format!("Could not create the update download folder: {error}"),
+        )
+    })?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temporary = destination.with_file_name(format!(
+        ".MusicPlayer-Setup-{}-{nonce}.partial",
+        std::process::id()
+    ));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| {
+            UpdateError::new(
+                UpdateErrorKind::Network,
+                format!("Could not prepare the installer file: {error}"),
+            )
+        })?;
+
+    let result = (|| {
+        let mut downloaded = 0u64;
+        let mut last_reported = 0u64;
+        let mut buffer = vec![0u8; 64 * 1024];
+        let deadline = Instant::now() + Duration::from_secs(30 * 60);
+        loop {
+            if Instant::now() > deadline {
+                return Err(UpdateError::new(
+                    UpdateErrorKind::Timeout,
+                    "The installer download timed out.",
+                ));
+            }
+            let mut available = 0u32;
+            if unsafe { wh::WinHttpQueryDataAvailable(response.request.0, &mut available) } == 0 {
+                return Err(http_error(
+                    UpdateErrorKind::Network,
+                    "Checking installer download",
+                ));
+            }
+            if available == 0 {
+                break;
+            }
+            let requested = available.min(buffer.len() as u32);
+            let mut read = 0u32;
+            if unsafe {
+                wh::WinHttpReadData(
+                    response.request.0,
+                    buffer.as_mut_ptr() as *mut c_void,
+                    requested,
+                    &mut read,
+                )
+            } == 0
+            {
+                return Err(http_error(
+                    UpdateErrorKind::Network,
+                    "Reading installer download",
+                ));
+            }
+            if read == 0 {
+                break;
+            }
+            downloaded = downloaded.saturating_add(read as u64);
+            if downloaded > MAX_INSTALLER_BYTES || total.is_some_and(|length| downloaded > length) {
+                return Err(UpdateError::new(
+                    UpdateErrorKind::InvalidData,
+                    "The installer download exceeded its declared size.",
+                ));
+            }
+            file.write_all(&buffer[..read as usize]).map_err(|error| {
+                UpdateError::new(
+                    UpdateErrorKind::Network,
+                    format!("Could not save the installer download: {error}"),
+                )
+            })?;
+            if downloaded.saturating_sub(last_reported) >= 512 * 1024 {
+                progress(downloaded, total);
+                last_reported = downloaded;
+            }
+        }
+        if downloaded < 1024 || total.is_some_and(|length| downloaded != length) {
+            return Err(UpdateError::new(
+                UpdateErrorKind::InvalidData,
+                "The installer download was incomplete.",
+            ));
+        }
+        file.flush().map_err(|error| {
+            UpdateError::new(
+                UpdateErrorKind::Network,
+                format!("Could not finish saving the installer: {error}"),
+            )
+        })?;
+        file.sync_all().map_err(|error| {
+            UpdateError::new(
+                UpdateErrorKind::Network,
+                format!("Could not finish saving the installer: {error}"),
+            )
+        })?;
+        Ok(downloaded)
+    })();
+    drop(file);
+
+    let downloaded = match result {
+        Ok(downloaded) => downloaded,
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error);
+        }
+    };
+    let mut header = [0u8; 2];
+    let is_pe_executable = std::fs::File::open(&temporary)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut header))
+        .is_ok()
+        && header == *b"MZ";
+    if !is_pe_executable {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(UpdateError::new(
+            UpdateErrorKind::InvalidData,
+            "The downloaded file is not a Windows installer executable.",
+        ));
+    }
+    if destination.exists() {
+        std::fs::remove_file(destination).map_err(|error| {
+            let _ = std::fs::remove_file(&temporary);
+            UpdateError::new(
+                UpdateErrorKind::Network,
+                format!("Could not replace the previous installer: {error}"),
+            )
+        })?;
+    }
+    std::fs::rename(&temporary, destination).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        UpdateError::new(
+            UpdateErrorKind::Network,
+            format!("Could not finish saving the installer: {error}"),
+        )
+    })?;
+    progress(downloaded, total);
+    Ok(())
 }
 
 fn parse_releases(body: &[u8]) -> Result<Vec<Release>, UpdateError> {
@@ -532,8 +868,39 @@ fn parse_releases(body: &[u8]) -> Result<Vec<Release>, UpdateError> {
                 .get("prerelease")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            body: value
+                .get("body")
+                .and_then(Value::as_str)
+                .map(sanitize_release_notes)
+                .unwrap_or_default(),
+            installer_url: value
+                .get("assets")
+                .and_then(Value::as_array)
+                .and_then(|assets| {
+                    assets.iter().find_map(|asset| {
+                        let name = asset.get("name").and_then(Value::as_str)?;
+                        if name != "MusicPlayer-Setup-x64.exe" {
+                            return None;
+                        }
+                        asset
+                            .get("browser_download_url")
+                            .and_then(Value::as_str)
+                            .filter(|url| is_installer_url(url))
+                            .map(str::to_owned)
+                    })
+                }),
         })
         .collect())
+}
+
+fn sanitize_release_notes(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\r' | '\t'))
+        .take(32_000)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 fn select_latest(releases: &[Release], include_prerelease: bool) -> Option<Release> {
@@ -590,11 +957,16 @@ fn stable_release_from_redirect(session: &Handle) -> Result<Option<Release>, Upd
     if !is_release_page(&url) {
         return Ok(None);
     }
+    let installer_url = format!(
+        "{REPOSITORY_URL}/releases/download/{tag}/MusicPlayer-Setup-x64.exe"
+    );
     Ok(Some(Release {
         tag,
         url,
         draft: false,
         prerelease: false,
+        body: String::new(),
+        installer_url: is_installer_url(&installer_url).then_some(installer_url),
     }))
 }
 
@@ -644,12 +1016,14 @@ pub fn get_latest(
         false,
     )?;
     if response.status == 304 {
+        let release = if cached_eligible {
+            cached_release.cloned()
+        } else {
+            None
+        };
         return Ok(UpdateCheck {
-            release: if cached_eligible {
-                cached_release.cloned()
-            } else {
-                None
-            },
+            releases: release.iter().cloned().collect(),
+            release,
             etag: response.etag.or_else(|| etag.map(str::to_string)),
         });
     }
@@ -658,8 +1032,10 @@ pub fn get_latest(
     // `releases/latest` page is a narrow fallback: the final redirect must
     // identify this repository and a tagged stable release.
     if response.is_rate_limited() && !include_prerelease {
+        let release = stable_release_from_redirect(&session)?;
         return Ok(UpdateCheck {
-            release: stable_release_from_redirect(&session)?,
+            releases: release.iter().cloned().collect(),
+            release,
             etag: None,
         });
     }
@@ -679,9 +1055,17 @@ pub fn get_latest(
         ));
     }
 
-    let releases = parse_releases(&response.body)?;
+    let mut releases = parse_releases(&response.body)?;
+    releases.retain(|release| is_eligible(Some(release), include_prerelease));
+    releases.sort_by(|left, right| {
+        let left = ReleaseVersion::parse(&left.tag).unwrap_or_default();
+        let right = ReleaseVersion::parse(&right.tag).unwrap_or_default();
+        right.cmp(&left)
+    });
+    releases.dedup_by(|left, right| left.tag.eq_ignore_ascii_case(&right.tag));
     Ok(UpdateCheck {
         release: select_latest(&releases, include_prerelease),
+        releases,
         etag: response.etag,
     })
 }

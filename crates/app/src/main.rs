@@ -119,6 +119,11 @@ pub(crate) struct UpdateOutcome {
     result: std::result::Result<updates::UpdateCheck, updates::UpdateError>,
 }
 
+pub(crate) enum UpdateDownloadEvent {
+    Progress(u64, Option<u64>),
+    Completed(Result<PathBuf, String>),
+}
+
 thread_local! {
     static APP_INSTANCE: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) };
 }
@@ -249,6 +254,9 @@ pub(crate) struct App {
     pub(crate) pending_session_resume: Option<(Track, u64)>,
     pub(crate) search_debounce: Option<(Instant, String)>,
     pub(crate) update_rx: Option<Receiver<UpdateOutcome>>,
+    pub(crate) update_download_rx: Option<Receiver<UpdateDownloadEvent>>,
+    pub(crate) update_downloaded_path: Option<PathBuf>,
+    pub(crate) update_check_manual: bool,
     pub(crate) artwork_repair_rx: Option<Receiver<usize>>,
     pub(crate) unmuted_volume: Option<u32>,
     pub(crate) scan_outcome_time: Option<Instant>,
@@ -425,6 +433,9 @@ impl App {
             pending_session_resume: None,
             search_debounce: None,
             update_rx: None,
+            update_download_rx: None,
+            update_downloaded_path: None,
+            update_check_manual: false,
             artwork_repair_rx: None,
             unmuted_volume: None,
             scan_outcome_time: None,

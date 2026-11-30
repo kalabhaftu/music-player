@@ -31,10 +31,12 @@ export component ModalHost inherits Rectangle {
         || State.modal == "duplicate-locations"
         || State.modal == "add-to-playlist"
         || State.modal == "smart-playlist"
-        || State.modal == "help";
+        || State.modal == "help"
+        || State.modal == "update";
 
     in property <length> modal-width:
         State.modal == "smart-playlist" ? min(700px, root.width - 36px) :
+        State.modal == "update" ? min(720px, root.width - 36px) :
         State.modal == "edit-lyrics" ? min(680px, root.width - 36px) :
         State.modal == "details" ? min(660px, root.width - 36px) :
         State.modal == "help" ? min(620px, root.width - 36px) :
@@ -45,6 +47,7 @@ export component ModalHost inherits Rectangle {
 
     in property <length> scrollable-height:
         State.modal == "smart-playlist" ? min(490px, root.height - 48px) :
+        State.modal == "update" ? min(600px, root.height - 48px) :
         State.modal == "edit-lyrics" ? min(580px, root.height - 48px) :
         State.modal == "help" ? min(560px, root.height - 48px) :
         State.modal == "find-lyrics" ? min(520px, root.height - 48px) :

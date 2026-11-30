@@ -4,6 +4,7 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- **Update delivery:** Surface manual check results, load release history and changelog text from GitHub, notify Windows users through the native tray notification channel, and let users download the published x64 installer in-app or in their browser before choosing to install.
 - **Resource lifetime limits:** Reclaim LibVLC callback state when players close, bound session metadata and artwork work queues, and shut down the tray thread safely when the app closes during startup.
 - **ReplayGain and gapless playback:** Added Off, Track, and Album loudness modes backed by LibVLC ReplayGain tags, plus a separate gapless setting that prepares the next audio track ahead of the handoff when crossfade is off.
 - **Library backup and restore:** Export and restore one SQLite snapshot containing playlists, settings, ratings, play counts, listening history, and the saved queue; music files stay in their existing folders and restore requires confirmation.

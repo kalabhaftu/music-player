@@ -1246,7 +1246,7 @@ export component SettingsView inherits Rectangle {
                             HorizontalLayout {
                                 padding-left: row-version.is-match ? 12px : 0px;
                                 padding-right: row-version.is-match ? 8px : 0px;
-                                SettingRow { label: "Latest release"; description: State.update-tag == "" ? "Check GitHub for the latest published version." : "GitHub release \{State.update-tag} · updates are never installed automatically."; highlighted: row-version.is-match; horizontal-stretch: 1; }
+                                SettingRow { label: "Latest release"; description: State.update-tag == "" ? "Check GitHub for the latest published version." : State.update-available ? "Music Player \{State.update-tag} is available. Review its notes and choose how to install." : "You are up to date."; highlighted: row-version.is-match; horizontal-stretch: 1; }
                                 VerticalLayout {
                                     alignment: center;
                                     ActionBtn { label: State.update-tag == "" ? "Release history" : "View release"; clicked => { Actions.open-release(); } }
@@ -1256,7 +1256,7 @@ export component SettingsView inherits Rectangle {
                         Rectangle { height: 1px; background: Palette.border; }
                         row-updates := SettingSwitchRow {
                             label: "Check for updates automatically";
-                            description: "Checks GitHub release metadata every six hours; installs are always manual.";
+                            description: "Checks GitHub every six hours and notifies you when a newer release is available. Installing always requires your confirmation.";
                             keywords: "github release update version";
                             search-query: root.search-query;
                             checked: State.check-updates;

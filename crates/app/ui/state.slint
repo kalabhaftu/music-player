@@ -365,7 +365,13 @@ export global State {
     in property <int> rate-value: 0;
     in property <string> duplicate-locations-text: "";
     in property <string> update-tag: "";
+    in property <bool> update-available: false;
     in property <bool> update-checking: false;
+    in property <string> update-notes: "";
+    in property <string> update-installer-url: "";
+    in property <string> update-download-status: "";
+    in property <bool> update-downloading: false;
+    in property <bool> update-downloaded: false;
 
     // ---- Toast ----
     in property <string> notice-message: "";
@@ -553,6 +559,9 @@ export global Actions {
     callback rate-track(int);
     callback open-file-location-at(string);
     callback open-release();
+    callback open-update-download();
+    callback download-update();
+    callback install-update();
     callback tags-field-changed(int, string);
     callback tags-custom-key-changed(int, string);
     callback tags-custom-value-changed(int, string);

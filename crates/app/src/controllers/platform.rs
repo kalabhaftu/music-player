@@ -765,6 +765,7 @@ impl App {
         self.poll_lyrics_search();
         self.poll_lyrics_retries();
         self.poll_update_check();
+        self.poll_update_download();
         self.poll_artwork_repair();
         self.poll_artwork_images();
         self.poll_duplicate_load();
@@ -870,7 +871,8 @@ impl App {
         }
         for command in commands {
             match command {
-                os::MediaCommand::Open => {
+                os::MediaCommand::Open | os::MediaCommand::UpdateAvailable => {
+                    let update_available = command == os::MediaCommand::UpdateAvailable;
                     if self.ui.global::<State>().get_mini_player_mode() {
                         self.toggle_mini_player();
                     }
@@ -879,6 +881,9 @@ impl App {
                         if let RawWindowHandle::Win32(win32) = handle.as_raw() {
                             os::restore_window(win32.hwnd.get());
                         }
+                    }
+                    if update_available {
+                        self.open_modal("update");
                     }
                 }
                 os::MediaCommand::Previous => {
@@ -1122,7 +1127,11 @@ impl App {
         if !force && !self.settings.bool_or(k::CHECK_UPDATES, true) {
             return;
         }
-        if self.update_rx.is_some() || (!force && !self.update_check_due()) {
+        if self.update_rx.is_some() {
+            self.update_check_manual |= force;
+            return;
+        }
+        if !force && !self.update_check_due() {
             return;
         }
         let Some(version) = updates::ReleaseVersion::parse(updates::current_version()) else {
@@ -1142,6 +1151,17 @@ impl App {
                 self.settings.raw(k::UPDATE_RELEASE_TAG).as_deref(),
                 self.settings.raw(k::UPDATE_RELEASE_URL).as_deref(),
             )
+            .map(|mut release| {
+                release.body = self
+                    .settings
+                    .raw(k::UPDATE_RELEASE_NOTES)
+                    .unwrap_or_default();
+                release.installer_url = self
+                    .settings
+                    .raw(k::UPDATE_RELEASE_INSTALLER_URL)
+                    .filter(|url| updates::is_installer_url(url));
+                release
+            })
         } else {
             None
         };
@@ -1153,6 +1173,7 @@ impl App {
         let cached_for_request = cached.clone();
         let (sender, receiver) = mpsc::channel();
         self.update_rx = Some(receiver);
+        self.update_check_manual = force;
         self.ui.global::<State>().set_update_checking(true);
         std::thread::spawn(move || {
             let result = updates::get_latest(
@@ -1197,10 +1218,12 @@ impl App {
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.ui.global::<State>().set_update_checking(false);
+                self.update_check_manual = false;
                 return;
             }
         };
         self.ui.global::<State>().set_update_checking(false);
+        let manual = std::mem::take(&mut self.update_check_manual);
         use music_player_core::settings::keys as k;
         match outcome.result {
             Ok(check) => {
@@ -1211,13 +1234,12 @@ impl App {
                 self.settings.set_raw(k::LAST_UPDATE_CHECK, &timestamp);
                 self.settings
                     .set_raw(k::UPDATE_ETAG, check.etag.as_deref().unwrap_or(""));
-                let tag = check
-                    .release
+                let latest = check.release.clone();
+                let tag = latest
                     .as_ref()
                     .map(|release| release.tag.clone())
                     .unwrap_or_default();
-                let url = check
-                    .release
+                let url = latest
                     .as_ref()
                     .map(|release| release.url.clone())
                     .unwrap_or_default();
@@ -1225,7 +1247,110 @@ impl App {
                 self.settings.set_raw(k::UPDATE_RELEASE_URL, &url);
                 self.settings
                     .set_raw(k::UPDATE_RELEASE_CHANNEL, &outcome.channel);
-                self.ui.global::<State>().set_update_tag(ss(tag));
+                self.settings.set_raw(
+                    k::UPDATE_RELEASE_NOTES,
+                    latest
+                        .as_ref()
+                        .map(|release| release.body.as_str())
+                        .unwrap_or_default(),
+                );
+                self.settings.set_raw(
+                    k::UPDATE_RELEASE_INSTALLER_URL,
+                    latest
+                        .as_ref()
+                        .and_then(|release| release.installer_url.as_deref())
+                        .unwrap_or_default(),
+                );
+                if !check.releases.is_empty() {
+                    let mut history = check.releases.clone();
+                    if let Some(cached_history) = self
+                        .settings
+                        .raw(k::UPDATE_RELEASE_HISTORY)
+                        .and_then(|json| serde_json::from_str::<Vec<updates::Release>>(&json).ok())
+                    {
+                        for cached in cached_history {
+                            if !history
+                                .iter()
+                                .any(|release| release.tag.eq_ignore_ascii_case(&cached.tag))
+                            {
+                                history.push(cached);
+                            }
+                        }
+                    }
+                    history.sort_by(|left, right| {
+                        let left = updates::ReleaseVersion::parse(&left.tag).unwrap_or_default();
+                        let right = updates::ReleaseVersion::parse(&right.tag).unwrap_or_default();
+                        right.cmp(&left)
+                    });
+                    history.truncate(10);
+                    if let Ok(history) = serde_json::to_string(&history) {
+                        self.settings.set_raw(k::UPDATE_RELEASE_HISTORY, &history);
+                    }
+                }
+                self.publish_release_history();
+                let state = self.ui.global::<State>();
+                state.set_update_tag(ss(tag.clone()));
+                state.set_update_notes(ss(latest
+                    .as_ref()
+                    .map(|release| release.body.as_str())
+                    .unwrap_or_default()));
+                state.set_update_installer_url(ss(latest
+                    .as_ref()
+                    .and_then(|release| release.installer_url.as_deref())
+                    .unwrap_or_default()));
+                state.set_update_download_status(ss(""));
+                state.set_update_downloading(false);
+                state.set_update_downloaded(false);
+                self.update_downloaded_path = None;
+
+                let installed = updates::ReleaseVersion::parse(updates::current_version());
+                let is_newer = latest
+                    .as_ref()
+                    .and_then(|release| updates::ReleaseVersion::parse(&release.tag))
+                    .zip(installed)
+                    .is_some_and(|(available, installed)| available > installed);
+                state.set_update_available(is_newer);
+                if is_newer {
+                    if manual {
+                        self.settings.set_raw(k::UPDATE_NOTIFIED_TAG, &tag);
+                        self.open_modal("update");
+                    } else {
+                        let previously_notified =
+                            self.settings.raw(k::UPDATE_NOTIFIED_TAG).as_deref()
+                                == Some(tag.as_str());
+                        if !previously_notified {
+                            let title = format!("Music Player {tag} is available");
+                            let message = "Select this notification to review changes and install.";
+                            let notified = self.os.as_ref().is_some_and(|os| {
+                                os.notify(os::TrayNotification {
+                                    title: title.clone(),
+                                    message: message.to_owned(),
+                                })
+                            });
+                            if !notified {
+                                self.show_notice(
+                                    format!("{title}. Open Settings → About to review it."),
+                                    NoticeSeverity::Informational,
+                                );
+                            }
+                            self.settings.set_raw(k::UPDATE_NOTIFIED_TAG, &tag);
+                        }
+                    }
+                } else if manual {
+                    match latest {
+                        Some(_) => self.show_notice(
+                            format!(
+                                "Music Player is up to date ({}).",
+                                updates::current_version()
+                            ),
+                            NoticeSeverity::Informational,
+                        ),
+                        None => self.show_notice(
+                            "No published release was returned by GitHub.",
+                            NoticeSeverity::Warning,
+                        ),
+                    }
+                }
             }
             Err(error) => {
                 let reason = match error.kind {
@@ -1239,6 +1364,173 @@ impl App {
                     }
                 };
                 LocalAppLog::shared().warning("updates", &format!("{reason} {}", error.message));
+                if manual {
+                    self.show_notice(
+                        format!("{reason} Try again when you are online."),
+                        NoticeSeverity::Warning,
+                    );
+                }
+            }
+        }
+    }
+
+    pub(crate) fn open_update_download(&self) {
+        let url = self
+            .ui
+            .global::<State>()
+            .get_update_installer_url()
+            .to_string();
+        if updates::is_installer_url(&url) {
+            native_io::open_url(&url);
+        }
+    }
+
+    pub(crate) fn download_update(&mut self) {
+        if self.update_download_rx.is_some() {
+            return;
+        }
+        let state = self.ui.global::<State>();
+        let url = state.get_update_installer_url().to_string();
+        let tag = state.get_update_tag().to_string();
+        if !updates::is_installer_url(&url) || updates::ReleaseVersion::parse(&tag).is_none() {
+            state
+                .set_update_download_status(ss("The installer is not available for this release."));
+            return;
+        }
+        let safe_tag: String = tag
+            .chars()
+            .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-'))
+            .collect();
+        let Some(base_dirs) = directories::BaseDirs::new() else {
+            state.set_update_download_status(ss("Could not locate the local update folder."));
+            return;
+        };
+        let destination = base_dirs
+            .data_local_dir()
+            .join("MusicPlayer")
+            .join("Updates")
+            .join(safe_tag)
+            .join("MusicPlayer-Setup-x64.exe");
+        let (sender, receiver) = mpsc::channel();
+        self.update_download_rx = Some(receiver);
+        self.update_downloaded_path = None;
+        state.set_update_downloading(true);
+        state.set_update_downloaded(false);
+        state.set_update_download_status(ss("Starting download…"));
+        std::thread::Builder::new()
+            .name("music-player-update-download".into())
+            .spawn(move || {
+                let progress_tx = sender.clone();
+                let result = updates::download_installer(&url, &destination, move |done, total| {
+                    let _ = progress_tx.send(UpdateDownloadEvent::Progress(done, total));
+                })
+                .map(|()| destination)
+                .map_err(|error| error.message);
+                let _ = sender.send(UpdateDownloadEvent::Completed(result));
+            })
+            .ok();
+    }
+
+    pub(crate) fn poll_update_download(&mut self) {
+        let Some(receiver) = self.update_download_rx.take() else {
+            return;
+        };
+        loop {
+            match receiver.try_recv() {
+                Ok(UpdateDownloadEvent::Progress(done, total)) => {
+                    let message = total
+                        .filter(|total| *total > 0)
+                        .map(|total| {
+                            format!(
+                                "Downloading update… {:.0}%",
+                                done as f64 * 100.0 / total as f64
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            format!("Downloaded {:.1} MiB…", done as f64 / 1_048_576.0)
+                        });
+                    self.ui
+                        .global::<State>()
+                        .set_update_download_status(ss(message));
+                }
+                Ok(UpdateDownloadEvent::Completed(result)) => {
+                    let state = self.ui.global::<State>();
+                    state.set_update_downloading(false);
+                    match result {
+                        Ok(path) => {
+                            self.update_downloaded_path = Some(path);
+                            state.set_update_downloaded(true);
+                            state.set_update_download_status(ss(
+                                "Download complete. Choose Install update to continue.",
+                            ));
+                        }
+                        Err(error) => {
+                            state.set_update_downloaded(false);
+                            state.set_update_download_status(ss(format!(
+                                "Download failed: {error}"
+                            )));
+                            self.show_notice(
+                                "The update download failed. Check your connection and try again.",
+                                NoticeSeverity::Warning,
+                            );
+                        }
+                    }
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.update_download_rx = Some(receiver);
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.ui.global::<State>().set_update_downloading(false);
+                    self.ui.global::<State>().set_update_download_status(ss(
+                        "The update download stopped unexpectedly. Please try again.",
+                    ));
+                    return;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn install_downloaded_update(&mut self) {
+        let Some(path) = self.update_downloaded_path.as_ref() else {
+            return;
+        };
+        let Some(base_dirs) = directories::BaseDirs::new() else {
+            return;
+        };
+        let update_root = base_dirs
+            .data_local_dir()
+            .join("MusicPlayer")
+            .join("Updates");
+        if !path.starts_with(&update_root)
+            || path.file_name().and_then(|name| name.to_str()) != Some("MusicPlayer-Setup-x64.exe")
+            || !path.is_file()
+        {
+            self.show_notice(
+                "The downloaded installer could not be verified.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
+        match std::process::Command::new(path).spawn() {
+            Ok(_) => {
+                self.allow_quit = true;
+                self.close_video_window(false);
+                self.flush_pending_persistence();
+                let _ = self.ui.hide();
+                let _ = slint::quit_event_loop();
+            }
+            Err(error) => {
+                self.ui
+                    .global::<State>()
+                    .set_update_download_status(ss(format!(
+                        "Could not start the installer: {error}"
+                    )));
+                self.show_notice(
+                    "Could not start the update installer.",
+                    NoticeSeverity::Warning,
+                );
             }
         }
     }
