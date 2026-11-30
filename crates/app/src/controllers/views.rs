@@ -2436,7 +2436,17 @@ impl App {
         self.lyrics_session_style = Some(style.to_string());
         let state = self.ui.global::<State>();
         state.set_lyrics_session_style(ss(style));
-        if self.engine.is_playing() {
+        let needs_word_timing = style == "Word by word"
+            && !self
+                .lyrics_doc
+                .as_ref()
+                .is_some_and(|document| document.has_word_timing());
+        if needs_word_timing {
+            if let Some(track) = self.current.clone() {
+                self.load_lyrics(&track);
+            }
+            self.prefetch_upcoming_tracks();
+        } else if self.engine.is_playing() {
             let position = self.engine.position_ms();
             self.update_lyrics_position(position);
         }
@@ -2598,14 +2608,19 @@ impl App {
         let track = track.clone();
         let path = track.path.clone();
         let profile = profile.to_string();
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
         let (tx, rx) = std::sync::mpsc::channel();
         self.auto_lyrics_rx = Some(rx);
         self.lyrics_in_flight.insert(track.path.to_lowercase());
         self.ui.global::<State>().set_lyrics_searching(true);
         std::thread::spawn(move || {
             let mut client = music_player_core::lyrics::LrclibSearchClient::new();
-            let result =
-                music_player_core::lyrics::providers::search(&mut client, &track, &profile);
+            let result = music_player_core::lyrics::providers::search_with_timing_preference(
+                &mut client,
+                &track,
+                &profile,
+                prefer_word_timing,
+            );
             let completed_path = path.clone();
             let _ = tx.send((path, generation, forced, result));
             let _ = slint::invoke_from_event_loop(move || {
@@ -2730,6 +2745,13 @@ impl App {
         // A provider selected from the lyrics menu is a session override. Keep
         // local lyrics visible as a fallback while that provider is queried,
         // then let the selected result replace them when available.
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
+        let has_word_timing = self
+            .lyrics_doc
+            .as_ref()
+            .is_some_and(|document| document.has_word_timing());
+        let needs_word_timing_upgrade = prefer_word_timing && self.lyrics_timed && !has_word_timing;
+
         if self.lyrics_session_provider.is_some() {
             let now = Instant::now();
             if let Some((cached_at, cached_match, _)) = self.lyrics_cache.get(&track.path).cloned()
@@ -2739,7 +2761,14 @@ impl App {
                 } else {
                     Duration::from_secs(5 * 60)
                 };
-                if now.duration_since(cached_at) < ttl {
+                let cached_has_word_timing = cached_match.as_ref().is_some_and(|matched| {
+                    music_player_core::lyrics::providers::has_word_timing(&matched.raw)
+                });
+                let cached_needs_word_timing = prefer_word_timing
+                    && cached_match
+                        .as_ref()
+                        .is_some_and(|matched| matched.timed && !cached_has_word_timing);
+                if now.duration_since(cached_at) < ttl && !cached_needs_word_timing {
                     drop(state);
                     if let Some(matched) = cached_match {
                         self.apply_online_lyrics_match(&matched, &track.path, false);
@@ -2763,7 +2792,7 @@ impl App {
 
         // Preserve explicitly chosen lyrics (including an explicit removal).
         // Timed local or cached lyrics also avoid an unnecessary online lookup.
-        if pinned || self.lyrics_timed {
+        if pinned || (self.lyrics_timed && !needs_word_timing_upgrade) {
             state.set_lyrics_searching(false);
             return;
         }
@@ -2785,7 +2814,14 @@ impl App {
             } else {
                 std::time::Duration::from_secs(5 * 60)
             };
-            if now.duration_since(cached_at) < duration {
+            let cached_has_word_timing = cached_match.as_ref().is_some_and(|matched| {
+                music_player_core::lyrics::providers::has_word_timing(&matched.raw)
+            });
+            let cached_needs_word_timing = prefer_word_timing
+                && cached_match
+                    .as_ref()
+                    .is_some_and(|matched| matched.timed && !cached_has_word_timing);
+            if now.duration_since(cached_at) < duration && !cached_needs_word_timing {
                 if let Some(matched) = cached_match {
                     if !has_local_lyrics || matched.timed {
                         self.apply_online_lyrics_match(&matched, &track.path, !already_persisted);
@@ -2818,12 +2854,17 @@ impl App {
         self.auto_lyrics_rx = Some(rx);
 
         let profile = self.active_lyrics_provider();
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
         let generation = self.lyrics_request_generation;
         let forced = self.lyrics_session_provider.is_some();
         std::thread::spawn(move || {
             let mut client = music_player_core::lyrics::LrclibSearchClient::new();
-            let result =
-                music_player_core::lyrics::providers::search(&mut client, &track, &profile);
+            let result = music_player_core::lyrics::providers::search_with_timing_preference(
+                &mut client,
+                &track,
+                &profile,
+                prefer_word_timing,
+            );
             let completed_path = track_path.clone();
             let _ = tx.send((track_path, generation, forced, result));
             let _ = slint::invoke_from_event_loop(move || {

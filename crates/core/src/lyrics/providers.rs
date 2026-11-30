@@ -320,6 +320,34 @@ fn document_result(mut doc: LyricsDocument) -> Option<String> {
     serialize_document(&doc)
 }
 
+/// Returns whether synchronized lyrics include per-word or per-syllable times.
+pub fn has_word_timing(raw: &str) -> bool {
+    parse_lyrics(raw).has_word_timing()
+}
+
+fn prefer_word_timed_fallback(
+    client: &mut LrclibSearchClient,
+    track: &Track,
+    excluded: &[&str],
+    primary: Option<LyricsMatch>,
+) -> Result<Option<LyricsMatch>, String> {
+    if primary
+        .as_ref()
+        .is_some_and(|matched| has_word_timing(&matched.raw))
+    {
+        return Ok(primary);
+    }
+
+    match search_lokal_fallback(client, track, excluded) {
+        Ok(Some(fallback)) if primary.is_none() || has_word_timing(&fallback.raw) => {
+            Ok(Some(fallback))
+        }
+        Ok(_) => Ok(primary),
+        Err(_) if primary.is_some() => Ok(primary),
+        Err(error) => Err(error),
+    }
+}
+
 fn lyrics_plus(q: &Query) -> Option<String> {
     const MIRRORS: &[&str] = &[
         "https://lyricsplus.binimum.org/v2/lyrics/get",
@@ -690,11 +718,7 @@ fn search_lokal_fallback(
         .into_iter()
         .enumerate()
         .map(|(index, result)| {
-            let rating = if parse_lyrics(&result.raw)
-                .lines
-                .iter()
-                .any(|line| !line.words.is_empty())
-            {
+            let rating = if has_word_timing(&result.raw) {
                 2
             } else if result.timed {
                 1
@@ -724,6 +748,19 @@ pub fn search(
     track: &Track,
     profile: &str,
 ) -> Result<Option<LyricsMatch>, String> {
+    search_with_timing_preference(client, track, profile, false)
+}
+
+/// Fetches lyrics using the selected provider first. When word timing is
+/// requested, it checks the alternate providers if that provider only has
+/// line timing, then keeps the selected provider's result if no richer match
+/// is available.
+pub fn search_with_timing_preference(
+    client: &mut LrclibSearchClient,
+    track: &Track,
+    profile: &str,
+    prefer_word_timing: bool,
+) -> Result<Option<LyricsMatch>, String> {
     let lrclib = |client: &mut LrclibSearchClient| {
         client.search_best_match(
             &track.title,
@@ -732,27 +769,56 @@ pub fn search(
         )
     };
     if profile == "LRCLIB" {
-        return match lrclib(client) {
-            Ok(Some(result)) => Ok(Some(result)),
-            _ => search_lokal_fallback(client, track, &["LRCLIB"]),
+        let primary = lrclib(client).ok().flatten();
+        return if prefer_word_timing {
+            prefer_word_timed_fallback(client, track, &["LRCLIB"], primary)
+        } else if primary.is_some() {
+            Ok(primary)
+        } else {
+            search_lokal_fallback(client, track, &["LRCLIB"])
         };
     }
     if profile == "lyrics.ovh" {
-        return match ovh::search(&track.title, &track.artist) {
-            Ok(Some(result)) => Ok(Some(result)),
-            _ => search_lokal_fallback(client, track, &["lyrics.ovh"]),
+        let primary = ovh::search(&track.title, &track.artist).ok().flatten();
+        return if prefer_word_timing {
+            prefer_word_timed_fallback(client, track, &["lyrics.ovh"], primary)
+        } else if primary.is_some() {
+            Ok(primary)
+        } else {
+            search_lokal_fallback(client, track, &["lyrics.ovh"])
         };
     }
     if profile == "LRCLIB + lyrics.ovh" {
-        let primary = lrclib(client);
-        if matches!(&primary, Ok(Some(_))) {
-            return primary;
+        let primary = lrclib(client).ok().flatten();
+        if primary
+            .as_ref()
+            .is_some_and(|matched| !prefer_word_timing || has_word_timing(&matched.raw))
+        {
+            return Ok(primary);
         }
-        let secondary = ovh::search(&track.title, &track.artist);
-        if matches!(&secondary, Ok(Some(_))) {
-            return secondary;
+        let secondary = if primary.is_none() {
+            ovh::search(&track.title, &track.artist).ok().flatten()
+        } else {
+            None
+        };
+        if secondary
+            .as_ref()
+            .is_some_and(|matched| !prefer_word_timing || has_word_timing(&matched.raw))
+        {
+            return Ok(secondary);
         }
-        return search_lokal_fallback(client, track, &["LRCLIB", "lyrics.ovh"]);
+        return if prefer_word_timing {
+            prefer_word_timed_fallback(
+                client,
+                track,
+                &["LRCLIB", "lyrics.ovh"],
+                primary.or(secondary),
+            )
+        } else if let Some(primary) = primary.or(secondary) {
+            Ok(Some(primary))
+        } else {
+            search_lokal_fallback(client, track, &["LRCLIB", "lyrics.ovh"])
+        };
     }
     let (title, artist) = normalize_query(&track.title, &track.artist);
     if title.is_empty() || artist.is_empty() {
@@ -769,7 +835,11 @@ pub fn search(
     };
     if profile != "Lokal providers" {
         if let Some(result) = lookup(profile, &q) {
-            return Ok(Some(result));
+            return if prefer_word_timing {
+                prefer_word_timed_fallback(client, track, &[profile], Some(result))
+            } else {
+                Ok(Some(result))
+            };
         }
         return search_lokal_fallback(client, track, &[profile]);
     }

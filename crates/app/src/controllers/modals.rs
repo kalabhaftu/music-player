@@ -1165,6 +1165,7 @@ impl App {
             "lyrics-search",
             &format!("Started manual lyrics lookup via {profile} and fallback sources."),
         );
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
         let (tx, rx) = mpsc::channel();
         self.lyrics_rx = Some(rx);
         self.lyrics_results.clear();
@@ -1173,17 +1174,48 @@ impl App {
                 let mut client = LrclibSearchClient::new();
                 if profile == "LRCLIB" || profile == "LRCLIB + lyrics.ovh" {
                     match client.search(&title, &artist) {
-                        Ok(results) if !results.is_empty() => Ok(results),
-                        _ => music_player_core::lyrics::providers::search(
+                        Ok(results) if !results.is_empty() => {
+                            let has_word_timing = results.iter().any(|result| {
+                                result.synced_lyrics.as_deref().is_some_and(
+                                    music_player_core::lyrics::providers::has_word_timing,
+                                )
+                            });
+                            if prefer_word_timing && !has_word_timing {
+                                music_player_core::lyrics::providers::search_with_timing_preference(
+                                    &mut client,
+                                    &track,
+                                    &profile,
+                                    true,
+                                )
+                                .map(|matched| {
+                                    match matched {
+                                        Some(item)
+                                            if music_player_core::lyrics::providers::has_word_timing(
+                                                &item.raw,
+                                            ) => vec![item.result],
+                                        _ => results,
+                                    }
+                                })
+                            } else {
+                                Ok(results)
+                            }
+                        }
+                        _ => music_player_core::lyrics::providers::search_with_timing_preference(
                             &mut client,
                             &track,
                             &profile,
+                            prefer_word_timing,
                         )
                         .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default()),
                     }
                 } else {
-                    music_player_core::lyrics::providers::search(&mut client, &track, &profile)
-                        .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default())
+                    music_player_core::lyrics::providers::search_with_timing_preference(
+                        &mut client,
+                        &track,
+                        &profile,
+                        prefer_word_timing,
+                    )
+                    .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default())
                 }
             };
 

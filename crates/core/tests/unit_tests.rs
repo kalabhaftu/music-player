@@ -801,6 +801,16 @@ fn enhanced_lrc_preserves_word_timestamps_and_text() {
 }
 
 #[test]
+fn word_timing_detection_rejects_line_only_lyrics() {
+    assert!(!music_player_core::lyrics::providers::has_word_timing(
+        "[00:01.00]Hello world"
+    ));
+    assert!(music_player_core::lyrics::providers::has_word_timing(
+        "[00:01.00]<00:01.000>Hello <00:01.250>world"
+    ));
+}
+
+#[test]
 fn release_categories_require_explicit_tags() {
     use music_player_core::metadata::release_category;
     assert_eq!(release_category("album / compilation"), Some("Albums"));

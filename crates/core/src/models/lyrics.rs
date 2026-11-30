@@ -65,4 +65,9 @@ impl LyricsDocument {
             .partition_point(|line| line.time_ms <= adjusted)
             .checked_sub(1)
     }
+
+    /// Whether at least one line carries per-word or per-syllable timestamps.
+    pub fn has_word_timing(&self) -> bool {
+        self.lines.iter().any(|line| !line.words.is_empty())
+    }
 }

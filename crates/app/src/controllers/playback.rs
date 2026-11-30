@@ -133,6 +133,7 @@ impl App {
         use music_player_core::settings::keys as k;
         let auto_load = self.settings.bool_or(k::AUTO_LOAD_LYRICS, true);
         let profile = self.active_lyrics_provider();
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
         let provider_generation = self.lyrics_provider_generation;
         let session_only = self.lyrics_session_provider.is_some();
         let should_fetch_online = auto_load || session_only;
@@ -152,7 +153,16 @@ impl App {
             if cache_ttl.is_some_and(|ttl| {
                 self.lyrics_cache
                     .get(path)
-                    .is_some_and(|(cached_at, _, _)| now.duration_since(*cached_at) < ttl)
+                    .is_some_and(|(cached_at, matched, _)| {
+                        let needs_word_timing = prefer_word_timing
+                            && matched.as_ref().is_some_and(|matched| {
+                                matched.timed
+                                    && !music_player_core::lyrics::providers::has_word_timing(
+                                        &matched.raw,
+                                    )
+                            });
+                        !needs_word_timing && now.duration_since(*cached_at) < ttl
+                    })
             }) {
                 continue;
             }
@@ -183,7 +193,13 @@ impl App {
                 };
                 for track in to_prefetch {
                     if let Ok(Some(cached)) = store.cached_lyrics(&track.path) {
-                        if !session_only && (cached.pinned || cached.timed) {
+                        let cached_has_word_timing =
+                            music_player_core::lyrics::providers::has_word_timing(&cached.raw);
+                        if !session_only
+                            && (cached.pinned
+                                || (cached.timed
+                                    && (!prefer_word_timing || cached_has_word_timing)))
+                        {
                             let matched = if cached.raw.trim().is_empty() {
                                 None
                             } else {
@@ -211,7 +227,10 @@ impl App {
                         .as_deref()
                         .map(|s| !music_player_core::lyrics::parse_lyrics(s).lines.is_empty())
                         .unwrap_or(false);
-                    if sidecar_timed {
+                    let sidecar_has_word_timing = sidecar_raw
+                        .as_deref()
+                        .is_some_and(music_player_core::lyrics::providers::has_word_timing);
+                    if sidecar_timed && (!prefer_word_timing || sidecar_has_word_timing) {
                         let raw = sidecar_raw.unwrap();
                         let _ = tx.send((
                             track.path.clone(),
@@ -240,7 +259,7 @@ impl App {
                     let local = if embedded_timed {
                         embedded_raw.map(|r| (r, true))
                     } else if let Some(s) = sidecar_raw {
-                        Some((s, false))
+                        Some((s, sidecar_timed))
                     } else {
                         embedded_raw.map(|r| (r, false))
                     };
@@ -252,7 +271,10 @@ impl App {
                             score: 1.0,
                             result: music_player_core::lyrics::LyricsSearchResult::default(),
                         };
-                        if timed && !session_only {
+                        let local_has_word_timing =
+                            music_player_core::lyrics::providers::has_word_timing(&m.raw);
+                        if timed && !session_only && (!prefer_word_timing || local_has_word_timing)
+                        {
                             let _ = tx.send((
                                 track.path.clone(),
                                 provider_generation,
@@ -274,15 +296,27 @@ impl App {
                         }
                         // Untimed local lyrics exist, check LRCLIB for timed lyrics if auto-load is on
                         let lookup = client.as_mut().map_or(Ok(None), |client| {
-                            music_player_core::lyrics::providers::search(client, &track, &profile)
+                            music_player_core::lyrics::providers::search_with_timing_preference(
+                                client,
+                                &track,
+                                &profile,
+                                prefer_word_timing,
+                            )
                         });
                         match lookup {
                             Ok(Some(online)) if session_only || online.timed => {
+                                let use_local = timed
+                                    && prefer_word_timing
+                                    && !session_only
+                                    && !local_has_word_timing
+                                    && !music_player_core::lyrics::providers::has_word_timing(
+                                        &online.raw,
+                                    );
                                 let _ = tx.send((
                                     track.path.clone(),
                                     provider_generation,
-                                    Ok(Some(online)),
-                                    false,
+                                    Ok(Some(if use_local { m } else { online })),
+                                    use_local,
                                     session_only,
                                 ));
                             }
@@ -315,7 +349,12 @@ impl App {
                         continue;
                     }
                     let matched = client.as_mut().map_or(Ok(None), |client| {
-                        music_player_core::lyrics::providers::search(client, &track, &profile)
+                        music_player_core::lyrics::providers::search_with_timing_preference(
+                            client,
+                            &track,
+                            &profile,
+                            prefer_word_timing,
+                        )
                     });
                     let _ = tx.send((
                         track.path.clone(),
