@@ -14,7 +14,7 @@ component SmartPlaylistTile inherits Rectangle {
     width: State.card-width;
     border-radius: 8px;
     background: area.has-hover ? Palette.hover : Palette.raised;
-    animate background { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
 
     area := TouchArea {
         clicked => {
@@ -69,7 +69,7 @@ component SmartPlaylistTile inherits Rectangle {
                 border-radius: 19px;
                 background: State.accent;
                 opacity: area.has-hover ? 1.0 : 0.0;
-                animate opacity { duration: 150ms; }
+                animate opacity { duration: Palette.motion-fast; }
 
                 Image {
                     source: @image-url("../../assets/icons/play.svg");
@@ -128,7 +128,7 @@ component PlaylistTile inherits Rectangle {
     width: State.card-width;
     border-radius: 8px;
     background: tile-area.has-hover ? Palette.hover : Palette.raised;
-    animate background { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
 
     tile-area := TouchArea {
         clicked => {
@@ -194,7 +194,7 @@ component PlaylistTile inherits Rectangle {
                 border-radius: 19px;
                 background: State.accent;
                 opacity: tile-area.has-hover ? 1.0 : 0.0;
-                animate opacity { duration: 150ms; }
+                animate opacity { duration: Palette.motion-fast; }
 
                 Image {
                     source: @image-url("../../assets/icons/play.svg");

@@ -39,7 +39,7 @@ component QueueRow inherits Rectangle {
     height: 52px;
     border-radius: 6px;
     background: row-area.has-hover ? Palette.hover : (root.item.is-current ? Palette.raised : transparent);
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
 
     row-area := TouchArea {
         clicked => { root.play(); }
@@ -142,6 +142,18 @@ component PanelTab inherits Rectangle {
 
 // ---- Right panel ---------------------------------------------------------------
 export component RightPanel inherits Rectangle {
+    property <bool> _panel-open: State.effective-right-panel-open;
+    property <bool> panel-entering: false;
+
+    changed _panel-open => {
+        if (root._panel-open && State.motion-style != "Off") { root.panel-entering = true; }
+    }
+    panel-entry-timer := Timer {
+        interval: 16ms;
+        running: root.panel-entering;
+        triggered => { root.panel-entering = false; }
+    }
+
     width: State.effective-right-panel-open ? State.right-panel-width * 1px : 0px;
     background: Palette.surface;
     animate width { duration: Palette.motion-nav; easing: ease-out; }
@@ -158,6 +170,8 @@ export component RightPanel inherits Rectangle {
     }
 
     if State.effective-right-panel-open : VerticalLayout {
+        opacity: root.panel-entering ? 0.0 : 1.0;
+        animate opacity { duration: root.panel-entering ? 0ms : Palette.motion-fast; easing: ease-out; }
         padding-top: 16px;
         padding-left: 12px;
         padding-right: 12px;
@@ -297,7 +311,7 @@ export component RightPanel inherits Rectangle {
                     height: 22px;
                     border-radius: 4px;
                     background: clear-area.has-hover ? Palette.border-soft : transparent;
-                    animate background { duration: 100ms; }
+                    animate background { duration: Palette.motion-fast; }
                     Text {
                         text: "Clear";
                         color: clear-area.has-hover ? Palette.text : Palette.muted;
@@ -330,7 +344,7 @@ export component RightPanel inherits Rectangle {
                                 height: 20px;
                                 border-radius: 4px;
                                 background: more-area.has-hover ? Palette.overlay : transparent;
-                                animate background { duration: 120ms; }
+                                animate background { duration: Palette.motion-fast; }
                                 more-text := Text {
                                     text: "\{State.queue-panel-more-count} more in Queue";
                                     color: more-area.has-hover ? Palette.text : Palette.muted;

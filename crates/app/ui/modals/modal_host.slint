@@ -8,7 +8,18 @@ import { ConfirmModal, RatingModal, ResetModal, UpdateModal } from "dialogs.slin
 import { HelpModal } from "help.slint";
 
 export component ModalHost inherits Rectangle {
+    in property <bool> closing: false;
+    property <bool> entrance-complete: State.motion-style == "Off";
+
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
+
     background: #00000094;
+    opacity: root.closing ? 0.0 : (State.motion-style == "Off" || root.entrance-complete ? 1.0 : 0.0);
+    animate opacity { duration: Palette.motion-nav; easing: ease-out; }
 
     property <bool> is-scrollable-modal:
         State.modal == "edit-lyrics"
@@ -52,7 +63,8 @@ export component ModalHost inherits Rectangle {
         width: root.modal-width;
         height: root.is-scrollable-modal ? root.scrollable-height : min(modal-layout.preferred-height, root.height - 48px);
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: (parent.height - self.height) / 2 + (root.closing ? 6px : (root.entrance-complete ? 0px : 6px));
+        animate y { duration: Palette.motion-nav; easing: ease-out; }
         border-radius: 14px;
         background: Palette.panel;
         border-width: 1px;
@@ -116,4 +128,6 @@ export component ModalHost inherits Rectangle {
             if State.modal == "update" : UpdateModal { }
         }
     }
+
+    if root.closing : TouchArea { width: 100%; height: 100%; }
 }

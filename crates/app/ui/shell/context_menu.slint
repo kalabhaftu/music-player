@@ -50,6 +50,13 @@ component ContextMenuItemRow inherits Rectangle {
 // ---- Context menu ----------------------------------------------------------------
 export component ContextMenuOverlay inherits Rectangle {
     background: #00000000;
+    property <bool> entrance-complete: State.motion-style == "Off";
+
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
 
     // Dismiss on outside click; Escape closes first.
     TouchArea {
@@ -70,9 +77,12 @@ export component ContextMenuOverlay inherits Rectangle {
 
     Rectangle {
         x: root.anchor-x;
-        y: root.anchor-y;
+        y: root.anchor-y + (root.entrance-complete ? 0px : 5px);
         width: root.menu-width;
         height: root.menu-height;
+        opacity: root.entrance-complete ? 1.0 : 0.0;
+        animate y { duration: Palette.motion-fast; easing: ease-out; }
+        animate opacity { duration: Palette.motion-fast; easing: ease-out; }
         border-radius: 8px;
         background: Palette.panel-3;
         border-width: 1px;

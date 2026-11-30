@@ -49,8 +49,8 @@ component SettingSwitchRow inherits Rectangle {
     border-width: root.is-match ? 1.5px : 0px;
     border-color: root.is-match ? State.accent : transparent;
     opacity: root.search-query == "" || root.is-match ? 1.0 : 0.45;
-    animate background { duration: 140ms; }
-    animate opacity { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
+    animate opacity { duration: Palette.motion-fast; }
 
     if root.is-match : Rectangle {
         x: 2px;
@@ -103,8 +103,8 @@ component SettingComboRow inherits Rectangle {
     border-width: root.is-match ? 1.5px : 0px;
     border-color: root.is-match ? State.accent : transparent;
     opacity: !root.enabled ? 0.42 : (root.search-query == "" || root.is-match ? 1.0 : 0.45);
-    animate background { duration: 140ms; }
-    animate opacity { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
+    animate opacity { duration: Palette.motion-fast; }
 
     if root.is-match : Rectangle {
         x: 2px;
@@ -154,7 +154,7 @@ component SettingsNavTab inherits Rectangle {
     background: area.pressed || root.selected
         ? Palette.control
         : (area.has-hover ? Palette.hover : transparent);
-    animate background { duration: 110ms; }
+    animate background { duration: Palette.motion-fast; }
     area := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
@@ -182,8 +182,8 @@ component SettingsNavTab inherits Rectangle {
         border-radius: 1px;
         background: State.accent;
         opacity: root.selected ? 1.0 : 0.0;
-        animate width { duration: 160ms; easing: ease-out; }
-        animate opacity { duration: 140ms; }
+        animate width { duration: Palette.motion-nav; easing: ease-out; }
+        animate opacity { duration: Palette.motion-fast; }
     }
 }
 
@@ -202,8 +202,8 @@ component SettingColorRow inherits Rectangle {
     border-width: root.is-match ? 1.5px : 0px;
     border-color: root.is-match ? State.accent : transparent;
     opacity: root.search-query == "" || root.is-match ? 1.0 : 0.45;
-    animate background { duration: 140ms; }
-    animate opacity { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
+    animate opacity { duration: Palette.motion-fast; }
 
     if root.is-match : Rectangle {
         x: 2px;
@@ -261,8 +261,8 @@ component SettingRangeRow inherits Rectangle {
     border-width: root.is-match ? 1.5px : 0px;
     border-color: root.is-match ? State.accent : transparent;
     opacity: root.search-query == "" || root.is-match ? 1.0 : 0.45;
-    animate background { duration: 140ms; }
-    animate opacity { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
+    animate opacity { duration: Palette.motion-fast; }
 
     if root.is-match : Rectangle {
         x: 2px;
@@ -330,8 +330,8 @@ component SettingNumberRow inherits Rectangle {
     border-width: root.is-match ? 1.5px : 0px;
     border-color: root.is-match ? State.accent : transparent;
     opacity: root.search-query == "" || root.is-match ? 1.0 : 0.45;
-    animate background { duration: 140ms; }
-    animate opacity { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
+    animate opacity { duration: Palette.motion-fast; }
 
     if root.is-match : Rectangle {
         x: 2px;
@@ -650,7 +650,7 @@ export component SettingsView inherits Rectangle {
             height: 46px;
             border-radius: 10px;
             background: Palette.raised;
-            animate background { duration: 350ms; easing: ease-in-out; }
+            animate background { duration: Palette.motion-slow; easing: ease-in-out; }
             clip: true;
 
             tabs-flick := Flickable {
@@ -835,7 +835,7 @@ export component SettingsView inherits Rectangle {
                         }
                         row-motion := SettingComboRow {
                             label: "Navigation motion";
-                            description: "Respect accessibility animation preferences.";
+                            description: "Off is immediate. Subtle is the default; Expressive adds a little more travel.";
                             keywords: "animation transition smooth subtle expressive";
                             search-query: root.search-query;
                             options: ["Off", "Subtle", "Expressive"];
@@ -1293,7 +1293,7 @@ export component SettingsView inherits Rectangle {
                                 border-width: 1px;
                                 border-color: Palette.border;
                                 background: rel-area.has-hover ? Palette.hover : Palette.panel-2;
-                                animate background { duration: 100ms; }
+                                animate background { duration: Palette.motion-fast; }
                                 rel-area := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => { Actions.open-url(rel.url); }

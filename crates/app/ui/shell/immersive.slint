@@ -2,6 +2,7 @@ import { State, Actions } from "../state.slint";
 import { Palette, IcBtn, PlayerSlider, DelayedTooltip, LyricsMenuButton, SyncedLyricsList } from "../widgets.slint";
 
 export component ImmersivePlayerOverlay inherits Rectangle {
+    in property <bool> closing: false;
     property <bool> show-lyrics: State.immersive-lyrics-open;
     property <bool> v2-layout: State.immersive-layout == "V2" && root.show-lyrics && !root.narrow-layout;
     property <bool> v2-adaptive: State.artwork-palette-v2 && State.immersive-v2-style == "Adaptive";
@@ -20,9 +21,21 @@ export component ImmersivePlayerOverlay inherits Rectangle {
     property <length> pad-bottom: root.show-lyrics && State.immersive-lyrics-maximized ? 18px : (root.height <= 800px ? 12px : clamp(root.height * 0.025, 16px, 26px));
     property <length> pad-x: root.width <= 600px ? 20px : clamp(root.width * 0.04, 24px, 64px);
     property <length> content-gap: root.height <= 800px ? 10px : clamp(root.height * 0.016, 12px, 18px);
+    property <bool> entrance-complete: State.motion-style == "Off";
+
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
 
     background: root.v2-adaptive ? State.art-background : #10110f;
+    opacity: root.closing ? 0.0 : (State.motion-style == "Off" || root.entrance-complete ? 1.0 : 0.0);
+    animate opacity { duration: Palette.motion-nav; easing: ease-out; }
     animate background { duration: Palette.motion-slow; easing: ease-in-out; }
+    animate pad-top { duration: Palette.motion-nav; easing: ease-out; }
+    animate pad-bottom { duration: Palette.motion-nav; easing: ease-out; }
+    animate content-gap { duration: Palette.motion-nav; easing: ease-out; }
     clip: true;
 
     // Blurred cover backdrop matching WebUI CSS: blur(20px) brightness(.72) saturate(1.25) transform: scale(1.18)
@@ -57,7 +70,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
         width: 100%;
         height: root.width <= 600px ? 52px : 60px;
         opacity: State.immersive-lyrics-maximized || bg-ta.has-hover || fs-ta.has-hover || close-ta.has-hover ? 1.0 : 0.0;
-        animate opacity { duration: 180ms; }
+        animate opacity { duration: Palette.motion-fast; }
 
         HorizontalLayout {
             padding-left: root.width <= 600px ? 16px : 28px;
@@ -125,7 +138,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         height: 36px;
                         border-radius: 18px;
                         background: fs-ta.has-hover ? root.ctrl-bg-hover : root.ctrl-bg;
-                        animate background { duration: 150ms; }
+                        animate background { duration: Palette.motion-fast; }
                         fs-ta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { Actions.toggle-immersive-fullscreen(); }
@@ -157,7 +170,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         height: 36px;
                         border-radius: 18px;
                         background: close-ta.has-hover ? root.ctrl-bg-hover : root.ctrl-bg;
-                        animate background { duration: 150ms; }
+                        animate background { duration: Palette.motion-fast; }
                         close-ta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { Actions.close-immersive-player(); }
@@ -204,7 +217,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
         width: min(parent.width, 1440px);
         height: 100%;
         x: (parent.width - self.width) / 2;
-        y: 0px;
+        y: root.closing ? -6px : (root.entrance-complete ? 0px : (State.motion-style == "Expressive" ? 10px : 4px));
+        animate y { duration: Palette.motion-nav; easing: ease-out; }
 
         VerticalLayout {
             width: 100%;
@@ -221,6 +235,18 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 min-height: 120px;
                 width: 100%;
                 clip: true;
+                property <int> layout-key: (root.show-lyrics ? 1 : 0) + (State.immersive-lyrics-maximized ? 2 : 0) + (root.narrow-layout ? 4 : 0);
+                property <bool> layout-transitioning: false;
+                opacity: layout-transitioning ? 0.0 : 1.0;
+                animate opacity { duration: layout-transitioning ? 0ms : Palette.motion-fast; easing: ease-out; }
+                changed layout-key => {
+                    if (State.motion-style != "Off") { stage-area.layout-transitioning = true; }
+                }
+                layout-timer := Timer {
+                    interval: 16ms;
+                    running: stage-area.layout-transitioning;
+                    triggered => { stage-area.layout-transitioning = false; }
+                }
 
                 property <length> meta-reserve: root.v2-layout ? 138px : (root.short-height ? 76px : 88px);
                 property <length> solo-art-size: clamp(
@@ -613,7 +639,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                     height: 36px;
                                     border-radius: 18px;
                                     background: lc-ta.has-hover ? root.pill-bg-hover : root.pill-bg;
-                                    animate background { duration: 140ms; }
+                                    animate background { duration: Palette.motion-fast; }
                                     lc-ta := TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => { Actions.toggle-immersive-lyrics(); }
@@ -935,7 +961,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         background: root.v2-adaptive
                             ? (play-ta.has-hover ? State.art-text : State.art-text.with-alpha(0.92))
                             : (play-ta.has-hover ? #ffffff : #ffffffed);
-                        animate background { duration: 120ms; }
+                        animate background { duration: Palette.motion-fast; }
                         Image {
                             source: State.is-playing ? @image-url("../../assets/icons/pause.svg") : @image-url("../../assets/icons/play.svg");
                             width: 28px;

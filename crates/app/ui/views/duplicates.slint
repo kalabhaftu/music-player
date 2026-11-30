@@ -18,7 +18,7 @@ component DuplicateTable inherits Rectangle {
         for row in State.duplicates : Rectangle {
             height: 58px;
             background: row-area.has-hover ? Palette.row-hover : transparent;
-            animate background { duration: 130ms; }
+            animate background { duration: Palette.motion-fast; }
             Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
             row-area := TouchArea { }
             HorizontalLayout {

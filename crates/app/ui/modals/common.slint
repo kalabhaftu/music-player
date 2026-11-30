@@ -16,7 +16,7 @@ export component ModalInput inherits Rectangle {
     border-width: 1px;
     border-color: ti.has-focus ? State.accent : Palette.border-hover;
     background: Palette.panel-2;
-    animate border-color { duration: 120ms; }
+    animate border-color { duration: Palette.motion-fast; }
     clip: true;
 
     public function focus-input() {
@@ -98,7 +98,7 @@ export component ModalTextArea inherits Rectangle {
     border-width: 1px;
     border-color: ti.has-focus ? State.accent : Palette.border;
     background: Palette.panel-2;
-    animate border-color { duration: 120ms; }
+    animate border-color { duration: Palette.motion-fast; }
     clip: true;
 
     TouchArea {

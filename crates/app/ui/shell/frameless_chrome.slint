@@ -1,4 +1,5 @@
 import { State, Actions } from "../state.slint";
+import { Palette } from "../widgets.slint";
 
 // Frameless window chrome active ONLY in Windowed Immersive mode
 // (`State.immersive-player-open && !State.immersive-fullscreen`).
@@ -39,8 +40,8 @@ export component FramelessWindowChrome inherits Rectangle {
             opacity: root.bar-active ? 1.0 : 0.0;
             background: #101210eb;
 
-            animate y { duration: 150ms; easing: ease-out; }
-            animate opacity { duration: 150ms; easing: ease-out; }
+            animate y { duration: Palette.motion-fast; easing: ease-out; }
+            animate opacity { duration: Palette.motion-fast; easing: ease-out; }
 
             // Bottom hairline divider for clear separation when hovered
             Rectangle {
@@ -96,7 +97,7 @@ export component FramelessWindowChrome inherits Rectangle {
                         width: 44px;
                         height: 35px;
                         background: min-ta.has-hover ? #ffffff1e : transparent;
-                        animate background { duration: 120ms; }
+                        animate background { duration: Palette.motion-fast; }
                         Rectangle {
                             width: 10px;
                             height: 1px;
@@ -111,7 +112,7 @@ export component FramelessWindowChrome inherits Rectangle {
                         width: 44px;
                         height: 35px;
                         background: max-ta.has-hover ? #ffffff1e : transparent;
-                        animate background { duration: 120ms; }
+                        animate background { duration: Palette.motion-fast; }
 
                         if !State.window-maximized : Rectangle {
                             width: 10px;
@@ -158,7 +159,7 @@ export component FramelessWindowChrome inherits Rectangle {
                         width: 46px;
                         height: 35px;
                         background: close-ta.has-hover ? #c42b1c : transparent;
-                        animate background { duration: 120ms; }
+                        animate background { duration: Palette.motion-fast; }
                         Image {
                             source: @image-url("../../assets/icons/close.svg");
                             width: 12px;

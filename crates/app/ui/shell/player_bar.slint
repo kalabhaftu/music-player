@@ -5,7 +5,7 @@ import { Palette, IcBtn, PlayerSlider, DelayedTooltip } from "../widgets.slint";
 export component PlayerBar inherits Rectangle {
     height: 88px;
     background: Palette.surface;
-    animate background { duration: 350ms; easing: ease-in-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 
     // 1px top border matching original CSS
     Rectangle {
@@ -52,7 +52,7 @@ export component PlayerBar inherits Rectangle {
                 height: State.window-width <= 650 ? 34px : 36px;
                 border-radius: self.width / 2;
                 background: play-area.has-hover ? (Palette.is-light || State.artwork-palette-v2 ? Palette.text-subtle : #ffffff) : (Palette.is-light || State.artwork-palette-v2 ? Palette.text : #f4f6f3);
-                animate background { duration: 100ms; }
+                animate background { duration: Palette.motion-fast; }
                 play-area := TouchArea {
                     clicked => { Actions.toggle-play(); }
                 }

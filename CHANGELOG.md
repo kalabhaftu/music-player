@@ -11,6 +11,7 @@ Changes to Music Player are documented here. The app name, executable, package i
 - **Conversion and CUE compatibility:** Map attached cover art and every source audio stream so unsupported output combinations fail instead of silently dropping streams; decode UTF-8, UTF-16, and Windows-local legacy CUE encodings.
 - **Compact player and Windows shell controls:** Added a compact always-on-top player that can be used for Explorer launches and expanded back to the full library; added taskbar favorite and repeat buttons; and kept artwork palettes out of native acrylic transparency mode.
 - **Sidebar layouts:** Choose an expanded sidebar, a compact icon-only navigation rail with hover labels, or a fully hidden sidebar; the selection is saved separately from the Now Playing panel.
+- **Interface motion:** Apply the Off, Subtle, or Expressive preference consistently across navigation, controls, menus, dialogs, panels, and immersive lyrics. Subtle remains the default; Expressive uses short, restrained transitions.
 - **Mini-player controls:** Keep its launch button in the responsive player bar, show transport controls over the artwork on hover, and add a visible close control, move grip, and edge resizing.
 - **Drop targets and format headers:** Split Play now and Add to queue into equal half-window targets, and vertically align audio/video format icons with their labels.
 - **Listening and library care:** Added editable smart-playlist rules, local listening statistics, review of possible duplicate recordings, and CUE sheet chapter indexing.

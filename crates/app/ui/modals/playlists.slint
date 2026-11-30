@@ -34,8 +34,8 @@ export component AddToPlaylistModal inherits Rectangle {
                         border-width: 1px;
                         border-color: row-ta.has-hover ? State.accent : Palette.border;
                         background: row-ta.has-hover ? Palette.hover : Palette.panel-2;
-                        animate background { duration: 120ms; }
-                        animate border-color { duration: 120ms; }
+                        animate background { duration: Palette.motion-fast; }
+                        animate border-color { duration: Palette.motion-fast; }
 
                         row-ta := TouchArea {
                             mouse-cursor: pointer;

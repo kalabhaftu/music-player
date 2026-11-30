@@ -45,9 +45,9 @@ export global Palette {
     in property <color> accent-ink: State.accent-ink;
     in property <color> selection: State.selection-color-mode == "Custom" ? State.selection-color-value : State.accent;
     in property <color> selection-ink: State.selection-color-mode == "Custom" ? State.selection-color-ink : State.accent-ink;
-    in property <duration> motion-fast: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 200ms : 110ms);
-    in property <duration> motion-nav: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 300ms : 150ms);
-    in property <duration> motion-slow: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 420ms : 220ms);
+    in property <duration> motion-fast: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 140ms : 100ms);
+    in property <duration> motion-nav: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 220ms : 150ms);
+    in property <duration> motion-slow: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 240ms : 180ms);
 
     public pure function ga(index: int) -> color {
         if (index <= 1) { return #1b1d26; }
@@ -233,7 +233,7 @@ export component IcBtn inherits Rectangle {
     border-radius: self.width / 2;
     background: !root.enabled ? transparent : (area.pressed ? Palette.overlay-strong : (area.has-hover ? Palette.overlay : root.rest-background));
     opacity: root.enabled ? 1.0 : 0.35;
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
 
     area := TouchArea {
         enabled: root.enabled;
@@ -256,7 +256,7 @@ export component IcBtn inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         colorize: root.active ? State.accent : (area.has-hover && root.enabled ? root.hover-tint : root.tint);
-        animate colorize { duration: 100ms; }
+        animate colorize { duration: Palette.motion-fast; }
     }
 
     DelayedTooltip {
@@ -291,7 +291,7 @@ export component SyncedLyricsList inherits Rectangle {
     in property <color> resume-bg: Palette.raised;
 
     property <string> display-style: State.lyrics-session-style != "" ? State.lyrics-session-style : State.lyrics-style;
-    property <duration> lyric-transition: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 420ms : 220ms);
+    property <duration> lyric-transition: Palette.motion-slow;
 
     property <length> active-line-y: -1px;
     property <length> active-line-h: 0px;
@@ -299,7 +299,7 @@ export component SyncedLyricsList inherits Rectangle {
 
     property <length> scroll-target: 0px;
     animate scroll-target {
-        duration: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 420ms : 240ms);
+        duration: Palette.motion-slow;
         easing: ease-out;
     }
     changed scroll-target => {
@@ -361,7 +361,7 @@ export component SyncedLyricsList inherits Rectangle {
                 height: line-inner.preferred-height;
                 border-radius: 12px;
                 background: line-ta.has-hover && State.lyrics-timed ? root.hover-bg : transparent;
-                animate background { duration: 120ms; }
+                animate background { duration: Palette.motion-fast; }
 
                 property <bool> is-current: index == State.lyrics-active-line;
                 property <int> focus-distance: State.lyrics-active-line < 0 ? 999 : (index > State.lyrics-active-line ? index - State.lyrics-active-line : State.lyrics-active-line - index);
@@ -516,7 +516,7 @@ export component SyncedLyricsList inherits Rectangle {
         drop-shadow-offset-y: 4px;
         drop-shadow-blur: 18px;
         drop-shadow-color: #00000073;
-        animate background { duration: 150ms; }
+        animate background { duration: Palette.motion-fast; }
 
         Image {
             source: @image-url("../assets/icons/locate.svg");
@@ -637,7 +637,7 @@ export component PlayerSlider inherits Rectangle {
             width: parent.width * clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
             border-radius: 99px;
             background: area.has-hover || area.pressed ? State.accent : root.fill-color;
-            animate background { duration: 100ms; }
+            animate background { duration: Palette.motion-fast; }
         }
     }
 
@@ -650,7 +650,7 @@ export component PlayerSlider inherits Rectangle {
         border-radius: 4px;
         background: area.pressed ? State.accent : root.thumb-color;
         opacity: area.has-hover || area.pressed ? 1.0 : 0.0;
-        animate opacity { duration: 120ms; }
+        animate opacity { duration: Palette.motion-fast; }
     }
 }
 
@@ -735,7 +735,7 @@ export component VerticalEqSlider inherits Rectangle {
             width: 4px;
             border-radius: 2px;
             background: area.has-hover || area.pressed ? State.accent : Palette.text-subtle;
-            animate background { duration: 100ms; }
+            animate background { duration: Palette.motion-fast; }
             y: root.current-val >= 0.0
                 ? (1.0 - clamp((root.current-val - root.minimum) / (root.maximum - root.minimum), 0.0, 1.0)) * 180px
                 : 90px;
@@ -757,7 +757,7 @@ export component VerticalEqSlider inherits Rectangle {
         border-color: State.accent;
         drop-shadow-blur: 4px;
         drop-shadow-color: #00000050;
-        animate background { duration: 100ms; }
+        animate background { duration: Palette.motion-fast; }
     }
 }
 
@@ -776,7 +776,7 @@ export component TextBtn inherits Rectangle {
     border-color: root.danger ? #ff5b7455 : State.accent;
     background: !root.enabled ? Palette.panel-2 : (area.pressed ? Palette.border-soft : (root.primary ? State.accent : (area.has-hover ? Palette.overlay : Palette.panel-2)));
     opacity: root.enabled ? 1.0 : 0.35;
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
 
     area := TouchArea {
         enabled: root.enabled;
@@ -1078,7 +1078,7 @@ export component ActionBtn inherits Rectangle {
                 : (area.has-hover ? #ffffff : #f4f6f3))
             : (root.danger ? (area.has-hover ? #ff5b7444 : #ff5b7422) : (area.has-hover ? Palette.hover : Palette.control)));
     opacity: root.enabled ? 1.0 : 0.42;
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
 
     area := TouchArea {
         enabled: root.enabled;
@@ -1120,8 +1120,8 @@ export component CustomToggle inherits Rectangle {
     border-width: 1px;
     border-color: root.checked ? State.accent : Palette.border-hover;
     background: root.checked ? State.accent.with-alpha(0.30) : Palette.control;
-    animate background { duration: 140ms; }
-    animate border-color { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
+    animate border-color { duration: Palette.motion-fast; }
 
     thumb := Rectangle {
         x: root.checked ? (parent.width - self.width - 3px) : 3px;
@@ -1130,8 +1130,8 @@ export component CustomToggle inherits Rectangle {
         height: 14px;
         border-radius: 7px;
         background: root.checked ? State.accent : (State.artwork-palette-v2 ? Palette.text-subtle : (State.artwork-palette ? Palette.muted : #858d84));
-        animate x { duration: 140ms; }
-        animate background { duration: 140ms; }
+        animate x { duration: Palette.motion-fast; }
+        animate background { duration: Palette.motion-fast; }
     }
 
     TouchArea {
@@ -1309,7 +1309,7 @@ export component TrackRow inherits Rectangle {
                     spacing: 2px;
                     alignment: end;
                     opacity: area.has-hover || fav-btn.hovered || remove-btn.hovered || more-btn.hovered || root.track.is-favorite ? 1.0 : 0.0;
-                    animate opacity { duration: 120ms; }
+                    animate opacity { duration: Palette.motion-fast; }
 
                     fav-btn := IcBtn {
                         visible: State.show-list-favorite;
@@ -1369,7 +1369,7 @@ export component TrackRow inherits Rectangle {
                 overflow: elide;
                 horizontal-alignment: left;
                 vertical-alignment: center;
-                animate color { duration: 100ms; }
+                animate color { duration: Palette.motion-fast; }
             }
         }
 
@@ -1616,7 +1616,7 @@ export component CardTile inherits Rectangle {
     width: State.card-width;
     border-radius: 10px;
     background: area.has-hover ? Palette.hover : Palette.raised;
-    animate background { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
 
     area := TouchArea {
         mouse-cursor: pointer;
@@ -1702,8 +1702,8 @@ export component CardTile inherits Rectangle {
                 drop-shadow-color: #00000061;
                 background: fab-area.has-hover ? State.accent.brighter(0.12) : State.accent;
                 opacity: area.has-hover || fab-area.has-hover ? 1.0 : 0.0;
-                animate opacity { duration: 150ms; }
-                animate background { duration: 150ms; }
+                animate opacity { duration: Palette.motion-fast; }
+                animate background { duration: Palette.motion-fast; }
 
                 Image {
                     source: @image-url("../assets/icons/play.svg");
@@ -1758,7 +1758,7 @@ export component HomeCardTile inherits Rectangle {
     width: State.card-width;
     border-radius: 10px;
     background: area.has-hover ? Palette.hover : Palette.raised;
-    animate background { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
     area := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.open(); }
@@ -1814,8 +1814,8 @@ export component HomeCardTile inherits Rectangle {
                 drop-shadow-color: #00000061;
                 background: fab-area.has-hover ? State.accent.brighter(0.12) : State.accent;
                 opacity: area.has-hover || fab-area.has-hover ? 1.0 : 0.0;
-                animate opacity { duration: 150ms; }
-                animate background { duration: 150ms; }
+                animate opacity { duration: Palette.motion-fast; }
+                animate background { duration: Palette.motion-fast; }
                 Image {
                     source: @image-url("../assets/icons/play.svg");
                     width: 16px;
@@ -1957,7 +1957,7 @@ export component HeroDetail inherits Rectangle {
     background: State.transparent-window
         ? Palette.raised
         : (Palette.is-light ? Palette.panel : #0e100e);
-    animate background { duration: 400ms; easing: ease-in-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 
     // Blurred artwork backdrop behind the hero card (like immersive player & WebUI)
     if root.has-cover : Image {
@@ -2191,7 +2191,7 @@ export component Chip inherits Rectangle {
     height: 28px;
     border-radius: 99px;
     background: root.active ? Palette.overlay-strong : (area.has-hover ? Palette.overlay : Palette.panel-2);
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
 
     area := TouchArea { clicked => { root.clicked(); } }
 

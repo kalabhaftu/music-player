@@ -12,7 +12,7 @@ export component TopBar inherits Rectangle {
 
     height: 56px;
     background: Palette.surface;
-    animate background { duration: 350ms; easing: ease-in-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 
     // 1px bottom border matching original CSS
     Rectangle {
@@ -82,7 +82,7 @@ export component TopBar inherits Rectangle {
                 height: 38px;
                 border-radius: 19px;
                 background: search-input.has-focus ? Palette.hover : Palette.control;
-                animate background { duration: 100ms; }
+                animate background { duration: Palette.motion-fast; }
                 clip: true;
 
                 search-box-area := TouchArea {
@@ -271,11 +271,20 @@ export component TopBar inherits Rectangle {
         }
     }
 
-    if State.scan-details-open : Rectangle {
+    if State.scan-details-open : scan-details := Rectangle {
         x: max(10px, parent.width - 320px);
-        y: 60px;
+        y: scan-details.animation-ready ? 60px : 65px;
         width: 300px;
         height: 128px;
+        property <bool> animation-ready: State.motion-style == "Off";
+        scan-details-timer := Timer {
+            interval: 16ms;
+            running: !scan-details.animation-ready;
+            triggered => { scan-details.animation-ready = true; }
+        }
+        opacity: scan-details.animation-ready ? 1.0 : 0.0;
+        animate y { duration: Palette.motion-fast; easing: ease-out; }
+        animate opacity { duration: Palette.motion-fast; easing: ease-out; }
         border-radius: 8px;
         background: Palette.panel;
         border-width: 1px;
@@ -354,12 +363,21 @@ component ToolMenuRow inherits Rectangle {
 
 export component ToolsMenuOverlay inherits Rectangle {
     background: #00000000;
+    property <bool> entrance-complete: State.motion-style == "Off";
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
     TouchArea { clicked => { State.tools-menu-open = false; } }
     Rectangle {
         x: max(10px, parent.width - (State.effective-right-panel-open ? State.right-panel-width * 1px : 0px) - 216px - (State.window-width <= 700 ? 8px : 16px));
-        y: 58px;
+        y: 58px + (root.entrance-complete ? 0px : 5px);
         width: 216px;
         height: menu-col.preferred-height + 2px;
+        opacity: root.entrance-complete ? 1.0 : 0.0;
+        animate y { duration: Palette.motion-fast; easing: ease-out; }
+        animate opacity { duration: Palette.motion-fast; easing: ease-out; }
         border-radius: 8px;
         background: Palette.panel;
         border-width: 1px;

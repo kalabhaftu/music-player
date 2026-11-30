@@ -15,9 +15,9 @@ component QueueRow inherits Rectangle {
     height: 52px;
     border-radius: 6px;
     background: row-area.has-hover ? Palette.panel-2 : (root.item.is-current ? Palette.border-soft : transparent);
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
     opacity: State.queue-drag-index == root.item.queue-index ? 0.42 : 1;
-    animate opacity { duration: 100ms; }
+    animate opacity { duration: Palette.motion-fast; }
 
     row-area := TouchArea {
         clicked => { root.play(); }
@@ -601,7 +601,7 @@ export component AudioView inherits Rectangle {
                         padding-right: audio-scroll.visible-width < 460px ? 6px : 18px;
                         spacing: audio-scroll.visible-width < 460px ? 2px : 8px;
                         opacity: State.eq-preset == "Off" ? 0.58 : 1.0;
-                        animate opacity { duration: 140ms; }
+                        animate opacity { duration: Palette.motion-fast; }
                         for band[index] in State.eq-bands : VerticalLayout {
                             horizontal-stretch: 1;
                             min-width: 0px;

@@ -12,7 +12,7 @@ component CustomCheckBox inherits Rectangle {
     border-width: 1px;
     border-color: root.checked ? State.accent : Palette.border-hover;
     background: root.checked ? State.accent : Palette.panel-2;
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
 
     TouchArea {
         mouse-cursor: pointer;

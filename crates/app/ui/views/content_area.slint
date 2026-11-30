@@ -33,11 +33,11 @@ export component ContentArea inherits Rectangle {
 
     view-stage := Rectangle {
         x: 0px;
-        y: root.route-entering ? (State.motion-style == "Expressive" ? 16px : 6px) : 0px;
+        y: root.route-entering ? (State.motion-style == "Expressive" ? 10px : 4px) : 0px;
         width: parent.width;
         height: parent.height;
         background: transparent;
-        opacity: root.route-entering ? (State.motion-style == "Expressive" ? 0.0 : 0.72) : 1.0;
+        opacity: root.route-entering ? (State.motion-style == "Expressive" ? 0.0 : 0.78) : 1.0;
 
         animate y {
             duration: root.route-entering ? 0ms : Palette.motion-nav;
