@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::ptr;
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
@@ -262,6 +262,8 @@ pub struct OsIntegration {
     command_tx: Sender<MediaCommand>,
     status_tx: Sender<TrayStatus>,
     tray_hwnd: std::sync::Arc<AtomicIsize>,
+    shutting_down: std::sync::Arc<AtomicBool>,
+    close_posted: std::sync::Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -276,11 +278,22 @@ impl OsIntegration {
         let show_message = unsafe { RegisterWindowMessageW(show_name.as_ptr()) };
         let tray_hwnd = std::sync::Arc::new(AtomicIsize::new(0));
         let thread_hwnd = tray_hwnd.clone();
+        let shutting_down = std::sync::Arc::new(AtomicBool::new(false));
+        let close_posted = std::sync::Arc::new(AtomicBool::new(false));
+        let thread_shutting_down = shutting_down.clone();
+        let thread_close_posted = close_posted.clone();
         let thread_commands = command_tx.clone();
         let thread = std::thread::Builder::new()
             .name("music-player-tray".into())
             .spawn(move || unsafe {
-                run_tray_thread(thread_commands, status_rx, show_message, thread_hwnd);
+                run_tray_thread(
+                    thread_commands,
+                    status_rx,
+                    show_message,
+                    thread_hwnd,
+                    thread_shutting_down,
+                    thread_close_posted,
+                );
             })
             .ok()?;
         Some(Self {
@@ -288,6 +301,8 @@ impl OsIntegration {
             command_tx,
             status_tx,
             tray_hwnd,
+            shutting_down,
+            close_posted,
             thread: Some(thread),
         })
     }
@@ -318,8 +333,9 @@ impl OsIntegration {
 
 impl Drop for OsIntegration {
     fn drop(&mut self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         let hwnd = self.tray_hwnd.load(Ordering::SeqCst);
-        if hwnd != 0 {
+        if hwnd != 0 && !self.close_posted.swap(true, Ordering::SeqCst) {
             unsafe {
                 PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0);
             }
@@ -335,6 +351,8 @@ unsafe fn run_tray_thread(
     status_rx: Receiver<TrayStatus>,
     show_message: u32,
     hwnd_slot: std::sync::Arc<AtomicIsize>,
+    shutting_down: std::sync::Arc<AtomicBool>,
+    close_posted: std::sync::Arc<AtomicBool>,
 ) {
     let class_name: Vec<u16> = "MusicPlayerTrayClass\0".encode_utf16().collect();
     let window_name: Vec<u16> = "Music Player Tray\0".encode_utf16().collect();
@@ -374,6 +392,11 @@ unsafe fn run_tray_thread(
         return;
     }
     hwnd_slot.store(hwnd as isize, Ordering::SeqCst);
+    // Drop may have run before this thread published its HWND. In that case
+    // it could not post WM_CLOSE, so the startup thread completes shutdown.
+    if shutting_down.load(Ordering::SeqCst) && !close_posted.swap(true, Ordering::SeqCst) {
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
 
     let hinstance = GetModuleHandleW(std::ptr::null());
     let mut icon = LoadImageW(

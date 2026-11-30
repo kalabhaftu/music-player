@@ -4,6 +4,7 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- **Resource lifetime limits:** Reclaim LibVLC callback state when players close, bound session metadata and artwork queues, and shut down the tray thread safely when app close races startup.
 - **Compact player and Windows shell controls:** Added a compact always-on-top player that can be used for Explorer launches and expanded back to the full library; added taskbar favorite and repeat buttons; and kept artwork palettes out of native acrylic transparency mode.
 - **Sidebar layouts:** Choose an expanded sidebar, a compact icon-only navigation rail with hover labels, or a fully hidden sidebar; the selection is saved separately from the Now Playing panel.
 - **Mini-player controls:** Keep its launch button in the responsive player bar, show transport controls over the artwork on hover, and add a visible close control, move grip, and edge resizing.

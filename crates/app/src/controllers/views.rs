@@ -1,6 +1,43 @@
 use super::query_dispatcher::*;
 use crate::*;
 
+const LYRICS_CACHE_MAX_ENTRIES: usize = 4096;
+const LYRICS_RETRY_MAX_ENTRIES: usize = 4096;
+
+impl App {
+    fn cache_lyrics_match(
+        &mut self,
+        path: &str,
+        matched: Option<music_player_core::lyrics::LyricsMatch>,
+        already_persisted: bool,
+    ) {
+        self.lyrics_cache.insert(
+            path.to_string(),
+            (Instant::now(), matched, already_persisted),
+        );
+        while self.lyrics_cache.len() > LYRICS_CACHE_MAX_ENTRIES {
+            let oldest = self
+                .lyrics_cache
+                .iter()
+                .min_by_key(|(_, (cached_at, _, _))| *cached_at)
+                .map(|(path, _)| path.clone());
+            let Some(oldest) = oldest else { break };
+            self.lyrics_cache.remove(&oldest);
+        }
+    }
+
+    fn trim_lyrics_retry_schedule(&mut self) {
+        while self.lyrics_retry_schedule.len() > LYRICS_RETRY_MAX_ENTRIES {
+            let latest = self
+                .lyrics_retry_schedule
+                .iter()
+                .max_by_key(|(_, (deadline, _))| *deadline)
+                .map(|(path, _)| path.clone());
+            let Some(latest) = latest else { break };
+            self.lyrics_retry_schedule.remove(&latest);
+        }
+    }
+
 impl App {
     pub(crate) fn publish_appearance(&self) {
         use music_player_core::settings::keys as k;
@@ -2423,6 +2460,7 @@ impl App {
         };
         self.lyrics_retry_schedule
             .insert(key, (Instant::now() + delay, attempts));
+        self.trim_lyrics_retry_schedule();
     }
 
     pub(crate) fn poll_lyrics_retries(&mut self) {
@@ -2475,6 +2513,7 @@ impl App {
                         path.to_lowercase(),
                         (now + Duration::from_secs(3600), attempts),
                     );
+                    self.trim_lyrics_retry_schedule();
                     if let Some(current_path) = current_path.as_ref() {
                         self.lyrics_cache.remove(current_path);
                     }
@@ -2494,6 +2533,7 @@ impl App {
                     path.to_lowercase(),
                     (now + Duration::from_secs(3600), attempts),
                 );
+                self.trim_lyrics_retry_schedule();
                 self.lyrics_cache.remove(queue_path);
                 retry_queue = true;
             } else {
@@ -3011,13 +3051,10 @@ impl App {
             {
                 self.schedule_lyrics_retry(&path, false);
             }
-            self.lyrics_cache.insert(
-                path.clone(),
-                (
-                    Instant::now(),
-                    matched.clone(),
-                    already_local || session_only,
-                ),
+            self.cache_lyrics_match(
+                &path,
+                matched.clone(),
+                already_local || session_only,
             );
             let pinned = self
                 .store
@@ -3090,10 +3127,7 @@ impl App {
                     self.schedule_lyrics_retry(&path, result.is_err());
                 }
                 if let Some(matched) = matched_opt.as_ref() {
-                    self.lyrics_cache.insert(
-                        path.clone(),
-                        (Instant::now(), Some(matched.clone()), !forced),
-                    );
+                    self.cache_lyrics_match(&path, Some(matched.clone()), !forced);
                 } else {
                     self.lyrics_cache.remove(&path);
                 }

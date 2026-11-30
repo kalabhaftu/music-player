@@ -158,6 +158,12 @@ impl Drop for PlayerHandle {
                     self.user_data,
                 );
             }
+            // LibVLC stores this opaque Arc reference for its callbacks. Event
+            // detach waits for pending callbacks, so reclaim it before release.
+            if !self.user_data.is_null() {
+                drop(Arc::from_raw(self.user_data as *const EventFlags));
+                self.user_data = std::ptr::null_mut();
+            }
             if !self.player.is_null() {
                 (self.fn_player_release)(self.player);
             }
@@ -880,7 +886,8 @@ impl AudioEngine {
     }
 
     /// Creates a player for `media` and attaches EndReached, EncounteredError,
-    /// and Playing callbacks whose user data is a leaked `Arc<EventFlags>`.
+    /// and Playing callbacks whose retained Arc<EventFlags> is reclaimed in
+    /// PlayerHandle::drop after listeners are detached.
     unsafe fn create_player_handle(vlc: &VlcContext, media: *mut c_void) -> Option<PlayerHandle> {
         let player = (vlc.fn_player_new_from_media)(media);
         if player.is_null() {
@@ -888,9 +895,8 @@ impl AudioEngine {
         }
         let event_manager = (vlc.fn_event_manager)(player);
         let flags = Arc::new(EventFlags::default());
-        // The callbacks only touch the flags through this pointer, which is
-        // intentionally leaked: detaching happens in Drop before the player is
-        // released, after which no callback can run again.
+        // Keep one strong reference alive for native callbacks; Drop reclaims
+        // it after detaching all listeners.
         let user_data = Arc::into_raw(flags.clone()) as *mut c_void;
         if !event_manager.is_null() {
             (vlc.fn_event_attach)(

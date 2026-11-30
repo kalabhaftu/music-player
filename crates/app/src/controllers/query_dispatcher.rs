@@ -128,6 +128,7 @@ impl QueryDispatcher {
     }
 
     fn worker_loop(state: Arc<(Mutex<DispatcherState>, Condvar)>, latest_gen: Arc<AtomicU64>) {
+        const RELEASE_CACHE_MAX_ENTRIES: usize = 32768;
         let mut release_cache = std::collections::HashMap::new();
         loop {
             let task = {
@@ -221,6 +222,14 @@ impl QueryDispatcher {
                                                 music_player_core::metadata::read_release_category(
                                                     Path::new(&track.path),
                                                 );
+                                            if cached.is_none()
+                                                && release_cache.len()
+                                                    >= RELEASE_CACHE_MAX_ENTRIES
+                                            {
+                                                // Keep lookups O(1) and clear this metadata-only
+                                                // optimization rarely at the high-water mark.
+                                                release_cache.clear();
+                                            }
                                             release_cache.insert(
                                                 track.path.clone(),
                                                 (track.modified_utc, track.file_size, value),

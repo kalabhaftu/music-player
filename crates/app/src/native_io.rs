@@ -377,6 +377,9 @@ static ARTWORK_LOADER: std::sync::OnceLock<ArtworkLoader> = std::sync::OnceLock:
 const PREVIEW_MAX_SIDE: u32 = 192;
 /// Detect and hero artwork is decoded once and cached in its own small map.
 const DETAIL_MAX_SIDE: u32 = 512;
+const ARTWORK_TASK_QUEUE_CAPACITY: usize = 4096;
+const ARTWORK_RESULT_QUEUE_CAPACITY: usize = 64;
+const FAILED_ARTWORK_PATH_LIMIT: usize = 65536;
 /// Bounded worker pool size (empirically benchmarked: 3 workers yield 2.29x speedup
 /// and cut queue wait times by 57.8% while keeping working set memory bounded at ~10 MB).
 const ARTWORK_WORKERS: usize = 3;
@@ -409,8 +412,10 @@ fn decode_artwork_rgba(bytes: &[u8], max_side: u32) -> Option<(Vec<u8>, u32, u32
 
 fn artwork_loader() -> &'static ArtworkLoader {
     ARTWORK_LOADER.get_or_init(|| {
-        let (tx, request_rx) = crossbeam_channel::unbounded::<ArtworkTask>();
-        let (result_tx, result_rx) = crossbeam_channel::unbounded::<DecodedArtwork>();
+        let (tx, request_rx) =
+            crossbeam_channel::bounded::<ArtworkTask>(ARTWORK_TASK_QUEUE_CAPACITY);
+        let (result_tx, result_rx) =
+            crossbeam_channel::bounded::<DecodedArtwork>(ARTWORK_RESULT_QUEUE_CAPACITY);
         let generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let pending = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
         let requested = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
@@ -549,10 +554,21 @@ pub fn artwork_preview(path: &Path) -> Option<slint::Image> {
         requested.insert(path.to_path_buf(), now);
     }
     let current_gen = loader.generation.load(std::sync::atomic::Ordering::Acquire);
-    let _ = loader.tx.send(ArtworkTask {
+    if loader
+        .tx
+        .try_send(ArtworkTask {
         path: path.to_path_buf(),
         generation: current_gen,
-    });
+        })
+        .is_err()
+    {
+        if let Ok(mut pending) = loader.pending.lock() {
+            pending.remove(path);
+        }
+        if let Ok(mut requested) = loader.requested.lock() {
+            requested.remove(path);
+        }
+    }
     None
 }
 
@@ -579,6 +595,9 @@ pub fn poll_artwork_images() -> Vec<PathBuf> {
         }
         let Some((rgba, width, height)) = item.image else {
             if let Ok(mut failed) = loader.failed.lock() {
+                if failed.len() >= FAILED_ARTWORK_PATH_LIMIT {
+                    failed.clear();
+                }
                 failed.insert(item.path);
             }
             continue;
