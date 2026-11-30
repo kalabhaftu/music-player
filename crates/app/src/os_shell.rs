@@ -18,8 +18,8 @@ use windows::Media::{
     MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
     SystemMediaTransportControlsButton, SystemMediaTransportControlsTimelineProperties,
 };
-use windows::Storage::Streams::RandomAccessStreamReference;
 use windows::Storage::StorageFile;
+use windows::Storage::Streams::RandomAccessStreamReference;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, PROPERTYKEY, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -27,22 +27,21 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HGDIOBJ,
 };
 use windows::Win32::Media::Audio::{
-    eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
-    PKEY_AudioEndpoint_GUID,
+    eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, PKEY_AudioEndpoint_GUID,
+    DEVICE_STATE_ACTIVE,
 };
-use windows::Win32::System::Com::StructuredStorage::{
-    PropVariantClear, PropVariantToStringAlloc,
-};
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED, STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+    STGM_READ,
 };
 use windows::Win32::System::WinRT::{
     ISystemMediaTransportControlsInterop, RoGetActivationFactory, RoInitialize,
     RO_INIT_SINGLETHREADED,
 };
 use windows::Win32::UI::Shell::{
-    DragAcceptFiles, DragFinish, DragQueryFileW, HDROP, ITaskbarList3, THUMBBUTTON,
-    THUMBBUTTONMASK, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_DISABLED, THBF_ENABLED, THBN_CLICKED,
+    DragAcceptFiles, DragFinish, DragQueryFileW, ITaskbarList3, HDROP, THBF_DISABLED, THBF_ENABLED,
+    THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON, THUMBBUTTONMASK,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateIconIndirect, DefWindowProcW, DestroyIcon, GetWindowLongPtrW,
@@ -133,10 +132,7 @@ fn ensure_com() {
 }
 
 fn log_warning(area: &str, message: &str, error: &dyn std::fmt::Display) {
-    music_player_core::LocalAppLog::shared().warning(
-        area,
-        &format!("{message} ({error})"),
-    );
+    music_player_core::LocalAppLog::shared().warning(area, &format!("{message} ({error})"));
 }
 
 // ---------------------------------------------------------------------------
@@ -265,9 +261,8 @@ unsafe fn create_smtc(
     // `ISystemMediaTransportControlsInterop` is implemented by the activation
     // factory of the runtime class itself; there is no separate "…Interop"
     // class (RoGetActivationFactory then fails with REGDB_E_CLASSNOTREG).
-    let factory: ISystemMediaTransportControlsInterop = RoGetActivationFactory(
-        &HSTRING::from("Windows.Media.SystemMediaTransportControls"),
-    )?;
+    let factory: ISystemMediaTransportControlsInterop =
+        RoGetActivationFactory(&HSTRING::from("Windows.Media.SystemMediaTransportControls"))?;
     let controls: SystemMediaTransportControls = factory.GetForWindow(hwnd)?;
     controls.SetIsEnabled(true)?;
     controls.SetIsPlayEnabled(true)?;
@@ -275,7 +270,8 @@ unsafe fn create_smtc(
     controls.SetIsNextEnabled(true)?;
     controls.SetIsPreviousEnabled(true)?;
     controls.ButtonPressed(&TypedEventHandler::new(
-        move |_, args: windows::core::Ref<
+        move |_,
+              args: windows::core::Ref<
             windows::Media::SystemMediaTransportControlsButtonPressedEventArgs,
         >| {
             let Some(args) = args.as_ref() else {
@@ -487,7 +483,11 @@ fn thumb_buttons(state: &ShellState) -> Vec<THUMBBUTTON> {
         thumb_button(
             5,
             state.icons.repeat,
-            if state.repeat { "Repeat on" } else { "Repeat off" },
+            if state.repeat {
+                "Repeat on"
+            } else {
+                "Repeat off"
+            },
             flags,
         ),
     ]
@@ -693,9 +693,7 @@ enum IconGlyph {
     Repeat,
 }
 
-fn create_thumb_icon(
-    glyph: IconGlyph,
-) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+fn create_thumb_icon(glyph: IconGlyph) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
     const SIZE: usize = 32;
     const SAMPLES: usize = 4;
     let mut pixels = vec![0u8; SIZE * SIZE * 4];
@@ -769,16 +767,7 @@ fn glyph_contains(glyph: IconGlyph, x: f64, y: f64) -> bool {
     fn rect(x: f64, y: f64, left: f64, top: f64, right: f64, bottom: f64) -> bool {
         x >= left && x <= right && y >= top && y <= bottom
     }
-    fn triangle(
-        x: f64,
-        y: f64,
-        ax: f64,
-        ay: f64,
-        bx: f64,
-        by: f64,
-        cx: f64,
-        cy: f64,
-    ) -> bool {
+    fn triangle(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> bool {
         fn side(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
             (px - bx) * (ay - by) - (ax - bx) * (py - by)
         }
@@ -789,9 +778,7 @@ fn glyph_contains(glyph: IconGlyph, x: f64, y: f64) -> bool {
     }
     match glyph {
         IconGlyph::Play => triangle(x, y, 8.0, 5.0, 8.0, 27.0, 27.0, 16.0),
-        IconGlyph::Pause => {
-            rect(x, y, 7.0, 5.0, 13.0, 27.0) || rect(x, y, 19.0, 5.0, 25.0, 27.0)
-        }
+        IconGlyph::Pause => rect(x, y, 7.0, 5.0, 13.0, 27.0) || rect(x, y, 19.0, 5.0, 25.0, 27.0),
         IconGlyph::Previous => {
             rect(x, y, 3.0, 7.0, 6.0, 25.0)
                 || triangle(x, y, 7.0, 16.0, 18.0, 7.0, 18.0, 25.0)
@@ -893,11 +880,7 @@ pub fn audio_output_devices() -> Vec<AudioOutputDevice> {
             devices.push(AudioOutputDevice { id, name });
         }
     }
-    devices.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-    });
+    devices.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     devices
 }
 
@@ -939,10 +922,7 @@ fn endpoint_id_from_winrt(id: &str) -> &str {
 }
 
 fn canonical_guid(value: &str) -> Option<String> {
-    let bare = value
-        .trim()
-        .trim_start_matches('{')
-        .trim_end_matches('}');
+    let bare = value.trim().trim_start_matches('{').trim_end_matches('}');
     let guid = GUID::try_from(bare).ok()?;
     Some(format!("{{{:?}}}", guid).to_lowercase())
 }
@@ -957,13 +937,11 @@ unsafe fn device_id(device: &IMMDevice) -> Option<String> {
 unsafe fn device_property(device: &IMMDevice, key: &PROPERTYKEY) -> Option<String> {
     let store = device.OpenPropertyStore(STGM_READ).ok()?;
     let mut value = store.GetValue(key).ok()?;
-    let text = PropVariantToStringAlloc(&value)
-        .ok()
-        .and_then(|wide| {
-            let text = wide.to_string().ok();
-            CoTaskMemFree(Some(wide.0 as *const core::ffi::c_void));
-            text
-        });
+    let text = PropVariantToStringAlloc(&value).ok().and_then(|wide| {
+        let text = wide.to_string().ok();
+        CoTaskMemFree(Some(wide.0 as *const core::ffi::c_void));
+        text
+    });
     let _ = PropVariantClear(&mut value);
     text
 }

@@ -186,7 +186,6 @@ export global State {
     in property <[DetailRowItem]> detail-custom;
     in property <[BackupItem]> detail-backups;
     in property <bool> details-has-artwork: false;
-    in property <bool> tags-write-supported: true;
     in property <string> tags-format-note: "";
     in property <[TagFieldItem]> tags-additional;
     in property <[TagFieldItem]> tags-custom;
@@ -224,8 +223,6 @@ export global State {
     // ---- Settings extras ----
     in property <string> accent-preset-name: "Lime";
     in property <string> crossfade-label: "Off";
-    in property <string> replay-gain-mode: "Off";
-    in property <bool> gapless-playback: true;
 
     // ---- Playlists ----
     in property <[TrackItem]> playlist-tracks;
@@ -265,6 +262,7 @@ export global State {
     in-out property <bool> immersive-player-open: false;
     in-out property <bool> immersive-fullscreen: false;
     in-out property <bool> immersive-lyrics-open: false;
+    in-out property <bool> immersive-lyrics-maximized: false;
     in-out property <bool> window-maximized: false;
     in-out property <bool> transparent-window: false;
     in-out property <int> window-transparency: 0;
@@ -286,6 +284,9 @@ export global State {
     in-out property <bool> auto-load-lyrics: true;
     in-out property <string> lyrics-provider: "LRCLIB";
     in-out property <string> lyrics-style: "Classic";
+    in-out property <string> lyrics-session-provider: "";
+    in-out property <string> lyrics-session-style: "";
+    in-out property <string> lyrics-search-provider: "LRCLIB";
     in-out property <bool> seek-from-lyrics: true;
     in-out property <bool> lyrics-embed: true;
     in-out property <bool> show-remaining-time: false;
@@ -470,6 +471,9 @@ export global Actions {
     callback stamp-lyric-position();
     callback seek-to-lyric(int);
     callback lyrics-scroll-changed(bool); // user scrolled away / resumed
+    callback select-lyrics-session-provider(string);
+    callback select-lyrics-session-style(string);
+    callback select-lyrics-search-provider(string);
 
     // ---- Playlists ----
     callback create-playlist(string);
@@ -504,8 +508,6 @@ export global Actions {
     callback toggle-navigation(string);
     callback rebuild-library-index();
     callback export-logs();
-    callback export-library-backup();
-    callback restore-library-backup();
     callback open-default-apps();
     callback open-url(string);
     callback check-updates();

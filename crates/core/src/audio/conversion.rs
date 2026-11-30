@@ -102,19 +102,12 @@ pub fn convert_audio(
         .arg(source)
         .args([
             "-map",
-            "0:a",
-            "-map",
-            "0:v:m:attached_pic?",
+            "0:a:0",
             "-map_metadata",
             "0",
-            "-map_chapters",
-            "0",
+            "-vn",
             "-c:a",
             format.codec(),
-            "-c:v",
-            "copy",
-            "-disposition:v",
-            "attached_pic",
         ]);
     match format {
         ConversionFormat::Mp3 => {

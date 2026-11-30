@@ -132,15 +132,30 @@ impl App {
         // Preload upcoming lyrics (next 5 tracks in queue) asynchronously on a background worker.
         use music_player_core::settings::keys as k;
         let auto_load = self.settings.bool_or(k::AUTO_LOAD_LYRICS, true);
-        let profile = self
-            .settings
-            .raw(k::LYRICS_PROVIDER)
-            .unwrap_or_else(|| "LRCLIB".into());
+        let profile = self.active_lyrics_provider();
+        let provider_generation = self.lyrics_provider_generation;
+        let session_only = self.lyrics_session_provider.is_some();
+        let now = Instant::now();
         let mut to_prefetch = Vec::new();
         for path in entries.iter().skip(upcoming_start).take(5) {
-            if self.is_video_path(path) || self.lyrics_cache.contains_key(path) {
+            if self.is_video_path(path) {
                 continue;
             }
+            let cache_ttl = self.lyrics_cache.get(path).map(|(_, matched, _)| {
+                if matched.as_ref().is_some_and(|matched| matched.timed) {
+                    Duration::from_secs(30 * 60)
+                } else {
+                    Duration::from_secs(5 * 60)
+                }
+            });
+            if cache_ttl.is_some_and(|ttl| {
+                self.lyrics_cache
+                    .get(path)
+                    .is_some_and(|(cached_at, _, _)| now.duration_since(*cached_at) < ttl)
+            }) {
+                continue;
+            }
+            self.lyrics_cache.remove(path);
             let key = path.to_lowercase();
             if self.lyrics_in_flight.contains(&key) {
                 continue;
@@ -180,7 +195,13 @@ impl App {
                                     ),
                                 })
                             };
-                            let _ = tx.send((track.path.clone(), matched, true));
+                            let _ = tx.send((
+                                track.path.clone(),
+                                provider_generation,
+                                Ok(matched),
+                                true,
+                                session_only,
+                            ));
                             continue;
                         }
                     }
@@ -193,14 +214,16 @@ impl App {
                         let raw = sidecar_raw.unwrap();
                         let _ = tx.send((
                             track.path.clone(),
-                            Some(music_player_core::lyrics::LyricsMatch {
+                            provider_generation,
+                            Ok(Some(music_player_core::lyrics::LyricsMatch {
                                 source: "sidecar".into(),
                                 raw,
                                 timed: true,
                                 score: 1.0,
                                 result: music_player_core::lyrics::LyricsSearchResult::default(),
-                            }),
+                            })),
                             true,
+                            session_only,
                         ));
                         continue;
                     }
@@ -229,52 +252,77 @@ impl App {
                             result: music_player_core::lyrics::LyricsSearchResult::default(),
                         };
                         if timed {
-                            let _ = tx.send((track.path.clone(), Some(m), true));
+                            let _ = tx.send((
+                                track.path.clone(),
+                                provider_generation,
+                                Ok(Some(m)),
+                                true,
+                                session_only,
+                            ));
                             continue;
                         }
                         if !auto_load {
-                            let _ = tx.send((track.path.clone(), Some(m), true));
+                            let _ = tx.send((
+                                track.path.clone(),
+                                provider_generation,
+                                Ok(Some(m)),
+                                true,
+                                session_only,
+                            ));
                             continue;
                         }
                         // Untimed local lyrics exist, check LRCLIB for timed lyrics if auto-load is on
-                        let matched = client.as_mut().and_then(|c| {
-                            music_player_core::lyrics::providers::search(c, &track, &profile)
-                                .ok()
-                                .flatten()
+                        let lookup = client.as_mut().map_or(Ok(None), |client| {
+                            music_player_core::lyrics::providers::search(client, &track, &profile)
                         });
-                        if let Some(online) = matched.filter(|o| o.timed) {
-                            let _ = store.cache_lyrics(
-                                &track.path,
-                                &music_player_core::db::lyrics::CachedLyrics {
-                                    raw: online.raw.clone(),
-                                    source: online.source.clone(),
-                                    timed: online.timed,
-                                    pinned: false,
-                                },
-                            );
-                            let _ = tx.send((track.path.clone(), Some(online), false));
-                        } else {
-                            let _ = tx.send((track.path.clone(), Some(m), true));
+                        match lookup {
+                            Ok(Some(online)) if online.timed => {
+                                let _ = tx.send((
+                                    track.path.clone(),
+                                    provider_generation,
+                                    Ok(Some(online)),
+                                    false,
+                                    session_only,
+                                ));
+                            }
+                            Ok(_) => {
+                                let _ = tx.send((
+                                    track.path.clone(),
+                                    provider_generation,
+                                    Ok(Some(m)),
+                                    true,
+                                    session_only,
+                                ));
+                            }
+                            Err(error) => {
+                                music_player_core::LocalAppLog::shared().warning(
+                                    "lyrics-prefetch",
+                                    &format!(
+                                        "Could not improve local lyrics for '{}' via {} ({}): {}",
+                                        track.title, profile, track.path, error
+                                    ),
+                                );
+                                let _ = tx.send((
+                                    track.path.clone(),
+                                    provider_generation,
+                                    Ok(Some(m)),
+                                    true,
+                                    session_only,
+                                ));
+                            }
                         }
                         continue;
                     }
-                    let matched = client.as_mut().and_then(|c| {
-                        music_player_core::lyrics::providers::search(c, &track, &profile)
-                            .ok()
-                            .flatten()
+                    let matched = client.as_mut().map_or(Ok(None), |client| {
+                        music_player_core::lyrics::providers::search(client, &track, &profile)
                     });
-                    if let Some(online) = &matched {
-                        let _ = store.cache_lyrics(
-                            &track.path,
-                            &music_player_core::db::lyrics::CachedLyrics {
-                                raw: online.raw.clone(),
-                                source: online.source.clone(),
-                                timed: online.timed,
-                                pinned: false,
-                            },
-                        );
-                    }
-                    let _ = tx.send((track.path.clone(), matched, false));
+                    let _ = tx.send((
+                        track.path.clone(),
+                        provider_generation,
+                        matched,
+                        false,
+                        session_only,
+                    ));
                 }
                 let _ = slint::invoke_from_event_loop(|| {
                     crate::with_app(|app| {
@@ -389,7 +437,15 @@ impl App {
                             ),
                             NoticeSeverity::Error,
                         );
-                        LocalAppLog::shared().error("playback", "play_track failed", Some(&err));
+                        let title = self
+                            .resolve_track(&path)
+                            .map(|track| track.title)
+                            .unwrap_or_else(|| file_name(&path));
+                        LocalAppLog::shared().error(
+                            "playback",
+                            &format!("Could not start '{title}' ({path})."),
+                            Some(&err),
+                        );
                         return;
                     }
                     self.listening.reset_for_track();
@@ -453,17 +509,7 @@ impl App {
                     self.crossfade_source_index = Some(request.source_index);
                     self.crossfade_in_progress = true;
                     self.crossfade_target_path = Some(path.clone());
-                    let gapless = self.coordinator.crossfade_ms() == 0
-                        && self.settings.bool_or(
-                            music_player_core::settings::keys::GAPLESS_PLAYBACK,
-                            true,
-                        );
-                    let outcome = if gapless {
-                        self.engine
-                            .start_gapless_transition(&path, request.duration_ms)
-                    } else {
-                        self.engine.start_crossfade(&path, request.duration_ms)
-                    };
+                    let outcome = self.engine.start_crossfade(&path, request.duration_ms);
                     match outcome {
                         CrossfadeOutcome::InProgress => {
                             self.crossfade_timer.start(

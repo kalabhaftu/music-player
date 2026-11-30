@@ -10,9 +10,7 @@ use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::core::{GUID, HRESULT};
-use windows_sys::Win32::Foundation::{
-    E_FAIL, E_NOINTERFACE, E_POINTER, HGLOBAL, S_FALSE, S_OK,
-};
+use windows_sys::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_POINTER, HGLOBAL, S_FALSE, S_OK};
 use windows_sys::Win32::UI::Shell::DragQueryFileW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, KillTimer, SetTimer, TranslateMessage, MSG, WM_TIMER,
@@ -101,22 +99,11 @@ struct IDropTargetVtbl {
         unsafe extern "system" fn(*mut DropTargetObj, *const GUID, *mut *mut c_void) -> i32,
     add_ref: unsafe extern "system" fn(*mut DropTargetObj) -> u32,
     release: unsafe extern "system" fn(*mut DropTargetObj) -> u32,
-    drag_enter: unsafe extern "system" fn(
-        *mut DropTargetObj,
-        *mut c_void,
-        u32,
-        PointL,
-        *mut u32,
-    ) -> i32,
+    drag_enter:
+        unsafe extern "system" fn(*mut DropTargetObj, *mut c_void, u32, PointL, *mut u32) -> i32,
     drag_over: unsafe extern "system" fn(*mut DropTargetObj, u32, PointL, *mut u32) -> i32,
     drag_leave: unsafe extern "system" fn(*mut DropTargetObj) -> i32,
-    drop: unsafe extern "system" fn(
-        *mut DropTargetObj,
-        *mut c_void,
-        u32,
-        PointL,
-        *mut u32,
-    ) -> i32,
+    drop: unsafe extern "system" fn(*mut DropTargetObj, *mut c_void, u32, PointL, *mut u32) -> i32,
 }
 
 #[repr(C)]
@@ -375,7 +362,11 @@ unsafe extern "system" fn cf_lock_server(_this: *mut ClassFactoryObj, lock: i32)
 
 pub fn shell_requests_dir() -> PathBuf {
     directories::BaseDirs::new()
-        .map(|dirs| dirs.data_local_dir().join("MusicPlayer").join("ShellRequests"))
+        .map(|dirs| {
+            dirs.data_local_dir()
+                .join("MusicPlayer")
+                .join("ShellRequests")
+        })
         .unwrap_or_else(|| PathBuf::from("shell-requests"))
 }
 
@@ -409,10 +400,7 @@ fn dispatch_file_request(verb: &str, paths: &[String]) -> std::io::Result<()> {
 }
 
 pub fn read_file_request(token: &str) -> Option<crate::os::ActivationPayload> {
-    if token.trim().is_empty()
-        || token.contains(['/', '\\', '.'])
-        || token.len() > 128
-    {
+    if token.trim().is_empty() || token.contains(['/', '\\', '.']) || token.len() > 128 {
         return None;
     }
     let path = shell_requests_dir().join(format!("{token}.json"));

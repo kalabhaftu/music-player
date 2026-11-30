@@ -149,6 +149,27 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>()
+            .on_select_lyrics_session_provider(move |profile| {
+                a.borrow_mut().select_lyrics_session_provider(&profile);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_select_lyrics_session_style(move |style| {
+                a.borrow_mut().select_lyrics_session_style(&style);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_select_lyrics_search_provider(move |profile| {
+                a.borrow_mut().select_lyrics_search_provider(&profile);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
             .on_open_find_lyrics(move |id| a.borrow_mut().open_find_lyrics(&id));
     }
     {

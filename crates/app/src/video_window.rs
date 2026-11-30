@@ -12,7 +12,8 @@ pub(crate) struct VideoHost {
 
 impl VideoHost {
     pub(crate) fn create() -> Result<Self, String> {
-        let window = VideoWindow::new().map_err(|e| format!("Failed to create video window: {e}"))?;
+        let window =
+            VideoWindow::new().map_err(|e| format!("Failed to create video window: {e}"))?;
         let _ = window.show();
         let parent_hwnd = read_parent_hwnd(&window);
         let surface_hwnd = if parent_hwnd != 0 {
@@ -47,7 +48,15 @@ impl VideoHost {
         self.surface_hwnd
     }
 
-    pub(crate) fn sync_state(&self, is_playing: bool, progress: f32, cur: &str, total: &str, vol: u32, speed: f32) {
+    pub(crate) fn sync_state(
+        &self,
+        is_playing: bool,
+        progress: f32,
+        cur: &str,
+        total: &str,
+        vol: u32,
+        speed: f32,
+    ) {
         self.window.set_is_playing(is_playing);
         self.window.set_progress(progress);
         self.window.set_current_time(ss(cur));
@@ -111,7 +120,11 @@ fn format_speed(rate: f32) -> &'static str {
 }
 
 fn parse_speed(label: &str) -> f32 {
-    label.trim().trim_end_matches('x').parse::<f32>().unwrap_or(1.0)
+    label
+        .trim()
+        .trim_end_matches('x')
+        .parse::<f32>()
+        .unwrap_or(1.0)
 }
 
 pub(crate) fn screenshots_folder() -> PathBuf {
@@ -119,7 +132,11 @@ pub(crate) fn screenshots_folder() -> PathBuf {
         if let Some(pics) = dirs.picture_dir() {
             return pics.join("Music Player").join("Screenshots");
         }
-        return dirs.home_dir().join("Pictures").join("Music Player").join("Screenshots");
+        return dirs
+            .home_dir()
+            .join("Pictures")
+            .join("Music Player")
+            .join("Screenshots");
     }
     PathBuf::from("Screenshots")
 }
@@ -191,7 +208,11 @@ fn enable_clip_children(parent_hwnd: isize) {
     unsafe {
         let style = GetWindowLongPtrW(parent_hwnd as HWND, GWL_STYLE);
         if (style & (WS_CLIPCHILDREN as isize)) == 0 {
-            SetWindowLongPtrW(parent_hwnd as HWND, GWL_STYLE, style | (WS_CLIPCHILDREN as isize));
+            SetWindowLongPtrW(
+                parent_hwnd as HWND,
+                GWL_STYLE,
+                style | (WS_CLIPCHILDREN as isize),
+            );
         }
     }
 }
@@ -313,7 +334,9 @@ impl App {
                 let dur = app.engine.duration_ms();
                 if dur > 0 {
                     app.cancel_crossfade();
-                    let _ = app.engine.seek(((dur as f64) * (frac as f64)).round() as u64);
+                    let _ = app
+                        .engine
+                        .seek(((dur as f64) * (frac as f64)).round() as u64);
                     app.publish_playback();
                 }
             });
@@ -570,7 +593,10 @@ impl App {
     fn save_video_frame_screenshot(&mut self) {
         let folder = screenshots_folder();
         if let Err(err) = std::fs::create_dir_all(&folder) {
-            LocalAppLog::shared().warning("video-screenshot", &format!("Could not create folder: {err}"));
+            LocalAppLog::shared().warning(
+                "video-screenshot",
+                &format!("Could not create folder: {err}"),
+            );
             self.show_notice(
                 "Could not save the video screenshot. Check the Pictures folder permissions.",
                 NoticeSeverity::Warning,

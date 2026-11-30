@@ -943,10 +943,6 @@ impl App {
                 .unwrap_or(true),
         );
         state.set_crossfade_label(ss(crossfade_label(s.crossfade_seconds())));
-        state.set_replay_gain_mode(ss(s
-            .raw(k::REPLAY_GAIN_MODE)
-            .unwrap_or_else(|| "Off".into())));
-        state.set_gapless_playback(s.bool_or(k::GAPLESS_PLAYBACK, true));
         state.set_eq_preset(ss(s.eq_current()));
         state.set_recent_searches(
             ui_model(s.recent_searches().into_iter().map(ss).collect::<Vec<_>>()).into(),
@@ -2333,12 +2329,243 @@ impl App {
         cached || stored
     }
 
+    pub(crate) fn active_lyrics_provider(&self) -> String {
+        self.lyrics_session_provider.clone().unwrap_or_else(|| {
+            self.settings
+                .raw(music_player_core::settings::keys::LYRICS_PROVIDER)
+                .unwrap_or_else(|| "LRCLIB".into())
+        })
+    }
+
+    pub(crate) fn active_lyrics_style(&self) -> String {
+        self.lyrics_session_style.clone().unwrap_or_else(|| {
+            self.settings
+                .raw(music_player_core::settings::keys::LYRICS_STYLE)
+                .unwrap_or_else(|| "Classic".into())
+        })
+    }
+
+    pub(crate) fn clear_lyrics_session_overrides(&mut self) {
+        if self.lyrics_session_provider.take().is_some() {
+            self.lyrics_provider_generation = self.lyrics_provider_generation.wrapping_add(1);
+            self.lyrics_cache.clear();
+            self.lyrics_retry_schedule.clear();
+        }
+        self.lyrics_session_style = None;
+        self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
+        self.auto_lyrics_rx = None;
+        let state = self.ui.global::<State>();
+        state.set_lyrics_session_provider(ss(""));
+        state.set_lyrics_session_style(ss(""));
+        state.set_lyrics_searching(false);
+    }
+
+    pub(crate) fn select_lyrics_session_provider(&mut self, profile: &str) {
+        if !music_player_core::lyrics::providers::PROVIDER_OPTIONS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(profile))
+        {
+            return;
+        }
+        if self.lyrics_session_provider.as_deref() != Some(profile) {
+            self.lyrics_provider_generation = self.lyrics_provider_generation.wrapping_add(1);
+            self.lyrics_cache.clear();
+            self.lyrics_retry_schedule.clear();
+        }
+        self.lyrics_session_provider = Some(profile.to_string());
+        self.ui
+            .global::<State>()
+            .set_lyrics_session_provider(ss(profile));
+        if let Some(track) = self.current.clone() {
+            if !self.is_video_path(&track.path) {
+                self.fetch_lyrics_for_provider(&track, profile, true);
+            }
+        }
+    }
+
+    pub(crate) fn select_lyrics_session_style(&mut self, style: &str) {
+        if !matches!(style, "Classic" | "Word by word") {
+            return;
+        }
+        self.lyrics_session_style = Some(style.to_string());
+        let state = self.ui.global::<State>();
+        state.set_lyrics_session_style(ss(style));
+        if self.engine.is_playing() {
+            let position = self.engine.position_ms();
+            self.update_lyrics_position(position);
+        }
+    }
+
+    fn schedule_lyrics_retry(&mut self, path: &str, failed: bool) {
+        let key = path.to_lowercase();
+        let previous_attempts = self
+            .lyrics_retry_schedule
+            .get(&key)
+            .map(|(_, attempts)| *attempts)
+            .unwrap_or(0);
+        let attempts = previous_attempts.saturating_add(1).min(5);
+        let delay = if failed {
+            match attempts {
+                1 => Duration::from_secs(3),
+                2 => Duration::from_secs(10),
+                3 => Duration::from_secs(30),
+                4 => Duration::from_secs(60),
+                _ => Duration::from_secs(120),
+            }
+        } else {
+            match attempts {
+                1 => Duration::from_secs(30),
+                2 => Duration::from_secs(60),
+                3 => Duration::from_secs(180),
+                4 => Duration::from_secs(300),
+                _ => Duration::from_secs(600),
+            }
+        };
+        self.lyrics_retry_schedule
+            .insert(key, (Instant::now() + delay, attempts));
+    }
+
+    pub(crate) fn poll_lyrics_retries(&mut self) {
+        use music_player_core::settings::keys as k;
+        if !self.settings.bool_or(k::AUTO_LOAD_LYRICS, true) {
+            self.lyrics_retry_schedule.clear();
+            return;
+        }
+
+        let now = Instant::now();
+        let due: Vec<String> = self
+            .lyrics_retry_schedule
+            .iter()
+            .filter_map(|(path, (deadline, _))| (*deadline <= now).then_some(path.clone()))
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+
+        let current_path = self.current.as_ref().map(|track| track.path.clone());
+        let upcoming: Vec<String> = self
+            .coordinator
+            .queue()
+            .entries()
+            .iter()
+            .skip(
+                self.coordinator
+                    .queue()
+                    .current_index()
+                    .map_or(0, |index| index.saturating_add(1)),
+            )
+            .take(5)
+            .cloned()
+            .collect();
+        let mut retry_current = None;
+        let mut retry_queue = false;
+
+        for path in due {
+            let matches_current = current_path
+                .as_deref()
+                .is_some_and(|current| current.eq_ignore_ascii_case(&path));
+            if matches_current && !self.is_video_path(&path) {
+                if self.auto_lyrics_rx.is_none() {
+                    let attempts = self
+                        .lyrics_retry_schedule
+                        .get(&path)
+                        .map(|(_, attempts)| *attempts)
+                        .unwrap_or(1);
+                    self.lyrics_retry_schedule.insert(
+                        path.to_lowercase(),
+                        (now + Duration::from_secs(3600), attempts),
+                    );
+                    if let Some(current_path) = current_path.as_ref() {
+                        self.lyrics_cache.remove(current_path);
+                    }
+                    retry_current = current_path.clone();
+                }
+            } else if let Some(queue_path) = upcoming
+                .iter()
+                .find(|queue_path| queue_path.eq_ignore_ascii_case(&path))
+                .filter(|queue_path| !self.is_video_path(queue_path))
+            {
+                let attempts = self
+                    .lyrics_retry_schedule
+                    .get(&path)
+                    .map(|(_, attempts)| *attempts)
+                    .unwrap_or(1);
+                self.lyrics_retry_schedule.insert(
+                    path.to_lowercase(),
+                    (now + Duration::from_secs(3600), attempts),
+                );
+                self.lyrics_cache.remove(queue_path);
+                retry_queue = true;
+            } else {
+                self.lyrics_retry_schedule.remove(&path.to_lowercase());
+            }
+        }
+
+        if let Some(path) = retry_current {
+            if let Some(track) = self
+                .current
+                .as_ref()
+                .filter(|track| track.path.eq_ignore_ascii_case(&path))
+                .cloned()
+            {
+                LocalAppLog::shared().info(
+                    "lyrics-retry",
+                    &format!(
+                        "Retrying lyrics lookup for '{}' after its backoff.",
+                        track.title
+                    ),
+                );
+                if let Some(profile) = self.lyrics_session_provider.clone() {
+                    self.fetch_lyrics_for_provider(&track, &profile, true);
+                } else {
+                    self.load_lyrics(&track);
+                    if self.lyrics_timed {
+                        self.lyrics_retry_schedule.remove(&path.to_lowercase());
+                    }
+                }
+            }
+        }
+        if retry_queue {
+            LocalAppLog::shared().info(
+                "lyrics-retry",
+                "Retrying lyrics preloads for upcoming queue tracks after their backoff.",
+            );
+            self.prefetch_upcoming_tracks();
+        }
+    }
+
+    fn fetch_lyrics_for_provider(&mut self, track: &Track, profile: &str, forced: bool) {
+        self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
+        let generation = self.lyrics_request_generation;
+        let track = track.clone();
+        let path = track.path.clone();
+        let profile = profile.to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.auto_lyrics_rx = Some(rx);
+        self.lyrics_in_flight.insert(track.path.to_lowercase());
+        self.ui.global::<State>().set_lyrics_searching(true);
+        std::thread::spawn(move || {
+            let mut client = music_player_core::lyrics::LrclibSearchClient::new();
+            let result =
+                music_player_core::lyrics::providers::search(&mut client, &track, &profile);
+            let completed_path = path.clone();
+            let _ = tx.send((path, generation, forced, result));
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| {
+                    app.lyrics_in_flight.remove(&completed_path.to_lowercase());
+                    app.poll_lyrics_search();
+                });
+            });
+        });
+    }
+
     pub(crate) fn load_lyrics(&mut self, track: &Track) {
+        self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
+        self.auto_lyrics_rx = None;
         self.lyrics_target = Some(track.path.clone());
         self.lyrics_doc = None;
         self.lyrics_raw = None;
         self.lyrics_timed = false;
-        self.auto_lyrics_rx = None;
 
         if self.is_video_path(&track.path) {
             let state = self.ui.global::<State>();
@@ -2484,7 +2711,7 @@ impl App {
         }
 
         let key = track.path.to_lowercase();
-        if self.lyrics_in_flight.contains(&key) {
+        if self.lyrics_in_flight.contains(&key) && self.lyrics_session_provider.is_none() {
             // Prefetch already running for this track; poll_lyrics_search will apply it when done.
             state.set_lyrics_searching(true);
             return;
@@ -2498,28 +2725,15 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         self.auto_lyrics_rx = Some(rx);
 
-        let store = self.store.clone();
-        let profile = self
-            .settings
-            .raw(music_player_core::settings::keys::LYRICS_PROVIDER)
-            .unwrap_or_else(|| "LRCLIB".into());
+        let profile = self.active_lyrics_provider();
+        let generation = self.lyrics_request_generation;
+        let forced = self.lyrics_session_provider.is_some();
         std::thread::spawn(move || {
             let mut client = music_player_core::lyrics::LrclibSearchClient::new();
             let result =
                 music_player_core::lyrics::providers::search(&mut client, &track, &profile);
-            if let Ok(Some(matched)) = &result {
-                let _ = store.cache_lyrics(
-                    &track_path,
-                    &music_player_core::db::lyrics::CachedLyrics {
-                        raw: matched.raw.clone(),
-                        source: matched.source.clone(),
-                        timed: matched.timed,
-                        pinned: false,
-                    },
-                );
-            }
             let completed_path = track_path.clone();
-            let _ = tx.send((track_path, result));
+            let _ = tx.send((track_path, generation, forced, result));
             let _ = slint::invoke_from_event_loop(move || {
                 crate::with_app(|app| {
                     app.lyrics_in_flight.remove(&completed_path.to_lowercase());
@@ -2596,7 +2810,7 @@ impl App {
         let Some(doc) = &self.lyrics_doc else { return };
         let active = doc.active_index(position_ms);
         let state = self.ui.global::<State>();
-        let word_bytes = if state.get_lyrics_style() == "Word by word" {
+        let word_bytes = if self.active_lyrics_style() == "Word by word" {
             let adjusted = doc.adjusted_position(position_ms);
             active.and_then(|i| doc.lines.get(i)).map_or(0, |line| {
                 let leading = line
@@ -2638,6 +2852,17 @@ impl App {
                 self.lyrics_rx = None;
                 let state = self.ui.global::<State>();
                 state.set_lyrics_searching(false);
+                if let Err(error) = &result {
+                    music_player_core::LocalAppLog::shared().error(
+                        "lyrics-search",
+                        &format!(
+                            "Manual lookup for '{}' via {} failed.",
+                            state.get_find_lyrics_title(),
+                            state.get_lyrics_search_provider()
+                        ),
+                        Some(error),
+                    );
+                }
                 match result {
                     Ok(mut results) => {
                         results.retain(|r| {
@@ -2695,15 +2920,21 @@ impl App {
                                     }
                                     _ => format!("{}{}", artist, duration_badge),
                                 };
-                                let is_timed = r
+                                let (is_timed, word_timed) = r
                                     .synced_lyrics
                                     .as_deref()
                                     .map(|s| {
-                                        !music_player_core::lyrics::parse_lyrics(s.trim())
-                                            .lines
-                                            .is_empty()
+                                        let document =
+                                            music_player_core::lyrics::parse_lyrics(s.trim());
+                                        (
+                                            !document.lines.is_empty(),
+                                            document
+                                                .lines
+                                                .iter()
+                                                .any(|line| !line.words.is_empty()),
+                                        )
                                     })
-                                    .unwrap_or(false);
+                                    .unwrap_or((false, false));
                                 LyricResultItem {
                                     title: ss(if r.track_name.trim().is_empty() {
                                         "Untitled"
@@ -2713,6 +2944,7 @@ impl App {
                                     artist: ss(&subtitle),
                                     badge: ss(if is_timed { "Timed" } else { "Plain" }),
                                     timed: is_timed,
+                                    word_timed,
                                     synced_id: ss(r.id.to_string()),
                                     plain_id: ss(r.id.to_string()),
                                 }
@@ -2723,14 +2955,69 @@ impl App {
                     }
                     Err(message) => state.set_lyrics_search_status(ss(message)),
                 }
+            } else if matches!(
+                rx.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ) {
+                self.lyrics_rx = None;
+                let state = self.ui.global::<State>();
+                state.set_lyrics_searching(false);
+                state.set_lyrics_search_status(ss(
+                    "Lyrics search stopped unexpectedly. Check the local log for details.",
+                ));
+                music_player_core::LocalAppLog::shared().error(
+                    "lyrics-search",
+                    "Manual lyrics search worker stopped before returning results.",
+                    None,
+                );
             }
         }
 
-        while let Ok((path, matched, already_local)) = self.prefetch_lyrics_rx.try_recv() {
+        while let Ok((path, generation, result, already_local, session_only)) =
+            self.prefetch_lyrics_rx.try_recv()
+        {
+            if generation != self.lyrics_provider_generation {
+                if self.lyrics_target.as_deref() != Some(&path) {
+                    self.lyrics_in_flight.remove(&path.to_lowercase());
+                }
+                continue;
+            }
             self.lyrics_in_flight.remove(&path.to_lowercase());
+            let matched = match result {
+                Ok(matched) => matched,
+                Err(error) => {
+                    self.schedule_lyrics_retry(&path, true);
+                    music_player_core::LocalAppLog::shared().warning(
+                        "lyrics-prefetch",
+                        &format!(
+                            "Lookup failed for {} using {}: {}",
+                            path,
+                            self.active_lyrics_provider(),
+                            error
+                        ),
+                    );
+                    if self.lyrics_target.as_deref() == Some(&path) {
+                        self.ui.global::<State>().set_lyrics_searching(false);
+                    }
+                    continue;
+                }
+            };
+            if matched.is_some() {
+                self.lyrics_retry_schedule.remove(&path.to_lowercase());
+            } else if !already_local
+                && self
+                    .settings
+                    .bool_or(music_player_core::settings::keys::AUTO_LOAD_LYRICS, true)
+            {
+                self.schedule_lyrics_retry(&path, false);
+            }
             self.lyrics_cache.insert(
                 path.clone(),
-                (Instant::now(), matched.clone(), already_local),
+                (
+                    Instant::now(),
+                    matched.clone(),
+                    already_local || session_only,
+                ),
             );
             let pinned = self
                 .store
@@ -2738,12 +3025,33 @@ impl App {
                 .ok()
                 .flatten()
                 .is_some_and(|entry| entry.pinned);
-            if self.lyrics_target.as_deref() == Some(&path) && !self.lyrics_timed && !pinned {
-                if let Some(m) = matched {
-                    self.apply_online_lyrics_match(&m, &path, !already_local);
-                    if !already_local {
+            if !already_local && !session_only && !pinned {
+                if let Some(matched) = matched.as_ref() {
+                    let entry = music_player_core::db::lyrics::CachedLyrics {
+                        raw: matched.raw.clone(),
+                        source: matched.source.clone(),
+                        timed: matched.timed,
+                        pinned: false,
+                    };
+                    if let Err(error) = self.store.cache_lyrics(&path, &entry) {
+                        music_player_core::LocalAppLog::shared().error(
+                            "lyrics-prefetch",
+                            &format!("Could not cache fetched lyrics for {path}."),
+                            Some(&error),
+                        );
+                    }
+                }
+            }
+            if self.lyrics_session_provider.is_none()
+                && self.lyrics_target.as_deref() == Some(&path)
+                && !self.lyrics_timed
+                && !pinned
+            {
+                if let Some(m) = matched.as_ref() {
+                    self.apply_online_lyrics_match(m, &path, false);
+                    if !already_local && !session_only {
                         self.lyrics_cache
-                            .insert(path.clone(), (Instant::now(), Some(m), true));
+                            .insert(path.clone(), (Instant::now(), Some(m.clone()), true));
                     }
                 } else {
                     self.ui.global::<State>().set_lyrics_searching(false);
@@ -2752,37 +3060,83 @@ impl App {
         }
 
         if let Some(rx) = &self.auto_lyrics_rx {
-            if let Ok((path, result)) = rx.try_recv() {
+            if let Ok((path, generation, forced, result)) = rx.try_recv() {
                 self.auto_lyrics_rx = None;
                 self.lyrics_in_flight.remove(&path.to_lowercase());
-                let matched_opt = result.as_ref().ok().cloned().flatten();
-                let is_target = self.lyrics_target.as_deref() == Some(&path);
-                let persist_now = is_target && !self.lyrics_timed && matched_opt.is_some();
-                self.lyrics_cache.insert(
-                    path.clone(),
-                    (Instant::now(), matched_opt.clone(), persist_now),
-                );
-
-                // Only apply if the track being viewed / played is still this track
-                if is_target {
-                    let state = self.ui.global::<State>();
-                    state.set_lyrics_searching(false);
-
-                    if let Some(matched) = matched_opt {
-                        let pinned = self
-                            .store
-                            .cached_lyrics(&path)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|entry| entry.pinned);
-                        if !self.lyrics_timed && !pinned {
-                            self.apply_online_lyrics_match(&matched, &path, true);
-                        }
-                    } else if !state.get_has_lyrics() {
-                        state.set_has_lyrics(false);
-                        state.set_lyrics_source(ss("none"));
-                    }
+                if generation != self.lyrics_request_generation
+                    || self.lyrics_target.as_deref() != Some(&path)
+                {
+                    return;
                 }
+                if let Err(error) = &result {
+                    music_player_core::LocalAppLog::shared().warning(
+                        "lyrics-fetch",
+                        &format!(
+                            "Automatic lookup for {} using {} failed: {}",
+                            path,
+                            self.active_lyrics_provider(),
+                            error
+                        ),
+                    );
+                }
+                let matched_opt = result.as_ref().ok().cloned().flatten();
+                if matched_opt.is_some() {
+                    self.lyrics_retry_schedule.remove(&path.to_lowercase());
+                } else if result.is_err()
+                    || self
+                        .settings
+                        .bool_or(music_player_core::settings::keys::AUTO_LOAD_LYRICS, true)
+                {
+                    self.schedule_lyrics_retry(&path, result.is_err());
+                }
+                if let Some(matched) = matched_opt.as_ref() {
+                    self.lyrics_cache.insert(
+                        path.clone(),
+                        (Instant::now(), Some(matched.clone()), !forced),
+                    );
+                } else {
+                    self.lyrics_cache.remove(&path);
+                }
+
+                let state = self.ui.global::<State>();
+                state.set_lyrics_searching(false);
+                if let Some(matched) = matched_opt {
+                    let pinned = self
+                        .store
+                        .cached_lyrics(&path)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|entry| entry.pinned);
+                    if forced || (!self.lyrics_timed && !pinned) {
+                        self.apply_online_lyrics_match(&matched, &path, !forced && !pinned);
+                    }
+                } else if forced && !state.get_has_lyrics() {
+                    state.set_lyrics_source(ss(format!(
+                        "No lyrics found via {} or its fallback sources.",
+                        self.active_lyrics_provider()
+                    )));
+                } else if !state.get_has_lyrics() {
+                    state.set_has_lyrics(false);
+                    state.set_lyrics_source(ss("none"));
+                }
+            } else if matches!(
+                rx.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ) {
+                let path = self.lyrics_target.clone();
+                self.auto_lyrics_rx = None;
+                if let Some(path) = path {
+                    self.lyrics_in_flight.remove(&path.to_lowercase());
+                    self.schedule_lyrics_retry(&path, true);
+                    music_player_core::LocalAppLog::shared().error(
+                        "lyrics-fetch",
+                        &format!(
+                            "Automatic lyrics worker stopped before returning results for {path}."
+                        ),
+                        None,
+                    );
+                }
+                self.ui.global::<State>().set_lyrics_searching(false);
             }
         }
     }

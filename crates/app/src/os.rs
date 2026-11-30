@@ -13,26 +13,25 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, SetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
-    ERROR_ALREADY_EXISTS,
+    CloseHandle, GetLastError, SetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT,
+    WPARAM,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryA};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, HHOOK, HICON, HWND_MESSAGE,
-    IDI_APPLICATION, LoadIconW, LoadImageW, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, SM_CXSMICON, SM_CYSMICON,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SendMessageTimeoutW,
-    SetForegroundWindow, SetTimer, SetWindowsHookExW, TrackPopupMenu, TranslateMessage,
-    UnhookWindowsHookEx, HC_ACTION, HWND_BROADCAST,
-    MF_SEPARATOR, MF_STRING, SMTO_ABORTIFHUNG, TPM_LEFTALIGN, TPM_RETURNCMD,
-    WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_CREATE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER,
-    WNDCLASSEXW,
+    AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, LoadIconW,
+    LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowsHookExW, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, HC_ACTION, HHOOK, HICON, HWND_BROADCAST, HWND_MESSAGE,
+    IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, MF_SEPARATOR, MF_STRING,
+    SMTO_ABORTIFHUNG, SM_CXSMICON, SM_CYSMICON, TPM_LEFTALIGN, TPM_RETURNCMD, WH_KEYBOARD_LL,
+    WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +124,11 @@ pub fn write_activation_handoff(args: &[String]) {
         return;
     }
     let base = directories::BaseDirs::new()
-        .map(|dirs| dirs.data_local_dir().join("MusicPlayer").join("Activations"))
+        .map(|dirs| {
+            dirs.data_local_dir()
+                .join("MusicPlayer")
+                .join("Activations")
+        })
         .unwrap_or_else(|| std::path::PathBuf::from("activations"));
     let _ = std::fs::create_dir_all(&base);
     let id = format!(
@@ -159,7 +162,11 @@ pub fn write_activation_handoff(args: &[String]) {
 
 pub fn poll_activations() -> Vec<ActivationPayload> {
     let base = directories::BaseDirs::new()
-        .map(|dirs| dirs.data_local_dir().join("MusicPlayer").join("Activations"))
+        .map(|dirs| {
+            dirs.data_local_dir()
+                .join("MusicPlayer")
+                .join("Activations")
+        })
         .unwrap_or_else(|| std::path::PathBuf::from("activations"));
     if !base.is_dir() {
         return Vec::new();
@@ -171,7 +178,11 @@ pub fn poll_activations() -> Vec<ActivationPayload> {
             if path.extension().and_then(|e| e.to_str()) == Some("json") {
                 if let Ok(content) = std::fs::read_to_string(&path) {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                        let verb = val.get("verb").and_then(|v| v.as_str()).unwrap_or("play").to_string();
+                        let verb = val
+                            .get("verb")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("play")
+                            .to_string();
                         let mut paths = Vec::new();
                         if let Some(arr) = val.get("paths").and_then(|p| p.as_array()) {
                             for item in arr {
@@ -200,7 +211,9 @@ static SINGLE_INSTANCE_MUTEX: std::sync::atomic::AtomicIsize =
 /// command-line files are handed off via `%LOCALAPPDATA%\MusicPlayer\Activations`.
 pub fn acquire_single_instance(args: &[String]) -> bool {
     unsafe {
-        let name: Vec<u16> = "Local\\MusicPlayer.SingleInstance\0".encode_utf16().collect();
+        let name: Vec<u16> = "Local\\MusicPlayer.SingleInstance\0"
+            .encode_utf16()
+            .collect();
         SetLastError(0);
         let mutex = CreateMutexW(ptr::null(), 1, name.as_ptr());
         if mutex.is_null() {
@@ -375,7 +388,9 @@ unsafe fn run_tray_thread(
         icon = LoadIconW(hinstance, 1 as *const u16);
     }
     if icon.is_null() {
-        if let Ok(exe_dir) = std::env::current_exe().map(|p| p.parent().unwrap_or(std::path::Path::new("")).to_path_buf()) {
+        if let Ok(exe_dir) = std::env::current_exe()
+            .map(|p| p.parent().unwrap_or(std::path::Path::new("")).to_path_buf())
+        {
             let candidates = [
                 exe_dir.join("assets/MusicPlayer.ico"),
                 exe_dir.join("../../crates/app/assets/MusicPlayer.ico"),
@@ -426,7 +441,8 @@ unsafe fn run_tray_thread(
     // Global media-key hook. The hook owner must pump messages on this thread.
     TRAY.with(|cell| {
         let mut state = cell.borrow_mut();
-        state.hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0);
+        state.hook =
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0);
     });
 
     let mut message = std::mem::zeroed::<windows_sys::Win32::UI::WindowsAndMessaging::MSG>();
@@ -464,7 +480,12 @@ fn notify_data(hwnd: HWND, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
     data
 }
 
-unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn tray_wnd_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match message {
         WM_CREATE => 0,
         WM_DESTROY => {
@@ -629,7 +650,11 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         menu,
         MF_STRING,
         TM_PLAY_PAUSE,
-        if playing { pause.as_ptr() } else { play.as_ptr() },
+        if playing {
+            pause.as_ptr()
+        } else {
+            play.as_ptr()
+        },
     );
     AppendMenuW(menu, MF_STRING, TM_NEXT, next.as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
@@ -661,7 +686,9 @@ unsafe fn show_tray_menu(hwnd: HWND) {
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
-        let key = (*(lparam as *const windows_sys::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT)).vkCode;
+        let key = (*(lparam
+            as *const windows_sys::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT))
+            .vkCode;
         let command = match key {
             VK_MEDIA_PLAY_PAUSE => Some(MediaCommand::PlayPause),
             VK_MEDIA_NEXT_TRACK => Some(MediaCommand::Next),

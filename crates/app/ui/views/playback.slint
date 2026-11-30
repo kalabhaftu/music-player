@@ -1,6 +1,6 @@
 import { State, Actions } from "../state.slint";
 import { TrackItem, QueueItem, LyricLineItem, EqBandItem } from "../models.slint";
-import { Palette, IcBtn, TextBtn, ActionBtn, PlayerSlider, VerticalEqSlider, SectionTitle, EmptyState, HeroDetail, CustomSelect, SyncedLyricsList } from "../widgets.slint";
+import { Palette, IcBtn, TextBtn, ActionBtn, PlayerSlider, VerticalEqSlider, SectionTitle, EmptyState, HeroDetail, CustomSelect, LyricsMenuButton, SyncedLyricsList } from "../widgets.slint";
 import { ScrollView, ListView } from "std-widgets.slint";
 
 // ---- Queue ------------------------------------------------------------------
@@ -316,14 +316,7 @@ export component LyricsView inherits Rectangle {
                     overflow: elide;
                 }
             }
-            if State.has-track : ActionBtn {
-                label: "Edit lyrics";
-                clicked => { Actions.open-edit-lyrics(); }
-            }
-            if State.has-track : ActionBtn {
-                label: "Find lyrics";
-                clicked => { Actions.open-find-lyrics(State.current-id); }
-            }
+            if State.has-track : LyricsMenuButton { }
         }
 
         Rectangle { height: 22px; }

@@ -10,11 +10,13 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{
     Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog,
-    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, ShellExecuteW, SIGDN_FILESYSPATH,
+    ShellExecuteW, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows_sys::Win32::Foundation::HGLOBAL;
-use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
 struct ComApartment;
@@ -154,7 +156,10 @@ pub fn save_file(default_name: &str, filter: &str) -> Option<String> {
         let _com = ComApartment::enter()?;
         let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL).ok()?;
         let _ = dialog.SetOptions(FOS_FORCEFILESYSTEM);
-        let name_u16: Vec<u16> = default_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let name_u16: Vec<u16> = default_name
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let _ = dialog.SetFileName(windows::core::PCWSTR(name_u16.as_ptr()));
 
         let (desc, spec) = if let Some((d, s)) = filter.split_once('|') {
@@ -312,7 +317,8 @@ impl ArtworkCache {
     }
 }
 
-static ARTWORK_CACHE: std::sync::OnceLock<std::sync::Mutex<ArtworkCache>> = std::sync::OnceLock::new();
+static ARTWORK_CACHE: std::sync::OnceLock<std::sync::Mutex<ArtworkCache>> =
+    std::sync::OnceLock::new();
 
 fn artwork_cache() -> &'static std::sync::Mutex<ArtworkCache> {
     ARTWORK_CACHE.get_or_init(|| std::sync::Mutex::new(ArtworkCache::new()))
@@ -330,7 +336,8 @@ struct DetailCache {
 unsafe impl Send for DetailCache {}
 unsafe impl Sync for DetailCache {}
 
-static DETAIL_CACHE: std::sync::OnceLock<std::sync::Mutex<DetailCache>> = std::sync::OnceLock::new();
+static DETAIL_CACHE: std::sync::OnceLock<std::sync::Mutex<DetailCache>> =
+    std::sync::OnceLock::new();
 
 fn detail_cache() -> &'static std::sync::Mutex<DetailCache> {
     DETAIL_CACHE.get_or_init(|| {
@@ -458,7 +465,8 @@ fn artwork_loader() -> &'static ArtworkLoader {
                             std::sync::atomic::AtomicBool::new(false);
                         if !ARTWORK_WAKE_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
                             let _ = slint::invoke_from_event_loop(|| {
-                                ARTWORK_WAKE_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+                                ARTWORK_WAKE_PENDING
+                                    .store(false, std::sync::atomic::Ordering::SeqCst);
                                 crate::with_app(|app| {
                                     app.poll_artwork_images();
                                 });
@@ -483,7 +491,10 @@ fn artwork_loader() -> &'static ArtworkLoader {
 /// Increments artwork request generation to cancel pending decode tasks from previous views
 pub fn bump_artwork_generation() -> u64 {
     let loader = artwork_loader();
-    let next = loader.generation.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
+    let next = loader
+        .generation
+        .fetch_add(1, std::sync::atomic::Ordering::Release)
+        + 1;
     if let Ok(mut pending) = loader.pending.lock() {
         pending.clear();
     }
@@ -764,8 +775,12 @@ pub fn prewarm_artwork_assets(path: &Path, accent_mode: &str, needs_blur: bool) 
         return;
     }
     match accent_mode {
-        "Artwork" => { let _ = extract_artwork_palette(path); }
-        "ArtworkV2" => { let _ = extract_artwork_palette_v2(path); }
+        "Artwork" => {
+            let _ = extract_artwork_palette(path);
+        }
+        "ArtworkV2" => {
+            let _ = extract_artwork_palette_v2(path);
+        }
         _ => {}
     }
     if needs_blur {
@@ -896,7 +911,8 @@ pub fn extract_video_thumbnail(video_path: &Path, cache_dir: &Path) -> Option<St
     encoder
         .write_image(&rgba, w, h, image::ExtendedColorType::Rgba8)
         .ok()?;
-    let saved = music_player_core::metadata::save_artwork_to_cache_in(cache_dir, &png_bytes).ok()?;
+    let saved =
+        music_player_core::metadata::save_artwork_to_cache_in(cache_dir, &png_bytes).ok()?;
     Some(saved.to_string_lossy().to_string())
 }
 
@@ -937,8 +953,7 @@ pub fn save_artwork_to_documents(
     let mut clean: String = title
         .chars()
         .map(|c| {
-            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()
-            {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
                 '_'
             } else {
                 c
@@ -957,7 +972,10 @@ pub fn save_artwork_to_documents(
     let mut candidate = target_dir.join(format!("{clean}.{ext}"));
     let mut counter = 2u32;
     while candidate.exists() {
-        if std::fs::read(&candidate).map(|b| b == bytes).unwrap_or(false) {
+        if std::fs::read(&candidate)
+            .map(|b| b == bytes)
+            .unwrap_or(false)
+        {
             return Ok(candidate);
         }
         candidate = target_dir.join(format!("{clean} ({counter}).{ext}"));
@@ -974,7 +992,7 @@ pub fn save_window_placement(hwnd: isize, store: &music_player_core::LibraryStor
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowPlacement, WINDOWPLACEMENT, SW_SHOWMAXIMIZED,
+            GetWindowPlacement, SW_SHOWMAXIMIZED, WINDOWPLACEMENT,
         };
         let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
         wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
@@ -998,26 +1016,58 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
     }
     #[cfg(windows)]
     unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, ShowWindow, SW_MAXIMIZE, SWP_NOZORDER, SWP_NOACTIVATE,
-        };
-        use windows_sys::Win32::Graphics::Gdi::{
-            MonitorFromRect, MONITOR_DEFAULTTONULL,
-        };
         use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE,
+        };
 
-        let x = store.get_setting("window-pos-x").ok().flatten().and_then(|s| s.parse::<i32>().ok());
-        let y = store.get_setting("window-pos-y").ok().flatten().and_then(|s| s.parse::<i32>().ok());
-        let w = store.get_setting("window-pos-w").ok().flatten().and_then(|s| s.parse::<i32>().ok());
-        let h = store.get_setting("window-pos-h").ok().flatten().and_then(|s| s.parse::<i32>().ok());
-        let is_maximized = store.get_setting("window-maximized").ok().flatten().as_deref() == Some("true");
+        let x = store
+            .get_setting("window-pos-x")
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<i32>().ok());
+        let y = store
+            .get_setting("window-pos-y")
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<i32>().ok());
+        let w = store
+            .get_setting("window-pos-w")
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<i32>().ok());
+        let h = store
+            .get_setting("window-pos-h")
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<i32>().ok());
+        let is_maximized = store
+            .get_setting("window-maximized")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("true");
 
         if let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) {
             if w >= 720 && h >= 500 {
-                let rect = RECT { left: x, top: y, right: x + w, bottom: y + h };
+                let rect = RECT {
+                    left: x,
+                    top: y,
+                    right: x + w,
+                    bottom: y + h,
+                };
                 let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONULL);
                 if !monitor.is_null() {
-                    SetWindowPos(hwnd as _, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                    SetWindowPos(
+                        hwnd as _,
+                        std::ptr::null_mut(),
+                        x,
+                        y,
+                        w,
+                        h,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
                 }
             }
         }
@@ -1104,4 +1154,3 @@ pub fn available_disk_space_bytes(path: &Path) -> Option<u64> {
         None
     }
 }
-

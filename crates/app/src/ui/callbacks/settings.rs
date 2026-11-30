@@ -68,6 +68,14 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 }
             }
             let result = LocalAppLog::shared().export_to(dest);
+            match &result {
+                Ok(()) => LocalAppLog::shared().info("logs", "Exported diagnostic log archive."),
+                Err(error) => LocalAppLog::shared().error(
+                    "logs",
+                    "Could not export diagnostic log archive.",
+                    Some(error),
+                ),
+            }
             let mut app = a.borrow_mut();
             match result {
                 Ok(()) => app.show_notice(
@@ -79,42 +87,6 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                     NoticeSeverity::Error,
                 ),
             }
-        });
-    }
-    {
-        let a = app.clone();
-        ui.global::<Actions>().on_export_library_backup(move || {
-            let default_name = format!(
-                "music-player-library-{}.mpdb",
-                chrono::Local::now().format("%Y%m%d-%H%M%S")
-            );
-            let Some(path) =
-                save_file(&default_name, "Music Player library backup (*.mpdb)|*.mpdb")
-            else {
-                return;
-            };
-            a.borrow_mut().create_library_backup(PathBuf::from(path));
-        });
-    }
-    {
-        let a = app.clone();
-        ui.global::<Actions>().on_restore_library_backup(move || {
-            let Some(path) = pick_file("Music Player library backup (*.mpdb)|*.mpdb") else {
-                return;
-            };
-            let mut app = a.borrow_mut();
-            app.confirm_action = Some(ConfirmAction::RestoreLibraryBackup(PathBuf::from(&path)));
-            let state = app.ui.global::<State>();
-            state.set_confirm_message(ss(
-                "Replace this app's playlists, settings, ratings, listening history, and saved queue with the selected backup? Music files are not copied.",
-            ));
-            state.set_confirm_button_label(ss("Restore library"));
-            state.set_confirm_has_choices(false);
-            state.set_confirm_danger(true);
-            app.open_modal("confirm");
-            app.ui
-                .global::<State>()
-                .set_modal_title(ss("Restore library backup?"));
         });
     }
     {
@@ -146,13 +118,14 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_set_accent_preset(move |name| {
             let mut app = a.borrow_mut();
-            if app.settings.raw(music_player_core::settings::keys::ACCENT_MODE)
+            if app
+                .settings
+                .raw(music_player_core::settings::keys::ACCENT_MODE)
                 .as_deref()
                 == Some("ArtworkV2")
-                && !app.settings.bool_or(
-                    music_player_core::settings::keys::TRANSPARENT_WINDOW,
-                    false,
-                )
+                && !app
+                    .settings
+                    .bool_or(music_player_core::settings::keys::TRANSPARENT_WINDOW, false)
             {
                 return;
             }
@@ -497,10 +470,8 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             state.set_navigation_collapsed(collapsed);
             state.set_navigation_icon_only(icon_only);
             state.set_sidebar_mode_menu_open(false);
-            app.settings.set_raw(
-                music_player_core::settings::keys::NAVIGATION_MODE,
-                mode,
-            );
+            app.settings
+                .set_raw(music_player_core::settings::keys::NAVIGATION_MODE, mode);
             app.settings.set_raw(
                 music_player_core::settings::keys::SIDEBAR_COLLAPSED,
                 &collapsed.to_string(),
@@ -539,14 +510,28 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>().on_close_immersive_player(move || {
-            let app = a.borrow();
+            let mut app = a.borrow_mut();
             let was_fullscreen = app.ui.window().is_fullscreen()
                 || app.ui.global::<State>().get_immersive_fullscreen();
             let state = app.ui.global::<State>();
+            let was_lyrics_open = state.get_immersive_lyrics_open();
+            let return_to_lyrics_view = state.get_view() == "Lyrics";
             state.set_immersive_fullscreen(false);
             state.set_immersive_player_open(false);
             state.set_immersive_lyrics_open(false);
+            state.set_immersive_lyrics_maximized(false);
             drop(state);
+            if was_lyrics_open
+                || app.lyrics_session_provider.is_some()
+                || app.lyrics_session_style.is_some()
+            {
+                app.clear_lyrics_session_overrides();
+                if return_to_lyrics_view {
+                    if let Some(track) = app.current.clone() {
+                        app.load_lyrics(&track);
+                    }
+                }
+            }
             if was_fullscreen {
                 app.ui.window().set_fullscreen(false);
             }
@@ -584,11 +569,20 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             let mut app = a.borrow_mut();
             let state = app.ui.global::<State>();
             let open = !state.get_immersive_lyrics_open();
+            let return_to_lyrics_view = state.get_view() == "Lyrics";
             state.set_immersive_lyrics_open(open);
+            state.set_immersive_lyrics_maximized(false);
             drop(state);
             if open {
                 if let Some(track) = app.current.clone() {
                     app.load_lyrics(&track);
+                }
+            } else {
+                app.clear_lyrics_session_overrides();
+                if return_to_lyrics_view {
+                    if let Some(track) = app.current.clone() {
+                        app.load_lyrics(&track);
+                    }
                 }
             }
         });

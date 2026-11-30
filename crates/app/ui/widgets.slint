@@ -286,8 +286,12 @@ export component SyncedLyricsList inherits Rectangle {
     in property <color> active-color: Palette.text;
     in property <color> inactive-color: Palette.muted;
     in property <float> inactive-opacity: 0.42;
+    in property <length> inactive-blur: 0px;
     in property <color> hover-bg: Palette.overlay;
     in property <color> resume-bg: Palette.raised;
+
+    property <string> display-style: State.lyrics-session-style != "" ? State.lyrics-session-style : State.lyrics-style;
+    property <duration> lyric-transition: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 420ms : 220ms);
 
     property <length> active-line-y: -1px;
     property <length> active-line-h: 0px;
@@ -295,7 +299,7 @@ export component SyncedLyricsList inherits Rectangle {
 
     property <length> scroll-target: 0px;
     animate scroll-target {
-        duration: State.motion-style == "Off" || State.lyrics-style != "Word by word" ? 0ms : 240ms;
+        duration: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 420ms : 240ms);
         easing: ease-out;
     }
     changed scroll-target => {
@@ -360,6 +364,11 @@ export component SyncedLyricsList inherits Rectangle {
                 animate background { duration: 120ms; }
 
                 property <bool> is-current: index == State.lyrics-active-line;
+                property <int> focus-distance: State.lyrics-active-line < 0 ? 999 : (index > State.lyrics-active-line ? index - State.lyrics-active-line : State.lyrics-active-line - index);
+                property <float> falloff-opacity: focus-distance == 999 ? root.inactive-opacity : (focus-distance == 1 ? max(root.inactive-opacity, 0.62) : (focus-distance == 2 ? max(root.inactive-opacity, 0.50) : (focus-distance == 3 ? max(root.inactive-opacity, 0.42) : root.inactive-opacity)));
+                property <length> line-blur: !State.lyrics-timed || State.lyrics-active-line < 0 || is-current || root.inactive-blur <= 0px
+                    ? 0px
+                    : (focus-distance == 1 ? min(root.inactive-blur, 0.8px) : (focus-distance == 2 ? min(root.inactive-blur, 1.2px) : (focus-distance == 3 ? min(root.inactive-blur, 1.8px) : root.inactive-blur)));
                 property <length> box-y: self.y;
                 changed is-current => {
                     if (self.is-current && self.y > 0px) {
@@ -398,20 +407,41 @@ export component SyncedLyricsList inherits Rectangle {
                     padding-right: 14px;
                     alignment: center;
 
-                    if !line-box.is-current || !line.has-words || State.lyrics-style != "Word by word" : Text {
+                    if !line-box.is-current || !line.has-words || root.display-style != "Word by word" : Rectangle {
                         width: 100%;
-                        text: line.text;
-                        color: line-box.is-current ? root.active-color : root.inactive-color;
-                        opacity: line-box.is-current ? 1.0 : (line-ta.has-hover ? 0.9 : root.inactive-opacity);
-                        font-size: line-box.is-current ? root.active-font-size : root.inactive-font-size;
-                        font-weight: line-box.is-current ? root.active-font-weight : root.inactive-font-weight;
-                        vertical-alignment: center;
-                        horizontal-alignment: root.left-aligned ? left : center;
-                        wrap: word-wrap;
-                        animate color { duration: 220ms; }
-                        animate opacity { duration: 220ms; }
+                        height: regular-text.preferred-height;
+                        clip: true;
+                        if !line-box.is-current && line-box.line-blur > 0px : Text {
+                            x: line-box.line-blur * 0.35;
+                            y: line-box.line-blur * 0.2;
+                            width: 100%;
+                            height: parent.height;
+                            text: line.text;
+                            color: root.inactive-color;
+                            opacity: line-box.falloff-opacity * 0.24;
+                            font-size: root.inactive-font-size;
+                            font-weight: root.inactive-font-weight;
+                            vertical-alignment: center;
+                            horizontal-alignment: root.left-aligned ? left : center;
+                            wrap: word-wrap;
+                            animate opacity { duration: root.lyric-transition; }
+                        }
+                        regular-text := Text {
+                            width: 100%;
+                            text: line.text;
+                            color: line-box.is-current ? root.active-color : root.inactive-color;
+                            opacity: line-box.is-current ? 1.0 : (line-ta.has-hover ? 0.9 : line-box.falloff-opacity);
+                            font-size: line-box.is-current ? root.active-font-size : root.inactive-font-size;
+                            font-weight: line-box.is-current ? root.active-font-weight : root.inactive-font-weight;
+                            vertical-alignment: center;
+                            horizontal-alignment: root.left-aligned ? left : center;
+                            wrap: word-wrap;
+                            animate color { duration: root.lyric-transition; }
+                            animate opacity { duration: root.lyric-transition; }
+                            animate font-size { duration: root.lyric-transition; easing: ease-out; }
+                        }
                     }
-                    if line-box.is-current && line.has-words && State.lyrics-style == "Word by word" : Rectangle {
+                    if line-box.is-current && line.has-words && root.display-style == "Word by word" : Rectangle {
                         width: 100%;
                         height: word-measure.preferred-height;
                         property <int> sung: State.lyrics-word-bytes;
@@ -442,7 +472,7 @@ export component SyncedLyricsList inherits Rectangle {
                             selection-background-color: transparent;
                         }
                     }
-                    if State.lyrics-style == "Word by word" && line.backing != "" : Text {
+                    if root.display-style == "Word by word" && line.backing != "" : Text {
                         width: 100%;
                         text: line.backing;
                         color: line-box.is-current ? root.active-color : root.inactive-color;
@@ -451,7 +481,7 @@ export component SyncedLyricsList inherits Rectangle {
                         horizontal-alignment: root.left-aligned ? left : center;
                         wrap: word-wrap;
                     }
-                    if State.lyrics-style == "Word by word" && line.translation != "" : Text {
+                    if root.display-style == "Word by word" && line.translation != "" : Text {
                         width: 100%;
                         text: line.translation;
                         color: root.inactive-color;
@@ -460,7 +490,7 @@ export component SyncedLyricsList inherits Rectangle {
                         horizontal-alignment: root.left-aligned ? left : center;
                         wrap: word-wrap;
                     }
-                    if State.lyrics-style == "Word by word" && line.romanization != "" && line.romanization != line.translation : Text {
+                    if root.display-style == "Word by word" && line.romanization != "" && line.romanization != line.translation : Text {
                         width: 100%;
                         text: line.romanization;
                         color: root.inactive-color;
@@ -880,6 +910,137 @@ export component CustomSelect inherits Rectangle {
                                 overflow: elide;
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component LyricsMenuRow inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    callback clicked();
+    height: 32px;
+    border-radius: 6px;
+    background: hit.has-hover ? Palette.hover : transparent;
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 8px;
+        spacing: 9px;
+        Image { source: root.icon; width: 14px; height: 14px; colorize: hit.has-hover ? Palette.text : Palette.muted; }
+        Text {
+            text: root.label;
+            color: hit.has-hover ? Palette.text : Palette.text-subtle;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component LyricsMenuButton inherits Rectangle {
+    property <bool> is-open: menu.is-open;
+    property <length> menu-height: 192px;
+
+    width: 34px;
+    height: 34px;
+
+    IcBtn {
+        icon: @image-url("../assets/icons/more.svg");
+        icon-size: 15px;
+        tint: Palette.muted;
+        hover-tint: Palette.text;
+        tooltip: "Lyrics options";
+        clicked => {
+            if root.is-open { menu.close(); }
+            else { menu.show(); }
+        }
+    }
+
+    menu := PopupWindow {
+        close-policy: PopupClosePolicy.close-on-click-outside;
+        x: max(12px - root.absolute-position.x, min(0px, (State.window-width * 1px - 12px) - (root.absolute-position.x + self.width)));
+        y: root.absolute-position.y + root.height + self.height + 8px > State.window-height * 1px
+            ? -(root.height + self.height + 8px)
+            : root.height + 4px;
+        width: 274px;
+        height: root.menu-height;
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Palette.border;
+            background: Palette.panel-3;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000058;
+            clip: true;
+
+            VerticalLayout {
+                padding: 7px;
+                spacing: 3px;
+                Text {
+                    text: "LYRICS";
+                    height: 17px;
+                    color: Palette.muted-2;
+                    font-size: 9px;
+                    font-weight: 750;
+                    letter-spacing: 1px;
+                    vertical-alignment: center;
+                }
+                LyricsMenuRow {
+                    label: "Find lyrics";
+                    icon: @image-url("../assets/icons/search.svg");
+                    clicked => { menu.close(); Actions.open-find-lyrics(State.current-id); }
+                }
+                LyricsMenuRow {
+                    label: "Edit lyrics";
+                    icon: @image-url("../assets/icons/tag.svg");
+                    clicked => { menu.close(); Actions.open-edit-lyrics(); }
+                }
+                Rectangle { height: 1px; background: Palette.border; }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    Text {
+                        text: "Provider";
+                        width: 55px;
+                        color: Palette.text-subtle;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                    CustomSelect {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        height: 30px;
+                        max-popup-height: 290px;
+                        options: ["LRCLIB", "LRCLIB + lyrics.ovh", "Lokal providers", "BiniLyrics", "BetterLyrics", "BetterLyrics Portato", "LyricsPlus", "Unison", "KuGou", "Spicy Lyrics", "lyrics.ovh"];
+                        current-value: State.lyrics-session-provider != "" ? State.lyrics-session-provider : State.lyrics-provider;
+                        selected(value) => { Actions.select-lyrics-session-provider(value); }
+                    }
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    Text {
+                        text: "Display";
+                        width: 55px;
+                        color: Palette.text-subtle;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                    CustomSelect {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        height: 30px;
+                        options: ["Classic", "Word by word"];
+                        current-value: State.lyrics-session-style != "" ? State.lyrics-session-style : State.lyrics-style;
+                        selected(value) => { Actions.select-lyrics-session-style(value); }
                     }
                 }
             }

@@ -158,7 +158,11 @@ impl QueryDispatcher {
 
             // Run database query off the UI thread using the LibraryStore reader pool
             let result = match task.payload {
-                QueryPayload::TrackPage { query, view, cache_key } => {
+                QueryPayload::TrackPage {
+                    query,
+                    view,
+                    cache_key,
+                } => {
                     let result = load_track_page(&task.store, query, view == "Search");
                     QueryResult::TrackPage {
                         view,

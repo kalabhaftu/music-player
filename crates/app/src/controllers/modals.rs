@@ -835,18 +835,10 @@ impl App {
             .map(file_name)
             .unwrap_or_default()));
         state.set_tags_has_artwork(effective_artwork.is_some());
-        let extension = Path::new(&track.path)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let tags_write_supported = !matches!(extension.as_str(), "ogg" | "oga" | "opus");
-        state.set_tags_write_supported(tags_write_supported);
-        state.set_tags_format_note(ss(if tags_write_supported {
-            music_player_core::custom_field_format(Path::new(&track.path)).unwrap_or("")
-        } else {
-            "Tag editing is unavailable for OGG, OGA, and Opus files"
-        }));
+        state.set_tags_format_note(ss(music_player_core::custom_field_format(Path::new(
+            &track.path,
+        ))
+        .unwrap_or("")));
         self.tags_additional = read_additional_standard_fields(Path::new(&track.path))
             .into_iter()
             .collect();
@@ -1120,6 +1112,7 @@ impl App {
         let state = self.ui.global::<State>();
         state.set_find_lyrics_title(ss(&track.title));
         state.set_find_lyrics_artist(ss(&track.artist));
+        state.set_lyrics_search_provider(ss(self.active_lyrics_provider()));
         state.set_lyrics_results(ui_model(Vec::<LyricResultItem>::new()).into());
         state.set_lyrics_search_status(ss(""));
         self.open_modal("find-lyrics");
@@ -1130,20 +1123,70 @@ impl App {
         let state = self.ui.global::<State>();
         let title = state.get_find_lyrics_title().to_string();
         let artist = state.get_find_lyrics_artist().to_string();
+        let selected_profile = state.get_lyrics_search_provider().to_string();
+        let profile = if music_player_core::lyrics::providers::PROVIDER_OPTIONS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(&selected_profile))
+        {
+            selected_profile
+        } else {
+            self.active_lyrics_provider()
+        };
+        let mut track = self
+            .current
+            .clone()
+            .filter(|track| self.lyrics_target.as_deref() == Some(track.path.as_str()))
+            .or_else(|| {
+                self.lyrics_target
+                    .as_deref()
+                    .and_then(|path| self.store.get_track(path).ok().flatten())
+            });
+        let Some(mut track) = track.take() else {
+            state.set_lyrics_searching(false);
+            state.set_lyrics_search_status(ss("The selected track is no longer in the library."));
+            return;
+        };
+        track.title = title.clone();
+        track.artist = artist.clone();
         state.set_lyrics_searching(true);
-        state.set_lyrics_search_status(ss("Searching LRCLIB…"));
+        state.set_lyrics_search_status(ss(format!("Searching {profile}…")));
         let (tx, rx) = mpsc::channel();
         self.lyrics_rx = Some(rx);
         self.lyrics_results.clear();
         std::thread::spawn(move || {
             let mut client = LrclibSearchClient::new();
-            let _ = tx.send(client.search(&title, &artist));
+            let results = if profile == "LRCLIB" || profile == "LRCLIB + lyrics.ovh" {
+                match client.search(&title, &artist) {
+                    Ok(results) if !results.is_empty() => Ok(results),
+                    _ => {
+                        music_player_core::lyrics::providers::search(&mut client, &track, &profile)
+                            .map(|matched| {
+                                matched.map(|item| vec![item.result]).unwrap_or_default()
+                            })
+                    }
+                }
+            } else {
+                music_player_core::lyrics::providers::search(&mut client, &track, &profile)
+                    .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default())
+            };
+            let _ = tx.send(results);
             let _ = slint::invoke_from_event_loop(|| {
                 crate::with_app(|app| {
                     app.poll_lyrics_search();
                 });
             });
         });
+    }
+
+    pub(crate) fn select_lyrics_search_provider(&mut self, profile: &str) {
+        if music_player_core::lyrics::providers::PROVIDER_OPTIONS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(profile))
+        {
+            self.ui
+                .global::<State>()
+                .set_lyrics_search_provider(ss(profile));
+        }
     }
 
     pub(crate) fn use_lyric_result(&mut self, id: &str, timed: bool) {
@@ -1172,6 +1215,7 @@ impl App {
             return;
         }
         let _ = self.store.update_track_lyrics_status(&path, true);
+        self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache.remove(&path);
         if let Ok(Some(track)) = self.store.get_track(&path) {
             self.load_lyrics(&track);
@@ -1266,6 +1310,7 @@ impl App {
         }
         let has_lyrics = !text.trim().is_empty();
         let _ = self.store.update_track_lyrics_status(&path, has_lyrics);
+        self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache.remove(&path);
         if let Ok(Some(track)) = self.store.get_track(&path) {
             self.load_lyrics(&track);
@@ -1300,6 +1345,7 @@ impl App {
             },
         );
         let _ = self.store.update_track_lyrics_status(&path, false);
+        self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache
             .insert(path.clone(), (Instant::now(), None, false));
         if let Ok(Some(track)) = self.store.get_track(&path) {
@@ -1402,7 +1448,6 @@ impl App {
             }
             ConfirmAction::DeletePlaylist(id) => self.delete_playlist(&id),
             ConfirmAction::RestoreBackup(path) => self.restore_backup(&path),
-            ConfirmAction::RestoreLibraryBackup(path) => self.restore_library_backup(path),
             ConfirmAction::RemoveLyrics => self.remove_lyrics(),
         }
         self.close_modal();

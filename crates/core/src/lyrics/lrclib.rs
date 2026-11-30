@@ -515,7 +515,6 @@ impl LrclibSearchClient {
 
         let started = Instant::now();
         let deadline = started + Duration::from_secs(30);
-        let mut attempt = 0usize;
 
         loop {
             let wait_for = {
@@ -554,14 +553,7 @@ impl LrclibSearchClient {
                 Duration::from_secs(12),
             ) {
                 Ok(response) => response,
-                Err(error) => {
-                    if attempt == 0 {
-                        attempt += 1;
-                        std::thread::sleep(Duration::from_millis(500));
-                        continue;
-                    }
-                    return Err(format!("Network error: {error}"));
-                }
+                Err(error) => return Err(format!("Network error: {error}")),
             };
 
             match response.status {
@@ -576,10 +568,6 @@ impl LrclibSearchClient {
                     }
                     self.backoff_until = Some(until);
                     return Err(RATE_LIMITED.to_string());
-                }
-                408 | 500 | 502 | 503 | 504 if attempt == 0 => {
-                    attempt += 1;
-                    std::thread::sleep(Duration::from_millis(700));
                 }
                 status => {
                     return Err(format!("LRCLIB returned HTTP {status}."));

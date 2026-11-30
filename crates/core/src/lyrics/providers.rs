@@ -583,51 +583,26 @@ fn lookup(provider: &str, q: &Query) -> Option<LyricsMatch> {
     raw_match(provider, q, raw)
 }
 
-/// Fetch a track using the chosen policy. Local and cached lyrics are resolved
-/// by the caller before any song metadata is sent to online services.
-pub fn search(
+fn search_lokal_fallback(
     client: &mut LrclibSearchClient,
     track: &Track,
-    profile: &str,
+    excluded: &[&str],
 ) -> Result<Option<LyricsMatch>, String> {
-    let lrclib = |client: &mut LrclibSearchClient| {
-        client.search_best_match(
-            &track.title,
-            &track.artist,
-            track.duration_ms as f64 / 1000.0,
-        )
-    };
-    if profile == "LRCLIB" {
-        return lrclib(client);
-    }
-    if profile == "lyrics.ovh" {
-        return ovh::search(&track.title, &track.artist);
-    }
-    if profile == "LRCLIB + lyrics.ovh" {
-        let primary = lrclib(client);
-        if matches!(&primary, Ok(Some(_))) {
-            return primary;
-        }
-        return ovh::search(&track.title, &track.artist).or(primary);
-    }
     let (title, artist) = normalize_query(&track.title, &track.artist);
     if title.is_empty() || artist.is_empty() {
         return Ok(None);
     }
     let isrc =
         crate::metadata::read_track_isrc(std::path::Path::new(&track.path)).unwrap_or_default();
-    let q = Query {
+    let query = Query {
         title,
         artist,
         album: track.album.clone(),
         duration: (track.duration_ms + 500) / 1000,
         isrc,
     };
-    if profile != "Lokal providers" {
-        return Ok(lookup(profile, &q));
-    }
     let results = std::thread::scope(|scope| {
-        let q = &q;
+        let query = &query;
         let workers: Vec<_> = [
             "BiniLyrics",
             "Spicy Lyrics",
@@ -638,18 +613,32 @@ pub fn search(
             "KuGou",
         ]
         .into_iter()
-        .map(|source| scope.spawn(move || lookup(source, q)))
+        .filter(|source| !excluded.iter().any(|item| item.eq_ignore_ascii_case(source)))
+        .map(|source| scope.spawn(move || lookup(source, query)))
         .collect();
-        let primary = scope.spawn(|| lrclib(client));
+        let primary = (!excluded.iter().any(|item| item.eq_ignore_ascii_case("LRCLIB")))
+            .then(|| scope.spawn(|| client.search_best_match(
+                &track.title,
+                &track.artist,
+                track.duration_ms as f64 / 1000.0,
+            )));
         let mut results: Vec<_> = workers
             .into_iter()
             .filter_map(|worker| worker.join().ok().flatten())
             .collect();
         if let Some(position) = results.iter().position(|result| result.source == "KuGou") {
-            if let Some(result) = primary.join().ok().and_then(Result::ok).flatten() {
+            if let Some(result) = primary
+                .and_then(|worker| worker.join().ok())
+                .and_then(Result::ok)
+                .flatten()
+            {
                 results.insert(position, result);
             }
-        } else if let Some(result) = primary.join().ok().and_then(Result::ok).flatten() {
+        } else if let Some(result) = primary
+            .and_then(|worker| worker.join().ok())
+            .and_then(Result::ok)
+            .flatten()
+        {
             results.push(result);
         }
         results
@@ -676,5 +665,67 @@ pub fn search(
     if best.is_some() {
         return Ok(best);
     }
+    if excluded.iter().any(|item| item.eq_ignore_ascii_case("lyrics.ovh")) {
+        return Ok(None);
+    }
     ovh::search(&track.title, &track.artist)
+}
+
+/// Fetch a track using the chosen policy. Local and cached lyrics are resolved
+/// by the caller before any song metadata is sent to online services.
+pub fn search(
+    client: &mut LrclibSearchClient,
+    track: &Track,
+    profile: &str,
+) -> Result<Option<LyricsMatch>, String> {
+    let lrclib = |client: &mut LrclibSearchClient| {
+        client.search_best_match(
+            &track.title,
+            &track.artist,
+            track.duration_ms as f64 / 1000.0,
+        )
+    };
+    if profile == "LRCLIB" {
+        return match lrclib(client) {
+            Ok(Some(result)) => Ok(Some(result)),
+            _ => search_lokal_fallback(client, track, &["LRCLIB"]),
+        };
+    }
+    if profile == "lyrics.ovh" {
+        return match ovh::search(&track.title, &track.artist) {
+            Ok(Some(result)) => Ok(Some(result)),
+            _ => search_lokal_fallback(client, track, &["lyrics.ovh"]),
+        };
+    }
+    if profile == "LRCLIB + lyrics.ovh" {
+        let primary = lrclib(client);
+        if matches!(&primary, Ok(Some(_))) {
+            return primary;
+        }
+        let secondary = ovh::search(&track.title, &track.artist);
+        if matches!(&secondary, Ok(Some(_))) {
+            return secondary;
+        }
+        return search_lokal_fallback(client, track, &["LRCLIB", "lyrics.ovh"]);
+    }
+    let (title, artist) = normalize_query(&track.title, &track.artist);
+    if title.is_empty() || artist.is_empty() {
+        return Ok(None);
+    }
+    let isrc =
+        crate::metadata::read_track_isrc(std::path::Path::new(&track.path)).unwrap_or_default();
+    let q = Query {
+        title,
+        artist,
+        album: track.album.clone(),
+        duration: (track.duration_ms + 500) / 1000,
+        isrc,
+    };
+    if profile != "Lokal providers" {
+        if let Some(result) = lookup(profile, &q) {
+            return Ok(Some(result));
+        }
+        return search_lokal_fallback(client, track, &[profile]);
+    }
+    search_lokal_fallback(client, track, &[])
 }

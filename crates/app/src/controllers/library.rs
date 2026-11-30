@@ -107,8 +107,7 @@ impl App {
             std::thread::Builder::new()
                 .name("startup-reconcile".to_string())
                 .spawn(move || {
-                    let reconciliation =
-                        availability.reconcile_indexed_tracks(&[], &[], None);
+                    let reconciliation = availability.reconcile_indexed_tracks(&[], &[], None);
                     let _ = availability.clear_unavailable_tracks_that_exist();
                     if reconciliation.unavailable_count > 0 || reconciliation.recovered_count > 0 {
                         LocalAppLog::shared().info(
@@ -133,13 +132,6 @@ impl App {
     }
 
     pub(crate) fn start_scan(&mut self, roots: &[String], force: bool) {
-        if self.library_restore_in_progress {
-            self.show_notice(
-                "Wait for the library restore to finish before starting a scan.",
-                NoticeSeverity::Warning,
-            );
-            return;
-        }
         let paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
         let ignored: Vec<PathBuf> = self
             .settings
@@ -153,6 +145,16 @@ impl App {
             .scan
             .start(&paths, &ignored, force, Some(&extensions), Some(tx));
         if started {
+            LocalAppLog::shared().info(
+                "library-scan",
+                &format!(
+                    "Started {} scan for {} root(s), {} ignored folder(s), and {} enabled extension(s).",
+                    if force { "forced" } else { "incremental" },
+                    paths.len(),
+                    ignored.len(),
+                    extensions.len()
+                ),
+            );
             self.scan_progress_rx = Some(rx);
             self.settings.set_raw(
                 music_player_core::settings::keys::LIBRARY_LAST_SCAN_UTC,
@@ -160,6 +162,10 @@ impl App {
             );
             self.ui.global::<State>().set_scan_outcome(ss(""));
         } else {
+            LocalAppLog::shared().info(
+                "library-scan",
+                "Ignored scan request because a scan is already running.",
+            );
             self.show_notice("Scan is already running.", NoticeSeverity::Informational);
         }
         self.publish_scan();
@@ -184,6 +190,11 @@ impl App {
             match result {
                 Ok(index) => self.finish_scan(&index),
                 Err(message) => {
+                    LocalAppLog::shared().error(
+                        "library-scan",
+                        "Library scan failed.",
+                        Some(&message),
+                    );
                     self.ui
                         .global::<State>()
                         .set_scan_outcome(ss(format!("Scan failed: {}", message)));
@@ -204,6 +215,18 @@ impl App {
     }
 
     pub(crate) fn finish_scan(&mut self, index: &IndexResult) {
+        LocalAppLog::shared().info(
+            "library-scan",
+            &format!(
+                "Scan completed: {} file(s) found, {} indexed, {} skipped, {} removed, {} unavailable root(s), {} incomplete path(s).",
+                index.files_found,
+                index.indexed,
+                index.skipped,
+                index.removed,
+                index.unavailable_roots.len(),
+                index.incomplete_paths.len()
+            ),
+        );
         let message = if index.removed > 0 {
             format!(
                 "Library scan complete: {} added, {} removed",
@@ -250,31 +273,33 @@ impl App {
             .map(|p| p.to_string_lossy().to_string())
             .collect();
         let availability = self.availability.clone();
-        std::thread::spawn(move || match availability.reconcile_removed_paths(&strings) {
-            Ok(removed) if !removed.is_empty() => {
-                LocalAppLog::shared().info(
-                    "library-watch",
-                    &format!("Removed {} confirmed missing library paths.", removed.len()),
-                );
-                let _ = slint::invoke_from_event_loop(move || {
-                    crate::with_app(|app| {
-                        app.track_cache.clear();
-                        app.invalidate_view_caches();
-                        app.coordinator.queue_mut().remove_paths(&removed);
-                        app.save_session();
-                        app.publish_queue(true);
-                        app.refresh_playlists();
-                        app.refresh_view();
-                        app.publish_about();
+        std::thread::spawn(
+            move || match availability.reconcile_removed_paths(&strings) {
+                Ok(removed) if !removed.is_empty() => {
+                    LocalAppLog::shared().info(
+                        "library-watch",
+                        &format!("Removed {} confirmed missing library paths.", removed.len()),
+                    );
+                    let _ = slint::invoke_from_event_loop(move || {
+                        crate::with_app(|app| {
+                            app.track_cache.clear();
+                            app.invalidate_view_caches();
+                            app.coordinator.queue_mut().remove_paths(&removed);
+                            app.save_session();
+                            app.publish_queue(true);
+                            app.refresh_playlists();
+                            app.refresh_view();
+                            app.publish_about();
+                        });
                     });
-                });
-            }
-            Ok(_) => {}
-            Err(error) => LocalAppLog::shared().warning(
-                "library-watch",
-                &format!("Could not reconcile removed library files ({error})."),
-            ),
-        });
+                }
+                Ok(_) => {}
+                Err(error) => LocalAppLog::shared().warning(
+                    "library-watch",
+                    &format!("Could not reconcile removed library files ({error})."),
+                ),
+            },
+        );
     }
 
     pub(crate) fn on_paths_rescan(&mut self, paths: &[PathBuf], _full: bool) {

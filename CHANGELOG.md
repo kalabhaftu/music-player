@@ -4,10 +4,6 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
-- **ReplayGain and gapless playback:** Added Off, Track, and Album loudness modes backed by LibVLC ReplayGain tags, plus a separate gapless setting that prepares the next audio track ahead of the handoff when crossfade is off.
-- **Library backup and restore:** Export and restore one SQLite snapshot containing playlists, settings, ratings, play counts, listening history, and the saved queue; music files stay in their existing folders and restore requires confirmation.
-- **Tag-save safety:** OGG, OGA, and Opus tag editing is clearly marked unavailable and disabled until writing is implemented, preventing unchanged files from being reported as successfully edited.
-- **Conversion and CUE compatibility:** Map attached cover art and every source audio stream so unsupported output combinations fail instead of silently dropping streams; decode UTF-8, UTF-16, and Windows-local legacy CUE encodings.
 - **Compact player and Windows shell controls:** Added a compact always-on-top player that can be used for Explorer launches and expanded back to the full library; added taskbar favorite and repeat buttons; and kept artwork palettes out of native acrylic transparency mode.
 - **Sidebar layouts:** Choose an expanded sidebar, a compact icon-only navigation rail with hover labels, or a fully hidden sidebar; the selection is saved separately from the Now Playing panel.
 - **Mini-player controls:** Keep its launch button in the responsive player bar, show transport controls over the artwork on hover, and add a visible close control, move grip, and edge resizing.
@@ -15,9 +11,10 @@ Changes to Music Player are documented here. The app name, executable, package i
 - **Listening and library care:** Added editable smart-playlist rules, local listening statistics, review of possible duplicate recordings, and CUE sheet chapter indexing.
 - **Lyrics providers:** Added Lokal-compatible provider choices and TTML lyrics parsing, including timed words, backing vocals, and available translations.
 
-- **Library browsing and immersive player:** Organize albums by recognized release type with untagged releases under Unknown, show genre icons, choose visible song columns, and use an optional V2 immersive layout with larger artwork and lyrics. Track menus now include action icons.
+- **Library browsing and immersive player:** Organize albums by recognized release type with untagged releases under Unknown, show genre icons, choose visible song columns, and use an optional V2 immersive layout with larger artwork and lyrics. Expand lyrics into a focused full-width view and return to the player with dedicated controls. Track menus now include action icons.
 
-- **Lyrics:** Keep automatically fetched and manually selected lyrics in a durable local cache, offer an optional lyrics.ovh fallback, and support a word-by-word display for enhanced LRC files with word timestamps.
+- **Lyrics:** Keep automatically fetched and manually selected lyrics in a durable local cache, offer provider fallback, and support a word-by-word display for enhanced LRC files with word timestamps. The lyrics menu has session-only provider and style choices, with settings restored when the view closes; off-focus lines fade and soften as the active line advances. Find Lyrics can search each supported provider and labels word-timed, line-timed, and plain results. Transient request failures retry in the background, with active and queued-track lookups retried using backoff.
+- **Diagnostics:** Include thread context and useful Windows network errors in logs, capture backtraces for crashes, report log export failures, and retry temporary lyric service failures without blocking the UI.
 
 - **Sleep timer:** Pause playback after a selected time from Playback settings; the timer is cleared when the app closes.
 

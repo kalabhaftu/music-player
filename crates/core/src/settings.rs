@@ -53,8 +53,6 @@ pub mod keys {
     // Internal keys.
     pub const VOLUME: &str = "volume";
     pub const CROSSFADE_SECONDS: &str = "crossfade-seconds";
-    pub const REPLAY_GAIN_MODE: &str = "replay-gain-mode";
-    pub const GAPLESS_PLAYBACK: &str = "gapless-playback";
     pub const AUDIO_OUTPUT_DEVICE: &str = "audio-output-device";
     pub const AUDIO_OUTPUT_NAME: &str = "audio-output-name";
     pub const EQ_CURRENT: &str = "eq-current";

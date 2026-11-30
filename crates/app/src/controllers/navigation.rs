@@ -2,6 +2,9 @@ use crate::*;
 
 impl App {
     pub(crate) fn set_view(&mut self, view: &str, search: &str, group: &str, playlist_id: &str) {
+        if self.ui.global::<State>().get_view() == "Lyrics" && view != "Lyrics" {
+            self.clear_lyrics_session_overrides();
+        }
         let (resolved_search, resolved_group) =
             if matches!(view, "Album" | "Artist" | "Genre" | "Folder") {
                 if group.is_empty() && !search.is_empty() {
@@ -100,6 +103,9 @@ impl App {
         self.clear_track_rows();
         crate::native_io::bump_artwork_generation();
         let ctx = self.history[self.history_pos].clone();
+        if self.ui.global::<State>().get_view() == "Lyrics" && ctx.view != "Lyrics" {
+            self.clear_lyrics_session_overrides();
+        }
         {
             let state = self.ui.global::<State>();
             ctx.restore(&state);
@@ -123,6 +129,9 @@ impl App {
         self.clear_track_rows();
         crate::native_io::bump_artwork_generation();
         let ctx = self.history[self.history_pos].clone();
+        if self.ui.global::<State>().get_view() == "Lyrics" && ctx.view != "Lyrics" {
+            self.clear_lyrics_session_overrides();
+        }
         {
             let state = self.ui.global::<State>();
             ctx.restore(&state);

@@ -20,7 +20,10 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 let mut paths = app.context_paths_for_track_play(&track);
                 let shuffle = app.coordinator.queue().shuffle;
                 let index = if shuffle {
-                    if let Some(pos) = paths.iter().position(|p| p.eq_ignore_ascii_case(&track.path)) {
+                    if let Some(pos) = paths
+                        .iter()
+                        .position(|p| p.eq_ignore_ascii_case(&track.path))
+                    {
                         paths.remove(pos);
                     }
                     paths.insert(0, track.path.clone());
@@ -366,9 +369,10 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_toggle_remaining_time(move || {
             let mut app = a.borrow_mut();
-            let current = app
-                .settings
-                .bool_or(music_player_core::settings::keys::SHOW_REMAINING_TIME, false);
+            let current = app.settings.bool_or(
+                music_player_core::settings::keys::SHOW_REMAINING_TIME,
+                false,
+            );
             let next = !current;
             app.settings.set_raw(
                 music_player_core::settings::keys::SHOW_REMAINING_TIME,

@@ -110,7 +110,6 @@ pub(crate) enum ConfirmAction {
     RemoveRoot(String),
     DeletePlaylist(String),
     RestoreBackup(String),
-    RestoreLibraryBackup(PathBuf),
     RemoveLyrics,
 }
 
@@ -148,13 +147,25 @@ pub(crate) struct App {
     pub(crate) auto_lyrics_rx: Option<
         Receiver<(
             String,
+            u64,
+            bool,
             std::result::Result<Option<music_player_core::lyrics::LyricsMatch>, String>,
         )>,
     >,
-    pub(crate) prefetch_lyrics_tx:
-        Sender<(String, Option<music_player_core::lyrics::LyricsMatch>, bool)>,
-    pub(crate) prefetch_lyrics_rx:
-        Receiver<(String, Option<music_player_core::lyrics::LyricsMatch>, bool)>,
+    pub(crate) prefetch_lyrics_tx: Sender<(
+        String,
+        u64,
+        std::result::Result<Option<music_player_core::lyrics::LyricsMatch>, String>,
+        bool,
+        bool,
+    )>,
+    pub(crate) prefetch_lyrics_rx: Receiver<(
+        String,
+        u64,
+        std::result::Result<Option<music_player_core::lyrics::LyricsMatch>, String>,
+        bool,
+        bool,
+    )>,
     pub(crate) lyrics_cache: HashMap<
         String,
         (
@@ -207,6 +218,11 @@ pub(crate) struct App {
     pub(crate) tags_additional: Vec<(String, String)>,
     pub(crate) tags_custom: Vec<(String, String)>,
     pub(crate) lyrics_target: Option<String>,
+    pub(crate) lyrics_session_provider: Option<String>,
+    pub(crate) lyrics_session_style: Option<String>,
+    pub(crate) lyrics_provider_generation: u64,
+    pub(crate) lyrics_request_generation: u64,
+    pub(crate) lyrics_retry_schedule: HashMap<String, (Instant, u8)>,
     pub(crate) lyrics_doc: Option<music_player_core::LyricsDocument>,
     pub(crate) lyrics_raw: Option<String>,
     pub(crate) lyrics_timed: bool,
@@ -236,7 +252,6 @@ pub(crate) struct App {
     pub(crate) scan_outcome_time: Option<Instant>,
     pub(crate) track_cache: HashMap<String, Track>,
     pub(crate) startup_scan_deferred: bool,
-    pub(crate) library_restore_in_progress: bool,
     pub(crate) started: bool,
     pub(crate) allow_quit: bool,
     pub(crate) library_epoch: u64,
@@ -278,11 +293,6 @@ impl App {
             PlaybackCoordinator::with_crossfade_ms(QueueCoordinator::new(), crossfade_ms);
         let mut engine = music_player_core::AudioEngine::deferred();
         let _ = engine.set_volume(volume);
-        let _ = engine.set_replay_gain_mode(
-            &settings
-                .raw(music_player_core::settings::keys::REPLAY_GAIN_MODE)
-                .unwrap_or_else(|| "Off".into()),
-        );
         let mut eq_preset = settings.eq_current();
         if eq_preset.trim().is_empty() {
             eq_preset = "Off".into();
@@ -378,6 +388,11 @@ impl App {
             tags_additional: Vec::new(),
             tags_custom: Vec::new(),
             lyrics_target: None,
+            lyrics_session_provider: None,
+            lyrics_session_style: None,
+            lyrics_provider_generation: 0,
+            lyrics_request_generation: 0,
+            lyrics_retry_schedule: HashMap::new(),
             lyrics_doc: None,
             lyrics_raw: None,
             lyrics_timed: false,
@@ -406,7 +421,6 @@ impl App {
             scan_outcome_time: None,
             track_cache: HashMap::new(),
             startup_scan_deferred: true,
-            library_restore_in_progress: false,
             started: false,
             allow_quit: false,
             library_epoch: 0,
@@ -473,18 +487,13 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     if !os::acquire_single_instance(&cli_args) {
         return Ok(());
     }
-    let ui = AppWindow::new()?;
-    let app = Rc::new(RefCell::new(App::new(ui.clone_strong())));
-    let replay_gain_mode = app
-        .borrow()
-        .settings
-        .raw(music_player_core::settings::keys::REPLAY_GAIN_MODE)
-        .unwrap_or_else(|| "Off".into());
-    // Pre-warm LibVLC with the persisted ReplayGain mode off the UI thread.
+    // Pre-warm LibVLC plugin initialization off the UI thread in parallel with window creation.
     let vlc_prep = std::thread::Builder::new()
         .name("vlc-prewarm".into())
-        .spawn(move || music_player_core::AudioEngine::prepare_vlc(&replay_gain_mode))
+        .spawn(music_player_core::AudioEngine::prepare_vlc)
         .ok();
+    let ui = AppWindow::new()?;
+    let app = Rc::new(RefCell::new(App::new(ui.clone_strong())));
     app.borrow_mut().vlc_prep = vlc_prep;
     let (activation_verb, activation_paths) = os::parse_activation_args(&cli_args);
     let launch_mini_player = activation_verb == "play"
@@ -509,7 +518,8 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         state.set_mini_player_mode(true);
         state.set_mini_player_on_open(true);
         state.set_transparent_window(app.borrow().settings.bool_or("transparent-window", false));
-        state.set_window_transparency(app.borrow().settings.int_or("window-transparency", 0) as i32);
+        state
+            .set_window_transparency(app.borrow().settings.int_or("window-transparency", 0) as i32);
         ui.window().set_size(slint::LogicalSize::new(380.0, 440.0));
     } else {
         ui.set_full_player_enabled(true);
@@ -681,7 +691,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             let visible = state.get_view() == "Lyrics"
                 || (state.get_immersive_player_open() && state.get_immersive_lyrics_open());
             if visible
-                && state.get_lyrics_style() == "Word by word"
+                && app.active_lyrics_style() == "Word by word"
                 && app.engine.is_playing()
                 && app
                     .lyrics_doc

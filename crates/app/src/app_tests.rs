@@ -1,8 +1,8 @@
 use crate::controllers::query_dispatcher::QueryDispatcher;
 use crate::controllers::views::fmt_right_time;
 use crate::native_io::{
-    available_disk_space_bytes, bump_artwork_generation, extract_artwork_palette,
-    load_artwork_image, poll_artwork_images, artwork_preview,
+    artwork_preview, available_disk_space_bytes, bump_artwork_generation, extract_artwork_palette,
+    load_artwork_image, poll_artwork_images,
 };
 use crate::updates::ReleaseVersion;
 use std::path::Path;
@@ -77,7 +77,10 @@ fn test_compare_versions_no_eligible_or_invalid() {
 #[test]
 fn test_extract_artwork_palette_nonexistent() {
     assert!(extract_artwork_palette(Path::new("nonexistent_test_art.jpg")).is_none());
-    assert!(crate::native_io::extract_artwork_palette_v2(Path::new("nonexistent_test_art.jpg")).is_none());
+    assert!(
+        crate::native_io::extract_artwork_palette_v2(Path::new("nonexistent_test_art.jpg"))
+            .is_none()
+    );
 }
 
 #[test]
@@ -92,7 +95,8 @@ fn test_extract_artwork_palette_v2_generated_image() {
             image::Rgba([28, 42, 92, 255])
         }
     });
-    img.save_with_format(&test_art, image::ImageFormat::Png).unwrap();
+    img.save_with_format(&test_art, image::ImageFormat::Png)
+        .unwrap();
     let palette = crate::native_io::extract_artwork_palette_v2(&test_art)
         .expect("v2 palette should extract from valid PNG");
     assert_eq!(palette.accent, palette.text_primary);
@@ -106,8 +110,14 @@ fn test_available_disk_space_bytes() {
     let space = available_disk_space_bytes(&temp);
     #[cfg(windows)]
     {
-        assert!(space.is_some(), "Disk space query should succeed on Windows");
-        assert!(space.unwrap() > 0, "Available disk space must be greater than 0");
+        assert!(
+            space.is_some(),
+            "Disk space query should succeed on Windows"
+        );
+        assert!(
+            space.unwrap() > 0,
+            "Available disk space must be greater than 0"
+        );
     }
 }
 
@@ -124,7 +134,8 @@ fn test_artwork_loader_bounded_pool_and_generation() {
     let img = image::RgbaImage::from_fn(100, 100, |x, y| {
         image::Rgba([(x % 256) as u8, (y % 256) as u8, 128, 255])
     });
-    img.save_with_format(&test_art, image::ImageFormat::Png).unwrap();
+    img.save_with_format(&test_art, image::ImageFormat::Png)
+        .unwrap();
 
     let first = artwork_preview(&test_art);
     assert!(first.is_none());
@@ -192,7 +203,9 @@ fn test_player_settings_persistence_and_backup_cap_clamping() {
         Ok(music_player_core::settings::keys::THEME.to_string())
     );
     assert_eq!(
-        settings.raw(music_player_core::settings::keys::THEME).as_deref(),
+        settings
+            .raw(music_player_core::settings::keys::THEME)
+            .as_deref(),
         Some("Dark")
     );
 
