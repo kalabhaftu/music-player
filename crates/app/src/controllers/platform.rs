@@ -100,31 +100,35 @@ impl App {
         state.set_mini_player_mode(mini);
         drop(state);
 
-        self.ui.window().with_winit_window(|window| {
-            window.set_maximized(false);
-        });
+        if mini {
+            self.ui.window().with_winit_window(|window| {
+                window.set_maximized(false);
+            });
+        }
         let size = if mini {
             (
                 self.settings
                     .int_or("mini-window-width", 320)
                     .clamp(320, 2000) as u32,
                 self.settings
-                    .int_or("mini-window-height", 360)
+                    .int_or("mini-window-height", 380)
                     .clamp(360, 1400) as u32,
             )
         } else {
             (
-                self.settings.int_or("window-width", 1024).clamp(800, 1440) as u32,
-                self.settings.int_or("window-height", 640).clamp(520, 920) as u32,
+                self.settings.int_or("window-width", 1024).clamp(720, 1440) as u32,
+                self.settings.int_or("window-height", 640).clamp(500, 920) as u32,
             )
         };
-        self.ui
-            .window()
-            .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
         if mini {
+            self.ui
+                .window()
+                .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
             native_io::restore_mini_window_placement(hwnd, &self.store);
-        } else {
-            native_io::restore_window_placement(hwnd, &self.store);
+        } else if !native_io::restore_window_placement(hwnd, &self.store) {
+            self.ui
+                .window()
+                .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
         }
         self.ui.window().with_winit_window(|window| {
             window.set_window_level(if mini {

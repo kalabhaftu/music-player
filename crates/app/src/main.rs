@@ -542,7 +542,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
                     .int_or("mini-window-width", 320)
                     .clamp(320, 2000) as f32,
                 app.settings
-                    .int_or("mini-window-height", 360)
+                    .int_or("mini-window-height", 380)
                     .clamp(360, 1400) as f32,
             )
         };
@@ -553,19 +553,33 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         // Restore window dimensions from database settings, or default to middle size 1024x640.
         let store = &app.borrow().store;
         let w = store
-            .get_setting("window-width")
+            .get_setting("window-pos-w")
             .ok()
             .flatten()
             .and_then(|s| s.parse::<u32>().ok())
+            .or_else(|| {
+                store
+                    .get_setting("window-width")
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.parse::<u32>().ok())
+            })
             .unwrap_or(1024)
-            .clamp(800, 1440);
+            .clamp(720, 1440);
         let h = store
-            .get_setting("window-height")
+            .get_setting("window-pos-h")
             .ok()
             .flatten()
             .and_then(|s| s.parse::<u32>().ok())
+            .or_else(|| {
+                store
+                    .get_setting("window-height")
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.parse::<u32>().ok())
+            })
             .unwrap_or(640)
-            .clamp(520, 920);
+            .clamp(500, 920);
         ui.window()
             .set_size(slint::LogicalSize::new(w as f32, h as f32));
     }
@@ -613,7 +627,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     if launch_mini_player {
         native_io::restore_mini_window_placement(hwnd, &app.borrow().store);
     } else {
-        native_io::restore_window_placement(hwnd, &app.borrow().store);
+        let _ = native_io::restore_window_placement(hwnd, &app.borrow().store);
     }
 
     // Run heavy non-critical hydration (LibVLC attach, audio device discovery,

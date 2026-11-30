@@ -1031,8 +1031,8 @@ pub fn save_window_placement(hwnd: isize, store: &music_player_core::LibraryStor
             let maximized = wp.showCmd == SW_SHOWMAXIMIZED as u32;
             let _ = store.set_setting("window-maximized", if maximized { "true" } else { "false" });
             let norm = wp.rcNormalPosition;
-            let width = (norm.right - norm.left).max(720);
-            let height = (norm.bottom - norm.top).max(500);
+            let width = (norm.right - norm.left).clamp(720, 1440);
+            let height = (norm.bottom - norm.top).clamp(500, 920);
             let _ = store.set_setting("window-pos-x", &norm.left.to_string());
             let _ = store.set_setting("window-pos-y", &norm.top.to_string());
             let _ = store.set_setting("window-pos-w", &width.to_string());
@@ -1041,71 +1041,84 @@ pub fn save_window_placement(hwnd: isize, store: &music_player_core::LibraryStor
     }
 }
 
-pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryStore) {
+pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryStore) -> bool {
     if hwnd == 0 {
-        return;
+        return false;
     }
     #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE,
-        };
+    {
+        unsafe {
+            use windows_sys::Win32::Foundation::RECT;
+            use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SetWindowPlacement, ShowWindow, WINDOWPLACEMENT, SW_SHOWMAXIMIZED,
+                SW_SHOWNORMAL,
+            };
 
-        let x = store
-            .get_setting("window-pos-x")
-            .ok()
-            .flatten()
-            .and_then(|s| s.parse::<i32>().ok());
-        let y = store
-            .get_setting("window-pos-y")
-            .ok()
-            .flatten()
-            .and_then(|s| s.parse::<i32>().ok());
-        let w = store
-            .get_setting("window-pos-w")
-            .ok()
-            .flatten()
-            .and_then(|s| s.parse::<i32>().ok());
-        let h = store
-            .get_setting("window-pos-h")
-            .ok()
-            .flatten()
-            .and_then(|s| s.parse::<i32>().ok());
-        let is_maximized = store
-            .get_setting("window-maximized")
-            .ok()
-            .flatten()
-            .as_deref()
-            == Some("true");
+            let x = store
+                .get_setting("window-pos-x")
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse::<i32>().ok());
+            let y = store
+                .get_setting("window-pos-y")
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse::<i32>().ok());
+            let w = store
+                .get_setting("window-pos-w")
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse::<i32>().ok());
+            let h = store
+                .get_setting("window-pos-h")
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse::<i32>().ok());
+            let is_maximized = store
+                .get_setting("window-maximized")
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("true");
 
-        if let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) {
-            if w >= 720 && h >= 500 {
-                let rect = RECT {
-                    left: x,
-                    top: y,
-                    right: x + w,
-                    bottom: y + h,
-                };
-                let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONULL);
-                if !monitor.is_null() {
-                    SetWindowPos(
-                        hwnd as _,
-                        std::ptr::null_mut(),
-                        x,
-                        y,
-                        w,
-                        h,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
+            let mut restored = false;
+            if let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) {
+                if w >= 720 && h >= 500 {
+                    let width = w.clamp(720, 1440);
+                    let height = h.clamp(500, 920);
+                    let rect = RECT {
+                        left: x,
+                        top: y,
+                        right: x + width,
+                        bottom: y + height,
+                    };
+                    let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONULL);
+                    if !monitor.is_null() {
+                        let mut placement: WINDOWPLACEMENT = std::mem::zeroed();
+                        placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+                        placement.showCmd = if is_maximized {
+                            SW_SHOWMAXIMIZED as u32
+                        } else {
+                            SW_SHOWNORMAL as u32
+                        };
+                        placement.rcNormalPosition = rect;
+                        restored = SetWindowPlacement(hwnd as _, &placement) != 0;
+                    }
                 }
             }
-        }
 
-        if is_maximized {
-            ShowWindow(hwnd as _, SW_MAXIMIZE);
+            if is_maximized && !restored {
+                ShowWindow(hwnd as _, SW_SHOWMAXIMIZED);
+                restored = true;
+            }
+            restored
         }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = store;
+        false
     }
 }
 
@@ -1149,7 +1162,7 @@ pub fn restore_mini_window_placement(hwnd: isize, store: &music_player_core::Lib
         };
         if let (Some(x), Some(y)) = (get("mini-window-pos-x"), get("mini-window-pos-y")) {
             let width = get("mini-window-width").unwrap_or(320).clamp(320, 2000);
-            let height = get("mini-window-height").unwrap_or(360).clamp(360, 1400);
+            let height = get("mini-window-height").unwrap_or(380).clamp(360, 1400);
             let rect = RECT {
                 left: x,
                 top: y,

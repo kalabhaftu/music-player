@@ -17,12 +17,12 @@ export component MiniPlayer inherits Rectangle {
         spacing: 8px;
 
         HorizontalLayout {
-            height: 28px;
+            height: 32px;
             spacing: 6px;
 
             Rectangle {
                 horizontal-stretch: 1;
-                height: 28px;
+                height: 32px;
                 background: transparent;
 
                 drag-area := TouchArea {
@@ -49,7 +49,7 @@ export component MiniPlayer inherits Rectangle {
 
             Rectangle {
                 width: 30px;
-                height: 28px;
+                height: 32px;
                 border-radius: 7px;
                 background: close-area.has-hover ? Palette.overlay-strong : transparent;
                 opacity: root.chrome-hovered ? 1.0 : 0.0;
