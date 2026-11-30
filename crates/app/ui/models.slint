@@ -221,11 +221,28 @@ export struct SmartRuleItem {
 export struct ListeningRankItem {
     label: string,
     plays: string,
+    share: float,
+}
+export struct ListeningTrackItem {
+    id: string,
+    title: string,
+    artist: string,
+    album: string,
+    plays: string,
+    initials: string,
+    gradient: int,
+    has-cover: bool,
+    cover: image,
 }
 export struct ListeningHistoryItem {
+    id: string,
     title: string,
     artist: string,
     timestamp: string,
+    initials: string,
+    gradient: int,
+    has-cover: bool,
+    cover: image,
 }
 
 export struct ReviewedCopyItem {

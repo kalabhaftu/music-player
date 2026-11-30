@@ -1557,33 +1557,91 @@ impl App {
                         format!("{minutes} min")
                     };
                     let ranks = |rows: Vec<(String, u64)>| {
+                        let max_plays = rows
+                            .iter()
+                            .map(|(_, plays)| *plays)
+                            .max()
+                            .unwrap_or(1)
+                            .max(1) as f32;
                         ui_model(
                             rows.into_iter()
                                 .map(|(label, plays)| ListeningRankItem {
                                     label: ss(label),
                                     plays: ss(plays.to_string()),
+                                    share: plays as f32 / max_plays,
                                 })
                                 .collect(),
                         )
                     };
+                    let top_tracks = ui_model(
+                        profile
+                            .top_tracks
+                            .into_iter()
+                            .map(|track| {
+                                let id = music_player_core::track_id_for_path(&track.path);
+                                app.id_to_path.insert(id.clone(), track.path.clone());
+                                let seed = if !track.album.is_empty() {
+                                    &track.album
+                                } else if !track.artist.is_empty() {
+                                    &track.artist
+                                } else {
+                                    &track.title
+                                };
+                                let (has_cover, cover) = track
+                                    .artwork_path
+                                    .as_deref()
+                                    .and_then(|path| native_io::artwork_preview(Path::new(path)))
+                                    .map(|image| (true, image))
+                                    .unwrap_or((false, Image::default()));
+                                ListeningTrackItem {
+                                    id: ss(id),
+                                    title: ss(&track.title),
+                                    artist: ss(&track.artist),
+                                    album: ss(&track.album),
+                                    plays: ss(track.plays.to_string()),
+                                    initials: ss(initials(&track.title)),
+                                    gradient: gradient_slot(seed) as i32,
+                                    has_cover,
+                                    cover,
+                                }
+                            })
+                            .collect::<Vec<_>>(),
+                    );
                     let recent = profile
                         .recent_plays
                         .into_iter()
-                        .map(|entry| ListeningHistoryItem {
-                            title: ss(entry.title),
-                            artist: ss(entry.artist),
-                            timestamp: ss(chrono::DateTime::parse_from_rfc3339(&entry.played_utc)
+                        .map(|entry| {
+                            let id = music_player_core::track_id_for_path(&entry.path);
+                            app.id_to_path.insert(id.clone(), entry.path);
+                            let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.played_utc)
                                 .map(|date| {
                                     date.with_timezone(&chrono::Local)
                                         .format("%b %e, %Y · %H:%M")
                                         .to_string()
                                 })
-                                .unwrap_or(entry.played_utc)),
+                                .unwrap_or(entry.played_utc);
+                            let (has_cover, cover) = entry
+                                .artwork_path
+                                .as_deref()
+                                .and_then(|path| native_io::artwork_preview(Path::new(path)))
+                                .map(|image| (true, image))
+                                .unwrap_or((false, Image::default()));
+                            ListeningHistoryItem {
+                                id: ss(id),
+                                title: ss(&entry.title),
+                                artist: ss(&entry.artist),
+                                timestamp: ss(timestamp),
+                                initials: ss(initials(&entry.title)),
+                                gradient: gradient_slot(&entry.title) as i32,
+                                has_cover,
+                                cover,
+                            }
                         })
                         .collect();
                     state.set_stats_total_plays(ss(profile.total_plays.to_string()));
                     state.set_stats_listening_time(ss(duration));
-                    state.set_stats_tracks(ranks(profile.top_tracks).into());
+                    state.set_stats_tracks_played(ss(profile.tracks_played.to_string()));
+                    state.set_stats_tracks(top_tracks.into());
                     state.set_stats_artists(ranks(profile.top_artists).into());
                     state.set_stats_genres(ranks(profile.top_genres).into());
                     state.set_stats_history(ui_model(recent).into());
@@ -2644,6 +2702,7 @@ impl App {
             let state = self.ui.global::<State>();
             state.set_lyrics_lines(ui_model(Vec::<LyricLineItem>::new()).into());
             state.set_lyrics_source(ss("Video tracks do not use song lyrics."));
+            state.set_lyrics_removed(false);
             state.set_lyrics_timed(false);
             state.set_lyrics_active_line(-1);
             state.set_lyrics_word_bytes(0);
@@ -2654,6 +2713,9 @@ impl App {
         // Explicit selections take precedence and need no metadata reads.
         let cached = self.store.cached_lyrics(&track.path).ok().flatten();
         let pinned = cached.as_ref().is_some_and(|entry| entry.pinned);
+        let lyrics_removed = cached.as_ref().is_some_and(|entry| {
+            entry.pinned && entry.source.eq_ignore_ascii_case("user") && entry.raw.trim().is_empty()
+        });
         // Match LyricsFiles.cs: check sidecar and embedded; timed beats untimed!
         let sidecar = if pinned {
             None
@@ -2736,6 +2798,7 @@ impl App {
             .unwrap_or(true)
             || has_text;
         state.set_has_lyrics(has_local_lyrics);
+        state.set_lyrics_removed(lyrics_removed);
         state.set_lyrics_source(ss(source));
         state.set_lyrics_timed(self.lyrics_timed);
         state.set_lyrics_scroll_paused(false);
@@ -2751,6 +2814,14 @@ impl App {
             .as_ref()
             .is_some_and(|document| document.has_word_timing());
         let needs_word_timing_upgrade = prefer_word_timing && self.lyrics_timed && !has_word_timing;
+
+        // Removing lyrics is an explicit per-track choice. A session provider
+        // must not silently undo it; the Find lyrics action can still bypass
+        // this pin when the user asks to search again.
+        if lyrics_removed {
+            state.set_lyrics_searching(false);
+            return;
+        }
 
         if self.lyrics_session_provider.is_some() {
             let now = Instant::now();
@@ -2924,6 +2995,7 @@ impl App {
         let state = self.ui.global::<State>();
         state.set_lyrics_lines(ui_model(lines).into());
         state.set_has_lyrics(true);
+        state.set_lyrics_removed(false);
         state.set_lyrics_source(ss(&matched.source));
         state.set_lyrics_timed(matched.timed);
         state.set_lyrics_searching(false);

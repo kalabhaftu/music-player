@@ -4,17 +4,30 @@ use rusqlite::{params, Connection, Result};
 pub struct ListeningProfile {
     pub total_plays: u64,
     pub heard_ms: u64,
-    pub top_tracks: Vec<(String, u64)>,
+    pub tracks_played: u64,
+    pub top_tracks: Vec<ListeningTrack>,
     pub top_artists: Vec<(String, u64)>,
     pub top_genres: Vec<(String, u64)>,
     pub recent_plays: Vec<HistoryEntry>,
 }
 
 #[derive(Debug)]
+pub struct ListeningTrack {
+    pub path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub artwork_path: Option<String>,
+    pub plays: u64,
+}
+
+#[derive(Debug)]
 pub struct HistoryEntry {
+    pub path: String,
     pub title: String,
     pub artist: String,
     pub played_utc: String,
+    pub artwork_path: Option<String>,
 }
 
 fn leaderboard(conn: &Connection, sql: &str) -> Result<Vec<(String, u64)>> {
@@ -42,8 +55,30 @@ pub fn profile(conn: &Connection) -> Result<ListeningProfile> {
             |row| row.get::<_, i64>(0),
         )?
         .max(0) as u64;
-    let top_tracks = leaderboard(conn, "SELECT title || CASE WHEN trim(artist) != '' THEN ' · ' || artist ELSE '' END, play_count
-        FROM tracks WHERE play_count>0 ORDER BY play_count DESC, title COLLATE NOCASE, path LIMIT 10")?;
+    let tracks_played = conn
+        .query_row(
+            "SELECT COUNT(*) FROM tracks WHERE play_count>0",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?
+        .max(0) as u64;
+    let mut stmt = conn.prepare(
+        "SELECT path,title,artist,album,artwork_path,play_count
+         FROM tracks WHERE play_count>0
+         ORDER BY play_count DESC,title COLLATE NOCASE,path LIMIT 10",
+    )?;
+    let top_tracks = stmt
+        .query_map([], |row| {
+            Ok(ListeningTrack {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                artist: row.get(2)?,
+                album: row.get(3)?,
+                artwork_path: row.get(4)?,
+                plays: row.get::<_, i64>(5)?.max(0) as u64,
+            })
+        })?
+        .collect::<Result<_>>()?;
     let top_artists = leaderboard(
         conn,
         "SELECT MIN(artist), SUM(play_count) FROM tracks
@@ -56,20 +91,27 @@ pub fn profile(conn: &Connection) -> Result<ListeningProfile> {
         WHERE play_count>0 AND trim(genre)!='' GROUP BY lower(trim(genre))
         ORDER BY SUM(play_count) DESC, MIN(genre) COLLATE NOCASE LIMIT 10",
     )?;
-    let mut stmt = conn
-        .prepare("SELECT title,artist,played_utc FROM play_history ORDER BY id DESC LIMIT 100")?;
+    let mut stmt = conn.prepare(
+        "SELECT h.path,h.title,h.artist,h.played_utc,t.artwork_path
+         FROM play_history h
+         LEFT JOIN tracks t ON t.path=h.path
+         ORDER BY h.id DESC LIMIT 100",
+    )?;
     let recent_plays = stmt
         .query_map([], |row| {
             Ok(HistoryEntry {
-                title: row.get(0)?,
-                artist: row.get(1)?,
-                played_utc: row.get(2)?,
+                path: row.get(0)?,
+                title: row.get(1)?,
+                artist: row.get(2)?,
+                played_utc: row.get(3)?,
+                artwork_path: row.get(4)?,
             })
         })?
         .collect::<Result<_>>()?;
     Ok(ListeningProfile {
         total_plays,
         heard_ms,
+        tracks_played,
         top_tracks,
         top_artists,
         top_genres,

@@ -103,7 +103,7 @@ The **Find lyrics** dialog has its own provider selector, initialized from the a
 
 The Settings page uses dedicated sections for folders and file formats, layout, playback, and system controls. Navigation can be expanded, icon-only, or hidden. A separate compact player keeps playback controls visible in an always-on-top window.
 
-Smart playlists have a rule editor for matching all or any rules, sorting and an optional limit. Listening stats are accessible from Home and show locally recorded play history and listening time. Duplicate review shows comparable copies and their audio and metadata details. Playback settings provide individual lyrics provider choices and a combined Lokal provider mode.
+Smart playlists have a rule editor for matching all or any rules, sorting and an optional limit. Listening Stats is a local, all-time dashboard with an artwork-led most-played track, play/time/track totals, playable track and artist/genre rankings, and recent history with cover thumbnails. The history list shows the latest 100 plays; date filters and activity charts are not offered until the core query provides period-aware aggregates. Duplicate review shows comparable copies and their audio and metadata details. Playback settings provide individual lyrics provider choices and a combined Lokal provider mode.
 
 ## 6. Local diagnostics
 

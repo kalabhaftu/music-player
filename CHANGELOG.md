@@ -14,6 +14,7 @@ Changes to Music Player are documented here. The app name, executable, package i
 - **Mini-player controls:** Keep its launch button in the responsive player bar, show transport controls over the artwork on hover, and add a visible close control, move grip, and edge resizing.
 - **Drop targets and format headers:** Split Play now and Add to queue into equal half-window targets, and vertically align audio/video format icons with their labels.
 - **Listening and library care:** Added editable smart-playlist rules, local listening statistics, review of possible duplicate recordings, and CUE sheet chapter indexing.
+- **Listening Stats and lyric recovery:** Give local listening history an artwork-led dashboard with playable track rankings, artist/genre comparisons and recent plays; keep user-removed lyrics from being restored by automatic provider lookups, and add direct Find lyrics again and Edit/Add actions.
 - **Lyrics providers:** Added Lokal-compatible provider choices and TTML lyrics parsing, including timed words, backing vocals, and available translations.
 
 - **Library browsing and immersive player:** Organize albums by recognized release type with untagged releases under Unknown, show genre icons, choose visible song columns, and use an optional V2 immersive layout with larger artwork and lyrics. Expand lyrics into a focused full-width view and return to the player with dedicated controls. Track menus now include action icons.

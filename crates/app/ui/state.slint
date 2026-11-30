@@ -2,7 +2,7 @@
 // The Actions callbacks mirror the WebUiCommandRouter command allowlist and the
 // State properties mirror the native -> JS event catalog payloads.
 
-import { TrackItem, GroupItem, QueueItem, PlaylistCardItem, HomeCardItem, HomeCardRow, HomeTrackRow, LyricLineItem, TagFieldItem, ContextMenuItem, EqBandItem, DuplicateItem, DetailRowItem, BackupItem, LyricResultItem, GroupRowItem, PlaylistRowItem, FolderRootItem, ExtensionItem, NavEntry, NavSettingItem, AboutComponentItem, ReleaseItem, SmartRuleItem, ListeningRankItem, ListeningHistoryItem, ReviewedCopyItem } from "models.slint";
+import { TrackItem, GroupItem, QueueItem, PlaylistCardItem, HomeCardItem, HomeCardRow, HomeTrackRow, LyricLineItem, TagFieldItem, ContextMenuItem, EqBandItem, DuplicateItem, DetailRowItem, BackupItem, LyricResultItem, GroupRowItem, PlaylistRowItem, FolderRootItem, ExtensionItem, NavEntry, NavSettingItem, AboutComponentItem, ReleaseItem, SmartRuleItem, ListeningRankItem, ListeningTrackItem, ListeningHistoryItem, ReviewedCopyItem } from "models.slint";
 
 export global State {
     // ---- Routing ----
@@ -142,6 +142,7 @@ export global State {
     // ---- Lyrics ----
     in property <[LyricLineItem]> lyrics-lines;
     in property <bool> has-lyrics: false;
+    in property <bool> lyrics-removed: false;
     in property <string> lyrics-source: "none";
     in property <bool> lyrics-timed: false;
     in property <int> lyrics-active-line: -1;
@@ -232,7 +233,8 @@ export global State {
     in property <int> playlist-track-total: 0;
     in property <string> stats-total-plays: "0";
     in property <string> stats-listening-time: "0 min";
-    in property <[ListeningRankItem]> stats-tracks;
+    in property <string> stats-tracks-played: "0";
+    in property <[ListeningTrackItem]> stats-tracks;
     in property <[ListeningRankItem]> stats-artists;
     in property <[ListeningRankItem]> stats-genres;
     in property <[ListeningHistoryItem]> stats-history;
