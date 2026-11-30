@@ -133,6 +133,13 @@ impl App {
     }
 
     pub(crate) fn start_scan(&mut self, roots: &[String], force: bool) {
+        if self.library_restore_in_progress {
+            self.show_notice(
+                "Wait for the library restore to finish before starting a scan.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
         let paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
         let ignored: Vec<PathBuf> = self
             .settings

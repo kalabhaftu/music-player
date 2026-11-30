@@ -151,6 +151,7 @@ export component TagsModal inherits Rectangle {
             ActionBtn {
                 label: "Save tags";
                 primary: true;
+                enabled: State.tags-write-supported;
                 clicked => { Actions.save-tags(); }
             }
         }

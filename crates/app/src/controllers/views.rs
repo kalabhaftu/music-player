@@ -943,6 +943,10 @@ impl App {
                 .unwrap_or(true),
         );
         state.set_crossfade_label(ss(crossfade_label(s.crossfade_seconds())));
+        state.set_replay_gain_mode(ss(s
+            .raw(k::REPLAY_GAIN_MODE)
+            .unwrap_or_else(|| "Off".into())));
+        state.set_gapless_playback(s.bool_or(k::GAPLESS_PLAYBACK, true));
         state.set_eq_preset(ss(s.eq_current()));
         state.set_recent_searches(
             ui_model(s.recent_searches().into_iter().map(ss).collect::<Vec<_>>()).into(),

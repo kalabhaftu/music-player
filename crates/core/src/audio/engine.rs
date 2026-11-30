@@ -170,6 +170,7 @@ impl Drop for PlayerHandle {
 
 struct VlcContext {
     _lib: libloading::Library,
+    replay_gain_mode: String,
     active: Option<PlayerHandle>,
     spare: Option<PlayerHandle>,
     instance: *mut c_void,
@@ -272,6 +273,7 @@ enum CrossfadeStage {
 
 struct CrossfadeMachine {
     next_path: String,
+    incoming_start_ms: u64,
     requested_fade_ms: u64,
     fade_ms: u64,
     started_generation: u64,
@@ -331,6 +333,8 @@ pub struct AudioEngine {
     video_hwnd: isize,
     /// DirectSound device GUID selected in Settings (empty = system default).
     audio_output_device: String,
+    /// LibVLC ReplayGain metadata mode (`Off`, `Track`, or `Album`).
+    replay_gain_mode: String,
     /// Flags used when LibVLC is unavailable and playback runs through MCI.
     fallback_flags: EventFlags,
     mci_last_position: AtomicU64,
@@ -351,8 +355,8 @@ impl AudioEngine {
     }
 
     /// Initializes LibVLC on a background thread so UI construction can run in parallel.
-    pub fn prepare_vlc() -> Option<PreparedVlc> {
-        Self::try_init_vlc().map(PreparedVlc)
+    pub fn prepare_vlc(replay_gain_mode: &str) -> Option<PreparedVlc> {
+        Self::try_init_vlc(replay_gain_mode).map(PreparedVlc)
     }
 
     /// Non-blocking constructor: skips synchronous `libvlc_new()` so startup can
@@ -362,7 +366,7 @@ impl AudioEngine {
     }
 
     pub fn new() -> Self {
-        let vlc = Self::try_init_vlc();
+        let vlc = Self::try_init_vlc("Off");
         if vlc.is_none() {
             crate::log::LocalAppLog::shared().warning(
                 "audio-engine",
@@ -395,6 +399,7 @@ impl AudioEngine {
             video_track: false,
             video_hwnd: 0,
             audio_output_device: String::new(),
+            replay_gain_mode: "Off".into(),
             fallback_flags: EventFlags::default(),
             mci_last_position: AtomicU64::new(0),
         }
@@ -402,7 +407,19 @@ impl AudioEngine {
 
     pub fn attach_prepared_vlc(&mut self, prepared: Option<PreparedVlc>) {
         if self.vlc.is_none() {
-            self.vlc = prepared.map(|p| p.0);
+            if let Some(prepared) = prepared {
+                let prepared = prepared.0;
+                let context = if prepared.replay_gain_mode == self.replay_gain_mode {
+                    prepared
+                } else {
+                    match Self::try_init_vlc(&self.replay_gain_mode) {
+                        Some(context) => context,
+                        None => prepared,
+                    }
+                };
+                self.replay_gain_mode = context.replay_gain_mode.clone();
+                self.vlc = Some(context);
+            }
         }
     }
 
@@ -434,7 +451,13 @@ impl AudioEngine {
         self.video_track
     }
 
-    fn try_init_vlc() -> Option<VlcContext> {
+    /// Whether this engine has LibVLC's second player available for seamless
+    /// transitions. The MCI fallback cannot prepare a muted spare decoder.
+    pub fn supports_gapless_transition(&self) -> bool {
+        self.vlc.is_some()
+    }
+
+    fn try_init_vlc(replay_gain_mode: &str) -> Option<VlcContext> {
         let mut candidates = Vec::new();
 
         if let Ok(exe_path) = std::env::current_exe() {
@@ -733,10 +756,20 @@ impl AudioEngine {
                 b"--no-equalizer-2pass\0",
                 b"--no-equalizer-vlcfreqs\0",
             ];
-            let argv: Vec<*const c_char> =
+            let replay_gain = match replay_gain_mode {
+                "Track" => "track",
+                "Album" => "album",
+                _ => "none",
+            };
+            let replay_gain_arg = CString::new(format!("--audio-replay-gain-mode={replay_gain}"))
+                .ok()?;
+            let mut argv: Vec<*const c_char> =
                 ARGS.iter().map(|s| s.as_ptr() as *const c_char).collect();
+            argv.push(replay_gain_arg.as_ptr());
+            let mut actual_replay_gain = replay_gain;
             let mut instance = fn_new(argv.len() as i32, argv.as_ptr());
             if instance.is_null() {
+                actual_replay_gain = "none";
                 instance = fn_new(0, std::ptr::null());
             }
             if instance.is_null() {
@@ -746,6 +779,12 @@ impl AudioEngine {
 
             Some(VlcContext {
                 _lib: lib,
+                replay_gain_mode: match actual_replay_gain {
+                    "track" => "Track",
+                    "album" => "Album",
+                    _ => "Off",
+                }
+                .into(),
                 active: None,
                 spare: None,
                 instance,
@@ -1322,6 +1361,57 @@ impl AudioEngine {
             let mci_vol = (self.volume as f64 * 10.0) as u32; // 0..1000
             let cmd = format!("setaudio mp_audio volume to {}", mci_vol);
             let _ = Self::send_mci(&cmd);
+        }
+        Ok(())
+    }
+
+    /// Selects how LibVLC applies ReplayGain metadata to subsequently created
+    /// audio media. `Off`, `Track`, and `Album` are the only accepted modes.
+    pub fn set_replay_gain_mode(&mut self, mode: &str) -> Result<(), String> {
+        let mode = match mode {
+            "Track" => "Track",
+            "Album" => "Album",
+            _ => "Off",
+        }
+        .to_string();
+        if self.replay_gain_mode == mode
+            && self
+                .vlc
+                .as_ref()
+                .map_or(true, |vlc| vlc.replay_gain_mode == mode)
+        {
+            return Ok(());
+        }
+
+        self.cancel_crossfade_core();
+        let current_path = self.current_path.clone();
+        let position = self.position_ms();
+        let was_playing = self.is_playing();
+        if self.vlc.is_some()
+            && self
+                .vlc
+                .as_ref()
+                .is_some_and(|vlc| vlc.replay_gain_mode != mode)
+        {
+            let replacement = Self::try_init_vlc(&mode)
+                .ok_or_else(|| "LibVLC could not apply the ReplayGain mode.".to_string())?;
+            if replacement.replay_gain_mode != mode {
+                return Err("LibVLC did not accept the requested ReplayGain mode.".into());
+            }
+            self.vlc = Some(replacement);
+        }
+        self.replay_gain_mode = mode;
+
+        if let Some(path) = current_path {
+            if self.vlc.is_some() {
+                self.play_track(&path)?;
+                if position > 0 {
+                    self.seek(position)?;
+                }
+                if !was_playing {
+                    self.pause()?;
+                }
+            }
         }
         Ok(())
     }
@@ -2036,11 +2126,27 @@ impl AudioEngine {
     /// `CrossfadeOutcome::InProgress` immediately. Drive it forward every
     /// ~20 ms via `poll_crossfade()`.
     pub fn start_crossfade(&mut self, next_path: &str, fade_ms: u64) -> CrossfadeOutcome {
+        self.start_transition(next_path, fade_ms, false)
+    }
+
+    /// Prepares a very short edge transition for gapless playback. Unlike a
+    /// user-requested crossfade, this also supports adjacent CUE chapters.
+    pub fn start_gapless_transition(&mut self, next_path: &str, fade_ms: u64) -> CrossfadeOutcome {
+        self.start_transition(next_path, fade_ms, true)
+    }
+
+    fn start_transition(
+        &mut self,
+        next_path: &str,
+        fade_ms: u64,
+        allow_cue: bool,
+    ) -> CrossfadeOutcome {
         if fade_ms == 0
             || self.video_track
             || self.is_video_path(next_path)
-            || self.cue_range.is_some()
-            || crate::cue::entry_identity(next_path).is_some()
+            || (!allow_cue
+                && (self.cue_range.is_some()
+                    || crate::cue::entry_identity(next_path).is_some()))
         {
             return CrossfadeOutcome::Rejected;
         }
@@ -2110,6 +2216,8 @@ impl AudioEngine {
         self.reconcile_start = None;
         self.crossfade_machine = Some(CrossfadeMachine {
             next_path: next_path.to_string(),
+            incoming_start_ms: crate::cue::resolve_entry(next_path)
+                .map_or(0, |chapter| chapter.start_ms()),
             requested_fade_ms: fade_ms,
             fade_ms: fade_window,
             started_generation: self.media_generation,
@@ -2138,14 +2246,17 @@ impl AudioEngine {
                     }
                 }
                 let (playing, time, failed) = self.spare_playback_snapshot();
-                if playing && time > 0 {
+                if playing && time > machine.incoming_start_ms as i64 {
                     let remaining = self.remaining_playback_ms(machine.requested_fade_ms);
                     if remaining > machine.requested_fade_ms + 30 {
                         if let Some(vlc) = self.vlc.as_ref() {
                             if let Some(ref spare) = vlc.spare {
                                 unsafe {
                                     (vlc.fn_player_set_pause)(spare.player, 1);
-                                    (vlc.fn_player_set_time)(spare.player, 0);
+                                    (vlc.fn_player_set_time)(
+                                        spare.player,
+                                        machine.incoming_start_ms as i64,
+                                    );
                                     let _ = (vlc.fn_audio_set_volume)(spare.player, 0);
                                 }
                             } else {
@@ -2217,7 +2328,7 @@ impl AudioEngine {
                     }
                 }
                 let (playing, time, failed) = self.spare_playback_snapshot();
-                if playing && time > 0 {
+                if playing && time > machine.incoming_start_ms as i64 {
                     let remaining = self.remaining_playback_ms(machine.requested_fade_ms);
                     if remaining <= machine.requested_fade_ms {
                         machine.fade_ms = if remaining > 0 {
@@ -2275,6 +2386,11 @@ impl AudioEngine {
                 vlc.active = Some(spare);
 
                 self.current_path = Some(machine.next_path);
+                self.cue_range = self
+                    .current_path
+                    .as_deref()
+                    .and_then(crate::cue::resolve_entry)
+                    .map(|chapter| (chapter.start_ms(), chapter.end_ms()));
                 self.crossfade_committed_generation = machine.started_generation as i64;
                 self.crossfade_active = false;
                 self.crossfade_progress = 0.0;
@@ -2335,10 +2451,13 @@ impl AudioEngine {
             if state == vlc_state::ENDED || state == vlc_state::ERROR {
                 return 0;
             }
+            let time = (vlc.fn_player_get_time)(active.player).max(0) as u64;
+            if let Some((_, Some(end))) = self.cue_range {
+                return end.saturating_sub(time);
+            }
             let length = (vlc.fn_player_get_length)(active.player);
             if length > 0 {
-                let time = (vlc.fn_player_get_time)(active.player).max(0);
-                return (length - time).max(0) as u64;
+                return (length as u64).saturating_sub(time);
             }
         }
         fallback_ms

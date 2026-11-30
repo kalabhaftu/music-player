@@ -4,6 +4,10 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- **ReplayGain and gapless playback:** Added Off, Track, and Album loudness modes backed by LibVLC ReplayGain tags, plus a separate gapless setting that prepares the next audio track ahead of the handoff when crossfade is off.
+- **Library backup and restore:** Export and restore one SQLite snapshot containing playlists, settings, ratings, play counts, listening history, and the saved queue; music files stay in their existing folders and restore requires confirmation.
+- **Tag-save safety:** OGG, OGA, and Opus tag editing is clearly marked unavailable and disabled until writing is implemented, preventing unchanged files from being reported as successfully edited.
+- **Conversion and CUE compatibility:** Map attached cover art and every source audio stream so unsupported output combinations fail instead of silently dropping streams; decode UTF-8, UTF-16, and Windows-local legacy CUE encodings.
 - **Compact player and Windows shell controls:** Added a compact always-on-top player that can be used for Explorer launches and expanded back to the full library; added taskbar favorite and repeat buttons; and kept artwork palettes out of native acrylic transparency mode.
 - **Sidebar layouts:** Choose an expanded sidebar, a compact icon-only navigation rail with hover labels, or a fully hidden sidebar; the selection is saved separately from the Now Playing panel.
 - **Mini-player controls:** Keep its launch button in the responsive player bar, show transport controls over the artwork on hover, and add a visible close control, move grip, and edge resizing.

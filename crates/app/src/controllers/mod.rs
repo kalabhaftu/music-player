@@ -1,4 +1,5 @@
 pub mod library;
+pub mod backup;
 pub mod modals;
 pub mod navigation;
 pub mod platform;

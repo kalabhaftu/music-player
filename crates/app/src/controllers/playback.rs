@@ -453,7 +453,17 @@ impl App {
                     self.crossfade_source_index = Some(request.source_index);
                     self.crossfade_in_progress = true;
                     self.crossfade_target_path = Some(path.clone());
-                    let outcome = self.engine.start_crossfade(&path, request.duration_ms);
+                    let gapless = self.coordinator.crossfade_ms() == 0
+                        && self.settings.bool_or(
+                            music_player_core::settings::keys::GAPLESS_PLAYBACK,
+                            true,
+                        );
+                    let outcome = if gapless {
+                        self.engine
+                            .start_gapless_transition(&path, request.duration_ms)
+                    } else {
+                        self.engine.start_crossfade(&path, request.duration_ms)
+                    };
                     match outcome {
                         CrossfadeOutcome::InProgress => {
                             self.crossfade_timer.start(

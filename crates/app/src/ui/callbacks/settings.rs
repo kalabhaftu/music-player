@@ -82,6 +82,42 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         });
     }
     {
+        let a = app.clone();
+        ui.global::<Actions>().on_export_library_backup(move || {
+            let default_name = format!(
+                "music-player-library-{}.mpdb",
+                chrono::Local::now().format("%Y%m%d-%H%M%S")
+            );
+            let Some(path) =
+                save_file(&default_name, "Music Player library backup (*.mpdb)|*.mpdb")
+            else {
+                return;
+            };
+            a.borrow_mut().create_library_backup(PathBuf::from(path));
+        });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_restore_library_backup(move || {
+            let Some(path) = pick_file("Music Player library backup (*.mpdb)|*.mpdb") else {
+                return;
+            };
+            let mut app = a.borrow_mut();
+            app.confirm_action = Some(ConfirmAction::RestoreLibraryBackup(PathBuf::from(&path)));
+            let state = app.ui.global::<State>();
+            state.set_confirm_message(ss(
+                "Replace this app's playlists, settings, ratings, listening history, and saved queue with the selected backup? Music files are not copied.",
+            ));
+            state.set_confirm_button_label(ss("Restore library"));
+            state.set_confirm_has_choices(false);
+            state.set_confirm_danger(true);
+            app.open_modal("confirm");
+            app.ui
+                .global::<State>()
+                .set_modal_title(ss("Restore library backup?"));
+        });
+    }
+    {
         ui.global::<Actions>().on_open_default_apps(move || {
             let _ = crate::os_associations::register_associations();
             open_url("ms-settings:defaultapps");

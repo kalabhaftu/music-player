@@ -835,10 +835,18 @@ impl App {
             .map(file_name)
             .unwrap_or_default()));
         state.set_tags_has_artwork(effective_artwork.is_some());
-        state.set_tags_format_note(ss(music_player_core::custom_field_format(Path::new(
-            &track.path,
-        ))
-        .unwrap_or("")));
+        let extension = Path::new(&track.path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let tags_write_supported = !matches!(extension.as_str(), "ogg" | "oga" | "opus");
+        state.set_tags_write_supported(tags_write_supported);
+        state.set_tags_format_note(ss(if tags_write_supported {
+            music_player_core::custom_field_format(Path::new(&track.path)).unwrap_or("")
+        } else {
+            "Tag editing is unavailable for OGG, OGA, and Opus files"
+        }));
         self.tags_additional = read_additional_standard_fields(Path::new(&track.path))
             .into_iter()
             .collect();
@@ -1394,6 +1402,7 @@ impl App {
             }
             ConfirmAction::DeletePlaylist(id) => self.delete_playlist(&id),
             ConfirmAction::RestoreBackup(path) => self.restore_backup(&path),
+            ConfirmAction::RestoreLibraryBackup(path) => self.restore_library_backup(path),
             ConfirmAction::RemoveLyrics => self.remove_lyrics(),
         }
         self.close_modal();

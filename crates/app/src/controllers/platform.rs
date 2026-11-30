@@ -1,5 +1,7 @@
 use crate::*;
 
+const GAPLESS_EDGE_FADE_MS: u64 = 40;
+
 impl App {
     // ---- Startup (port of MainWindow.LibraryScan.StartStartupScanAsync) ---
 
@@ -29,6 +31,17 @@ impl App {
             self.engine.attach_prepared_vlc(prepared);
         }
         let _ = self.engine.set_volume(self.volume);
+        if let Err(error) = self.engine.set_replay_gain_mode(
+            &self
+                .settings
+                .raw(music_player_core::settings::keys::REPLAY_GAIN_MODE)
+                .unwrap_or_else(|| "Off".into()),
+        ) {
+            LocalAppLog::shared().warning(
+                "audio-engine",
+                &format!("Could not apply the saved ReplayGain mode: {error}"),
+            );
+        }
         let video_exts = self.all_video_extensions();
         self.engine.set_video_extensions(&video_exts);
 
@@ -595,6 +608,17 @@ impl App {
 
         let automatic_next = self.coordinator.queue().next_index(true);
         let crossfade_ms = self.coordinator.crossfade_ms();
+        let gapless_playback = self
+            .settings
+            .bool_or(music_player_core::settings::keys::GAPLESS_PLAYBACK, true);
+        let transition_ms = if crossfade_ms > 0 {
+            crossfade_ms
+        } else if gapless_playback && self.engine.supports_gapless_transition() {
+            GAPLESS_EDGE_FADE_MS
+        } else {
+            0
+        };
+        let gapless_transition = crossfade_ms == 0 && gapless_playback;
         let autoplay = self
             .settings
             .bool_or(music_player_core::settings::keys::AUTOPLAY_SIMILAR, true);
@@ -620,7 +644,8 @@ impl App {
             }
         }
 
-        // Crossfade window: duration - position <= fadeMs + 1500. Skipped for video tracks.
+        // Prepare a second decoder before the current track ends. When crossfade
+        // is off, the short edge fade masks output-buffer and timer boundaries.
         if self.engine.is_playing()
             && !self.engine.is_video_mode()
             && self.coordinator.queue().repeat_mode != RepeatMode::Track
@@ -636,20 +661,24 @@ impl App {
                         .unwrap_or(false)
                 })
                 .unwrap_or(false)
-            && crossfade_ms > 0
+            && transition_ms > 0
             && duration > 0
-            && duration.saturating_sub(position) <= crossfade_ms + 2000
+            && duration.saturating_sub(position) <= transition_ms + 2000
         {
             if let Some(next) = self.coordinator.queue().next_index(true) {
-                let next_is_video = self
+                let next_path = self
                     .coordinator
                     .queue()
                     .entries()
                     .get(next)
-                    .map(|p| self.is_video_path(p))
-                    .unwrap_or(false);
-                if !next_is_video {
-                    self.start_crossfade(next, crossfade_ms);
+                    .map(String::as_str)
+                    .unwrap_or_default();
+                let is_cue_chapter = self.current.as_ref().is_some_and(|track| {
+                    music_player_core::cue::entry_identity(&track.path).is_some()
+                }) || music_player_core::cue::entry_identity(next_path)
+                    .is_some();
+                if !self.is_video_path(next_path) && (!is_cue_chapter || gapless_transition) {
+                    self.start_crossfade(next, transition_ms);
                 }
             }
         }
@@ -698,7 +727,10 @@ impl App {
         self.poll_artwork_images();
         self.poll_duplicate_load();
         self.poll_os_commands();
-        if self.startup_scan_deferred && !self.ui.global::<State>().get_mini_player_mode() {
+        if self.startup_scan_deferred
+            && !self.library_restore_in_progress
+            && !self.ui.global::<State>().get_mini_player_mode()
+        {
             self.startup_scan_deferred = false;
             self.startup_scan();
             self.check_updates_if_enabled();
@@ -882,6 +914,30 @@ impl App {
     // ---- Settings / equalizer ----------------------------------------------
 
     pub(crate) fn set_setting(&mut self, name: &str, value: &str) {
+        let replay_gain_value = if name == "replay-gain-mode" {
+            Some(match value.to_ascii_lowercase().as_str() {
+                "off" => "Off",
+                "track" => "Track",
+                "album" => "Album",
+                _ => {
+                    self.show_notice(
+                        "Choose Off, Track, or Album for ReplayGain.",
+                        NoticeSeverity::Warning,
+                    );
+                    return;
+                }
+            })
+        } else {
+            None
+        };
+        let value = replay_gain_value.unwrap_or(value);
+        let replay_gain_changed =
+            name == "replay-gain-mode" && self.settings.raw(name).as_deref() != Some(value);
+        let previous_replay_gain = replay_gain_changed.then(|| {
+            self.settings
+                .raw(music_player_core::settings::keys::REPLAY_GAIN_MODE)
+                .unwrap_or_else(|| "Off".into())
+        });
         let web_name = match name {
             "theme" => "theme",
             "accent-mode" => "accentMode",
@@ -957,6 +1013,23 @@ impl App {
             let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
             let _ =
                 music_player_core::prune_backup_directory_to_bytes(&tag_backups_dir(), max_bytes);
+        }
+        if replay_gain_changed {
+            self.cancel_crossfade();
+            if let Err(error) = self.engine.set_replay_gain_mode(value) {
+                if let Some(previous) = previous_replay_gain {
+                    self.settings.set_raw(
+                        music_player_core::settings::keys::REPLAY_GAIN_MODE,
+                        &previous,
+                    );
+                }
+                self.show_notice(
+                    format!("Could not apply ReplayGain mode: {error}"),
+                    NoticeSeverity::Warning,
+                );
+            } else {
+                self.publish_playback();
+            }
         }
         // Keep the live UI in sync with settings without waiting for restart.
         self.publish_settings();
