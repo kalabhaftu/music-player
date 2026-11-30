@@ -11,17 +11,17 @@ impl App {
         matched: Option<music_player_core::lyrics::LyricsMatch>,
         already_persisted: bool,
     ) {
+        if self.lyrics_cache.len() >= LYRICS_CACHE_MAX_ENTRIES {
+            self.lyrics_cache.clear();
+        }
         self.lyrics_cache.insert(
             path.to_string(),
             (Instant::now(), matched, already_persisted),
         );
-        if self.lyrics_cache.len() > LYRICS_CACHE_MAX_ENTRIES {
-            self.lyrics_cache.clear();
-        }
     }
 
     fn trim_lyrics_retry_schedule(&mut self) {
-        if self.lyrics_retry_schedule.len() > LYRICS_RETRY_MAX_ENTRIES {
+        if self.lyrics_retry_schedule.len() >= LYRICS_RETRY_MAX_ENTRIES {
             self.lyrics_retry_schedule.clear();
         }
     }
@@ -2446,9 +2446,9 @@ impl App {
                 _ => Duration::from_secs(600),
             }
         };
+        self.trim_lyrics_retry_schedule();
         self.lyrics_retry_schedule
             .insert(key, (Instant::now() + delay, attempts));
-        self.trim_lyrics_retry_schedule();
     }
 
     pub(crate) fn poll_lyrics_retries(&mut self) {
@@ -2497,11 +2497,11 @@ impl App {
                         .get(&path)
                         .map(|(_, attempts)| *attempts)
                         .unwrap_or(1);
+                    self.trim_lyrics_retry_schedule();
                     self.lyrics_retry_schedule.insert(
                         path.to_lowercase(),
                         (now + Duration::from_secs(3600), attempts),
                     );
-                    self.trim_lyrics_retry_schedule();
                     if let Some(current_path) = current_path.as_ref() {
                         self.lyrics_cache.remove(current_path);
                     }
@@ -2517,11 +2517,11 @@ impl App {
                     .get(&path)
                     .map(|(_, attempts)| *attempts)
                     .unwrap_or(1);
+                self.trim_lyrics_retry_schedule();
                 self.lyrics_retry_schedule.insert(
                     path.to_lowercase(),
                     (now + Duration::from_secs(3600), attempts),
                 );
-                self.trim_lyrics_retry_schedule();
                 self.lyrics_cache.remove(queue_path);
                 retry_queue = true;
             } else {
