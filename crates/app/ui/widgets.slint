@@ -100,6 +100,7 @@ export component DelayedTooltip inherits Rectangle {
     in property <length> anchor-y: 0px;
     in property <length> anchor-width: 0px;
     in property <length> anchor-height: 0px;
+    in property <bool> right-of-anchor: false;
     in property <duration> delay: 500ms;
     in property <bool> use-global: true;
 
@@ -116,6 +117,7 @@ export component DelayedTooltip inherits Rectangle {
                 State.tooltip-anchor-y = root.anchor-y;
                 State.tooltip-anchor-width = root.anchor-width;
                 State.tooltip-anchor-height = root.anchor-height;
+                State.tooltip-anchor-right = root.right-of-anchor;
                 State.tooltip-visible = true;
             }
         }
@@ -175,13 +177,21 @@ export component DelayedTooltip inherits Rectangle {
 export component TooltipOverlay inherits Rectangle {
     visible: State.tooltip-visible && State.tooltip-text != "" && !State.tools-menu-open && !State.context-visible;
     x: clamp(
-        State.tooltip-anchor-x + (State.tooltip-anchor-width - tt-box.width) / 2,
+        State.tooltip-anchor-right
+            ? State.tooltip-anchor-x + State.tooltip-anchor-width + 8px
+            : State.tooltip-anchor-x + (State.tooltip-anchor-width - tt-box.width) / 2,
         8px,
         max(8px, (State.window-width * 1px) - tt-box.width - 8px)
     );
-    y: State.tooltip-anchor-y < 42px
-        ? State.tooltip-anchor-y + State.tooltip-anchor-height + 6px
-        : max(6px, State.tooltip-anchor-y - tt-box.height - 6px);
+    y: State.tooltip-anchor-right
+        ? clamp(
+            State.tooltip-anchor-y + (State.tooltip-anchor-height - tt-box.height) / 2,
+            6px,
+            max(6px, State.window-height * 1px - tt-box.height - 6px)
+        )
+        : (State.tooltip-anchor-y < 42px
+            ? State.tooltip-anchor-y + State.tooltip-anchor-height + 6px
+            : max(6px, State.tooltip-anchor-y - tt-box.height - 6px));
     width: tt-box.width;
     height: tt-box.height;
 

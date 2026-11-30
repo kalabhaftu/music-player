@@ -159,8 +159,8 @@ impl App {
         }
     }
 
-    /// Synchronizes window-maximized state and requests a redraw when switching
-    /// between Normal, Windowed Immersive, and Fullscreen Immersive modes.
+    /// Synchronizes window decorations and maximized state across normal,
+    /// mini-player, and immersive modes.
     /// Native decorations are kept aligned with `AppWindow.no-frame`.
     pub(crate) fn sync_window_mode(&self) {
         use slint::winit_030::WinitWindowAccessor;
@@ -170,13 +170,36 @@ impl App {
         let state = self.ui.global::<State>();
         let immersive_open = state.get_immersive_player_open();
         let fullscreen = state.get_immersive_fullscreen();
+        let mini_player = state.get_mini_player_mode();
 
         self.ui.window().with_winit_window(|win| {
             if !fullscreen {
-                win.set_decorations(!immersive_open);
+                win.set_decorations(!immersive_open && !mini_player);
             }
             state.set_window_maximized(win.is_maximized());
         });
+        self.ui.window().request_redraw();
+    }
+
+    /// Reapplies the native frame after the mini-player changes window style.
+    /// Unlike immersive transitions this must not nudge the restored size.
+    pub(crate) fn settle_mini_window_mode(&self) {
+        self.sync_window_mode();
+        if self.ui.global::<State>().get_immersive_fullscreen() {
+            return;
+        }
+        let hwnd = self
+            .ui
+            .window()
+            .window_handle()
+            .window_handle()
+            .ok()
+            .and_then(|handle| match handle.as_raw() {
+                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        native_io::refresh_window_frame(hwnd, false);
         self.ui.window().request_redraw();
     }
 
@@ -1612,37 +1635,46 @@ impl App {
                             })
                             .collect::<Vec<_>>(),
                     );
-                    let recent = profile
-                        .recent_plays
-                        .into_iter()
-                        .map(|entry| {
-                            let id = music_player_core::track_id_for_path(&entry.path);
-                            app.id_to_path.insert(id.clone(), entry.path);
-                            let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.played_utc)
-                                .map(|date| {
-                                    date.with_timezone(&chrono::Local)
-                                        .format("%b %e, %Y · %H:%M")
-                                        .to_string()
-                                })
-                                .unwrap_or(entry.played_utc);
-                            let (has_cover, cover) = entry
-                                .artwork_path
-                                .as_deref()
-                                .and_then(|path| native_io::artwork_preview(Path::new(path)))
-                                .map(|image| (true, image))
-                                .unwrap_or((false, Image::default()));
-                            ListeningHistoryItem {
-                                id: ss(id),
-                                title: ss(&entry.title),
-                                artist: ss(&entry.artist),
-                                timestamp: ss(timestamp),
-                                initials: ss(initials(&entry.title)),
-                                gradient: gradient_slot(&entry.title) as i32,
-                                has_cover,
-                                cover,
-                            }
-                        })
-                        .collect();
+                    let mut recent = Vec::<ListeningHistoryItem>::new();
+                    let mut recent_details = Vec::<ListeningHistoryItem>::new();
+                    let mut recent_indices = HashMap::<String, usize>::new();
+                    for entry in profile.recent_plays {
+                        let path_key = entry.path.to_lowercase();
+                        let id = music_player_core::track_id_for_path(&entry.path);
+                        app.id_to_path.insert(id.clone(), entry.path.clone());
+                        let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.played_utc)
+                            .map(|date| {
+                                date.with_timezone(&chrono::Local)
+                                    .format("%b %e, %Y · %H:%M")
+                                    .to_string()
+                            })
+                            .unwrap_or(entry.played_utc);
+                        let (has_cover, cover) = entry
+                            .artwork_path
+                            .as_deref()
+                            .and_then(|path| native_io::artwork_preview(Path::new(path)))
+                            .map(|image| (true, image))
+                            .unwrap_or((false, Image::default()));
+                        let item = ListeningHistoryItem {
+                            id: ss(id),
+                            title: ss(&entry.title),
+                            artist: ss(&entry.artist),
+                            timestamp: ss(timestamp),
+                            plays: ss("1"),
+                            initials: ss(initials(&entry.title)),
+                            gradient: gradient_slot(&entry.title) as i32,
+                            has_cover,
+                            cover,
+                        };
+                        recent_details.push(item.clone());
+                        if let Some(index) = recent_indices.get(&path_key).copied() {
+                            let plays = recent[index].plays.parse::<u64>().unwrap_or(1) + 1;
+                            recent[index].plays = ss(plays.to_string());
+                        } else {
+                            recent_indices.insert(path_key, recent.len());
+                            recent.push(item);
+                        }
+                    }
                     state.set_stats_total_plays(ss(profile.total_plays.to_string()));
                     state.set_stats_listening_time(ss(duration));
                     state.set_stats_tracks_played(ss(profile.tracks_played.to_string()));
@@ -1650,6 +1682,7 @@ impl App {
                     state.set_stats_artists(ranks(profile.top_artists).into());
                     state.set_stats_genres(ranks(profile.top_genres).into());
                     state.set_stats_history(ui_model(recent).into());
+                    state.set_stats_history_details(ui_model(recent_details).into());
                 });
             });
         });

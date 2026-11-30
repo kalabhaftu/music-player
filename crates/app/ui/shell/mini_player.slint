@@ -3,8 +3,6 @@ import { Palette, IcBtn, PlayerSlider } from "../widgets.slint";
 
 export component MiniPlayer inherits Rectangle {
     background: Palette.canvas;
-    border-width: 1px;
-    border-color: Palette.border;
 
     property <bool> chrome-hovered: drag-area.has-hover
         || cover-area.has-hover
@@ -16,40 +14,37 @@ export component MiniPlayer inherits Rectangle {
         padding: 12px;
         spacing: 8px;
 
-        HorizontalLayout {
-            height: 32px;
-            spacing: 6px;
+        header := Rectangle {
+            width: 100%;
+            height: 36px;
+            background: transparent;
 
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 32px;
-                background: transparent;
-
-                drag-area := TouchArea {
-                    width: 100%;
-                    height: 100%;
-                    mouse-cursor: grab;
-                    pointer-event(event) => {
-                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                            Actions.drag-window();
-                        }
+            drag-area := TouchArea {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: grab;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        Actions.drag-window();
                     }
-                }
-
-                Image {
-                    source: @image-url("../../assets/icons/grip.svg");
-                    width: 18px;
-                    height: 18px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    colorize: Palette.muted-2;
-                    opacity: drag-area.has-hover ? 1.0 : 0.45;
                 }
             }
 
+            Image {
+                source: @image-url("../../assets/icons/grip.svg");
+                width: 18px;
+                height: 18px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: Palette.muted-2;
+                opacity: drag-area.has-hover ? 1.0 : 0.45;
+            }
+
             Rectangle {
+                x: parent.width - 30px;
                 width: 30px;
                 height: 32px;
+                y: (parent.height - self.height) / 2;
                 border-radius: 7px;
                 background: close-area.has-hover ? Palette.overlay-strong : transparent;
                 opacity: root.chrome-hovered ? 1.0 : 0.0;
@@ -249,6 +244,20 @@ export component MiniPlayer inherits Rectangle {
                 }
             }
         }
+    }
+
+    // Keep the outline inset from the native client edge so fractional DPI
+    // scaling cannot clip one side of the frameless mini-player.
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: max(0px, parent.width - 2px);
+        height: max(0px, parent.height - 2px);
+        border-width: 1px;
+        border-radius: 12px;
+        border-color: Palette.border;
+        background: transparent;
+        z: 10;
     }
 
     // Native resize hit zones keep the frameless compact window resizable.

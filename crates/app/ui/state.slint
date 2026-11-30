@@ -238,6 +238,8 @@ export global State {
     in property <[ListeningRankItem]> stats-artists;
     in property <[ListeningRankItem]> stats-genres;
     in property <[ListeningHistoryItem]> stats-history;
+    in property <[ListeningHistoryItem]> stats-history-details;
+    in-out property <bool> stats-history-expanded: false;
     in property <bool> stats-loading: false;
     in property <string> stats-error: "";
     in property <string> playlist-name: "";
@@ -385,6 +387,7 @@ export global State {
     in-out property <length> tooltip-anchor-y: 0px;
     in-out property <length> tooltip-anchor-width: 0px;
     in-out property <length> tooltip-anchor-height: 0px;
+    in-out property <bool> tooltip-anchor-right: false;
 
     // ---- Tag backups & settings search ----
     in property <string> tag-backup-stats: "";

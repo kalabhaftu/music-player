@@ -105,13 +105,16 @@ impl App {
                 window.set_maximized(false);
             });
         }
+        // Apply the matching native frame before restoring the saved client
+        // rectangle, so Winit doesn't repaint once with the mini-player frame.
+        self.sync_window_mode();
         let size = if mini {
             (
                 self.settings
                     .int_or("mini-window-width", 320)
                     .clamp(320, 2000) as u32,
                 self.settings
-                    .int_or("mini-window-height", 380)
+                    .int_or("mini-window-height", 392)
                     .clamp(360, 1400) as u32,
             )
         } else {
@@ -138,6 +141,10 @@ impl App {
             });
         });
         self.publish_appearance();
+
+        slint::Timer::single_shot(Duration::from_millis(35), || {
+            crate::with_app(|app| app.settle_mini_window_mode());
+        });
 
         if !mini && !self.started {
             self.startup();

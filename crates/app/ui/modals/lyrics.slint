@@ -17,7 +17,9 @@ export component FindLyricsModal inherits Rectangle {
             spacing: 12px;
 
             // `.lyric-search-form`
-            VerticalLayout {
+            lyric-search-form := VerticalLayout {
+                height: self.preferred-height;
+                vertical-stretch: 0;
                 spacing: 10px;
                 HorizontalLayout {
                     spacing: 10px;
@@ -37,15 +39,17 @@ export component FindLyricsModal inherits Rectangle {
                     }
                 }
 
-                VerticalLayout {
+                provider-section := VerticalLayout {
+                    height: provider-label.preferred-height + provider-select.height + provider-hint.preferred-height + 12px;
+                    vertical-stretch: 0;
                     spacing: 6px;
-                    Text {
+                    provider-label := Text {
                         text: "Provider";
                         color: Palette.text;
                         font-size: 11px;
                         font-weight: 650;
                     }
-                    CustomSelect {
+                    provider-select := CustomSelect {
                         width: 100%;
                         height: 32px;
                         enabled: !State.lyrics-searching;
@@ -54,7 +58,7 @@ export component FindLyricsModal inherits Rectangle {
                         current-value: State.lyrics-search-provider;
                         selected(value) => { Actions.select-lyrics-search-provider(value); }
                     }
-                    Text {
+                    provider-hint := Text {
                         text: "Word highlighting needs per-word timestamps; standard synced LRC only follows lines.";
                         color: Palette.muted-2;
                         font-size: 10px;

@@ -74,11 +74,17 @@ component ListeningTrackRow inherits Rectangle {
             font-size: 10px;
             vertical-alignment: center;
         }
-        Image {
-            source: @image-url("../../assets/icons/play.svg");
-            width: 14px;
-            height: 14px;
-            colorize: hit.has-hover ? State.accent : Palette.muted-2;
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            Image {
+                source: @image-url("../../assets/icons/play.svg");
+                width: 14px;
+                height: 14px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: hit.has-hover ? State.accent : Palette.muted-2;
+            }
         }
     }
 }
@@ -158,6 +164,7 @@ component ListeningRankPanel inherits Rectangle {
 
 component ListeningHistoryRow inherits Rectangle {
     in property <ListeningHistoryItem> item;
+    in property <bool> show-count: false;
 
     height: 54px;
     border-radius: 8px;
@@ -210,12 +217,23 @@ component ListeningHistoryRow inherits Rectangle {
                 overflow: elide;
             }
         }
-        Text {
-            text: root.item.timestamp;
-            color: Palette.muted;
-            font-size: 10px;
-            horizontal-alignment: right;
-            vertical-alignment: center;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            if root.show-count && root.item.plays != "1" : Text {
+                text: root.item.plays + " recent plays";
+                color: Palette.text-subtle;
+                font-size: 9px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.item.timestamp;
+                color: Palette.muted;
+                font-size: 10px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
         }
     }
 }
@@ -507,20 +525,37 @@ export component ListeningStatsView inherits Rectangle {
                         spacing: 8px;
                         HorizontalLayout {
                             SectionTitle { text: "Recent listening"; horizontal-stretch: 1; }
-                            Text {
-                                text: "Latest 100 plays";
-                                color: Palette.muted-2;
-                                font-size: 10px;
-                                vertical-alignment: center;
+                            if State.stats-history-details.length > 0 : ActionBtn {
+                                label: State.stats-history-expanded
+                                    ? "Show grouped tracks"
+                                    : "Show play log (\{State.stats-history-details.length})";
+                                clicked => { State.stats-history-expanded = !State.stats-history-expanded; }
                             }
                         }
-                        if State.stats-history.length == 0 : Text {
+                        if State.stats-history-details.length == 0 : Text {
                             text: "New plays appear here after you listen to at least half a track.";
                             color: Palette.muted;
                             font-size: 11px;
                             wrap: word-wrap;
                         }
-                        for item in State.stats-history : ListeningHistoryRow { item: item; }
+                        if !State.stats-history-expanded : Text {
+                            text: "Repeated tracks are grouped. Open the play log to see each listen.";
+                            color: Palette.muted-2;
+                            font-size: 10px;
+                        }
+                        if State.stats-history-expanded : VerticalLayout {
+                            spacing: 0px;
+                            for item in State.stats-history-details : ListeningHistoryRow {
+                                item: item;
+                            }
+                        }
+                        if !State.stats-history-expanded : VerticalLayout {
+                            spacing: 0px;
+                            for item in State.stats-history : ListeningHistoryRow {
+                                item: item;
+                                show-count: true;
+                            }
+                        }
                     }
                 }
             }

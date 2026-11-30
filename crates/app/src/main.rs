@@ -553,7 +553,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
                     .int_or("mini-window-width", 320)
                     .clamp(320, 2000) as f32,
                 app.settings
-                    .int_or("mini-window-height", 380)
+                    .int_or("mini-window-height", 392)
                     .clamp(360, 1400) as f32,
             )
         };

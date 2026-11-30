@@ -1162,7 +1162,7 @@ pub fn restore_mini_window_placement(hwnd: isize, store: &music_player_core::Lib
         };
         if let (Some(x), Some(y)) = (get("mini-window-pos-x"), get("mini-window-pos-y")) {
             let width = get("mini-window-width").unwrap_or(320).clamp(320, 2000);
-            let height = get("mini-window-height").unwrap_or(380).clamp(360, 1400);
+            let height = get("mini-window-height").unwrap_or(392).clamp(360, 1400);
             let rect = RECT {
                 left: x,
                 top: y,
