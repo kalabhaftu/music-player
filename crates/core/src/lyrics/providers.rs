@@ -51,11 +51,44 @@ fn get(base: &str, fields: &[(&str, &str)], bearer: Option<&str>) -> Option<Stri
     if response.status != 200 {
         return None;
     }
-    String::from_utf8(response.body).ok()
+    match String::from_utf8(response.body) {
+        Ok(body) => Some(body),
+        Err(error) => {
+            crate::log::LocalAppLog::shared().warning(
+                "lyrics-provider",
+                &format!(
+                    "{} returned a non-UTF-8 lyrics response: {error}",
+                    service_host(base)
+                ),
+            );
+            None
+        }
+    }
 }
 
 fn json(base: &str, fields: &[(&str, &str)], bearer: Option<&str>) -> Option<Value> {
-    serde_json::from_str(&get(base, fields, bearer)?).ok()
+    let body = get(base, fields, bearer)?;
+    match serde_json::from_str(&body) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            crate::log::LocalAppLog::shared().warning(
+                "lyrics-provider",
+                &format!(
+                    "{} returned an unreadable lyrics response: {error}",
+                    service_host(base)
+                ),
+            );
+            None
+        }
+    }
+}
+
+fn service_host(base: &str) -> &str {
+    base.strip_prefix("https://")
+        .unwrap_or(base)
+        .split(['/', '?'])
+        .next()
+        .unwrap_or("lyrics provider")
 }
 
 fn number(value: &Value) -> Option<f64> {
@@ -613,15 +646,25 @@ fn search_lokal_fallback(
             "KuGou",
         ]
         .into_iter()
-        .filter(|source| !excluded.iter().any(|item| item.eq_ignore_ascii_case(source)))
+        .filter(|source| {
+            !excluded
+                .iter()
+                .any(|item| item.eq_ignore_ascii_case(source))
+        })
         .map(|source| scope.spawn(move || lookup(source, query)))
         .collect();
-        let primary = (!excluded.iter().any(|item| item.eq_ignore_ascii_case("LRCLIB")))
-            .then(|| scope.spawn(|| client.search_best_match(
-                &track.title,
-                &track.artist,
-                track.duration_ms as f64 / 1000.0,
-            )));
+        let primary = (!excluded
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case("LRCLIB")))
+        .then(|| {
+            scope.spawn(|| {
+                client.search_best_match(
+                    &track.title,
+                    &track.artist,
+                    track.duration_ms as f64 / 1000.0,
+                )
+            })
+        });
         let mut results: Vec<_> = workers
             .into_iter()
             .filter_map(|worker| worker.join().ok().flatten())
@@ -665,7 +708,10 @@ fn search_lokal_fallback(
     if best.is_some() {
         return Ok(best);
     }
-    if excluded.iter().any(|item| item.eq_ignore_ascii_case("lyrics.ovh")) {
+    if excluded
+        .iter()
+        .any(|item| item.eq_ignore_ascii_case("lyrics.ovh"))
+    {
         return Ok(None);
     }
     ovh::search(&track.title, &track.artist)

@@ -6,31 +6,67 @@ use std::path::PathBuf;
 pub(crate) struct VideoHost {
     pub(crate) window: VideoWindow,
     pub(crate) surface_hwnd: isize,
+    main_hwnd: isize,
+    embedded: bool,
+    last_size: (i32, i32),
     pub(crate) repeat_current: bool,
     pub(crate) owner_closing: bool,
 }
 
 impl VideoHost {
-    pub(crate) fn create() -> Result<Self, String> {
+    pub(crate) fn create(main_hwnd: isize) -> Result<Self, String> {
+        if main_hwnd == 0 {
+            return Err("The main player window is not ready to host video.".into());
+        }
         let window =
             VideoWindow::new().map_err(|e| format!("Failed to create video window: {e}"))?;
         let _ = window.show();
-        let parent_hwnd = read_parent_hwnd(&window);
-        let surface_hwnd = if parent_hwnd != 0 {
-            enable_clip_children(parent_hwnd);
-            create_child_surface(parent_hwnd)
+        let video_hwnd = read_parent_hwnd(&window);
+        let embedded = if video_hwnd != 0 {
+            embed_video_window(video_hwnd, main_hwnd)
+        } else {
+            false
+        };
+        if video_hwnd != 0 && !embedded {
+            let _ = window.hide();
+            return Err("Could not attach the video controls to the main player window.".into());
+        }
+        if !embedded {
+            // Let the async attach path obtain the eventual HWND without ever
+            // leaving a visible top-level video window behind.
+            let _ = window.hide();
+        }
+        let surface_hwnd = if embedded {
+            enable_clip_children(video_hwnd);
+            create_child_surface(video_hwnd)
         } else {
             0
+        };
+        let last_size = if embedded {
+            resize_video_window(video_hwnd, main_hwnd, (0, 0)).unwrap_or_default()
+        } else {
+            (0, 0)
         };
         Ok(Self {
             window,
             surface_hwnd,
+            main_hwnd,
+            embedded,
+            last_size,
             repeat_current: false,
             owner_closing: false,
         })
     }
 
     pub(crate) fn ensure_surface_from_parent(&mut self, parent_hwnd: isize) -> isize {
+        if !self.embedded {
+            if parent_hwnd == 0 || !embed_video_window(parent_hwnd, self.main_hwnd) {
+                return 0;
+            }
+            self.embedded = true;
+            self.last_size = resize_video_window(parent_hwnd, self.main_hwnd, self.last_size)
+                .unwrap_or_default();
+        }
         if self.surface_hwnd != 0 {
             return self.surface_hwnd;
         }
@@ -88,12 +124,70 @@ impl VideoHost {
         position_child_surface(self.surface_hwnd, phys_w, phys_h);
     }
 
+    pub(crate) fn resize_surface_to_host(&self) {
+        if self.surface_hwnd == 0 {
+            return;
+        }
+        let scale = self.window.window().scale_factor().max(1.0);
+        let size = self.window.window().size();
+        let controls_height = if self.window.get_is_fullscreen() {
+            0
+        } else {
+            (96.0 * scale).round() as i32
+        };
+        position_child_surface(
+            self.surface_hwnd,
+            (size.width as i32).max(1),
+            ((size.height as i32) - controls_height).max(1),
+        );
+    }
+
+    pub(crate) fn resize_to_main_window(&mut self) {
+        if !self.embedded {
+            return;
+        }
+        let video_hwnd = read_parent_hwnd(&self.window);
+        if let Some(size) = resize_video_window(video_hwnd, self.main_hwnd, self.last_size) {
+            self.last_size = size;
+        }
+    }
+
     pub(crate) fn close_from_owner(&mut self) {
         self.owner_closing = true;
         let _ = self.window.hide();
         destroy_child_surface(self.surface_hwnd);
         self.surface_hwnd = 0;
+        self.embedded = false;
     }
+}
+
+fn read_main_hwnd(window: &AppWindow) -> isize {
+    use slint::winit_030::WinitWindowAccessor;
+    if let Some(hwnd) = window
+        .window()
+        .with_winit_window(|win| {
+            win.window_handle()
+                .ok()
+                .and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                    _ => None,
+                })
+                .unwrap_or(0)
+        })
+        .filter(|&hwnd| hwnd != 0)
+    {
+        return hwnd;
+    }
+    window
+        .window()
+        .window_handle()
+        .window_handle()
+        .ok()
+        .and_then(|handle| match handle.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+            _ => None,
+        })
+        .unwrap_or(0)
 }
 
 impl Drop for VideoHost {
@@ -221,6 +315,83 @@ fn enable_clip_children(parent_hwnd: isize) {
 fn enable_clip_children(_parent_hwnd: isize) {}
 
 #[cfg(windows)]
+fn embed_video_window(video_hwnd: isize, main_hwnd: isize) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetParent, SetParent, SetWindowLongPtrW, GWL_STYLE, WS_CHILD, WS_CLIPCHILDREN,
+        WS_CLIPSIBLINGS, WS_VISIBLE,
+    };
+    if video_hwnd == 0 || main_hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        // Replace the normal top-level window styles before parenting, so the
+        // host never appears as a second taskbar or desktop window.
+        let style = (WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_VISIBLE) as isize;
+        SetWindowLongPtrW(video_hwnd as HWND, GWL_STYLE, style);
+        SetParent(video_hwnd as HWND, main_hwnd as HWND);
+        if GetParent(video_hwnd as HWND) != main_hwnd as HWND {
+            return false;
+        }
+    }
+    resize_video_window(video_hwnd, main_hwnd, (0, 0)).is_some()
+}
+
+#[cfg(not(windows))]
+fn embed_video_window(_video_hwnd: isize, _main_hwnd: isize) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn resize_video_window(
+    video_hwnd: isize,
+    main_hwnd: isize,
+    previous_size: (i32, i32),
+) -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, SetWindowPos, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    };
+    if video_hwnd == 0 || main_hwnd == 0 {
+        return None;
+    }
+    let mut rect = RECT::default();
+    if unsafe { GetClientRect(main_hwnd as HWND, &mut rect) } == 0 {
+        return None;
+    }
+    let size = (
+        (rect.right - rect.left).max(1),
+        (rect.bottom - rect.top).max(1),
+    );
+    if size != previous_size {
+        let updated = unsafe {
+            SetWindowPos(
+                video_hwnd as HWND,
+                HWND_TOP,
+                0,
+                0,
+                size.0,
+                size.1,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        };
+        if updated == 0 {
+            return None;
+        }
+    }
+    Some(size)
+}
+
+#[cfg(not(windows))]
+fn resize_video_window(
+    _video_hwnd: isize,
+    _main_hwnd: isize,
+    _previous_size: (i32, i32),
+) -> Option<(i32, i32)> {
+    None
+}
+
+#[cfg(windows)]
 fn create_child_surface(parent_hwnd: isize) -> isize {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -298,20 +469,34 @@ fn destroy_child_surface(_surface_hwnd: isize) {}
 impl App {
     pub(crate) fn ensure_video_window(&mut self, track: &Track) -> isize {
         if let Some(ref mut host) = self.video_host {
-            let _ = host.window.show();
+            if host.embedded {
+                let _ = host.window.show();
+            }
             host.set_track(track, self.engine.video_rate());
             if host.surface_hwnd == 0 {
                 let parent = read_parent_hwnd(&host.window);
                 host.ensure_surface_from_parent(parent);
             }
+            if host.embedded {
+                let _ = host.window.show();
+            }
             return host.surface_hwnd;
         }
-        let Ok(host) = VideoHost::create() else {
-            self.show_notice(
-                "Music Player could not open the video window. See the local log for details.",
-                NoticeSeverity::Error,
-            );
-            return 0;
+        let parent_hwnd = read_main_hwnd(&self.ui);
+        let host = match VideoHost::create(parent_hwnd) {
+            Ok(host) => host,
+            Err(error) => {
+                LocalAppLog::shared().error(
+                    "video",
+                    "Could not create embedded video host.",
+                    Some(&error),
+                );
+                self.show_notice(
+                    "Music Player could not open video in the player window. See the local log for details.",
+                    NoticeSeverity::Error,
+                );
+                return 0;
+            }
         };
         let win = host.window.clone_strong();
         win.on_toggle_play(|| {
@@ -399,17 +584,13 @@ impl App {
         });
         win.on_toggle_fullscreen(|| {
             crate::with_app(|app| {
-                if let Some(ref vhost) = app.video_host {
-                    let next = !vhost.window.get_is_fullscreen();
-                    vhost.window.set_is_fullscreen(next);
-                }
+                let next = !app.ui.global::<State>().get_immersive_fullscreen();
+                app.set_video_fullscreen(next);
             });
         });
         win.on_exit_fullscreen(|| {
             crate::with_app(|app| {
-                if let Some(ref vhost) = app.video_host {
-                    vhost.window.set_is_fullscreen(false);
-                }
+                app.set_video_fullscreen(false);
             });
         });
         win.on_surface_resized(|w, h| {
@@ -428,11 +609,13 @@ impl App {
 
         let surface_hwnd = host.surface_hwnd;
         host.set_track(track, self.engine.video_rate());
-        let _ = host.window.show();
-        if surface_hwnd != 0 {
-            host.resize_surface(960, 524);
+        if host.embedded {
+            let _ = host.window.show();
         }
         self.video_host = Some(host);
+        if let Some(host) = self.video_host.as_ref() {
+            host.resize_surface_to_host();
+        }
         self.sync_video_window();
         surface_hwnd
     }
@@ -476,7 +659,9 @@ impl App {
         };
         let surface_hwnd = if let Some(ref mut host) = self.video_host {
             let hw = host.ensure_surface_from_parent(parent_hwnd);
-            let _ = host.window.show();
+            if hw != 0 && host.embedded {
+                let _ = host.window.show();
+            }
             hw
         } else {
             0
@@ -517,6 +702,9 @@ impl App {
     pub(crate) fn handle_video_window_closed_by_user(&mut self) {
         self.video_attach_gen += 1;
         self.pending_video_path = None;
+        if self.ui.global::<State>().get_immersive_fullscreen() {
+            self.set_video_fullscreen(false);
+        }
         let Some(mut host) = self.video_host.take() else {
             return;
         };
@@ -534,6 +722,9 @@ impl App {
     pub(crate) fn close_video_window(&mut self, pause_video: bool) {
         self.video_attach_gen += 1;
         self.pending_video_path = None;
+        if self.ui.global::<State>().get_immersive_fullscreen() {
+            self.set_video_fullscreen(false);
+        }
         let Some(mut host) = self.video_host.take() else {
             return;
         };
@@ -567,6 +758,24 @@ impl App {
             self.volume,
             self.engine.video_rate(),
         );
+    }
+
+    pub(crate) fn resize_video_host(&mut self) {
+        if let Some(host) = self.video_host.as_mut() {
+            host.resize_to_main_window();
+        }
+    }
+
+    pub(crate) fn set_video_fullscreen(&mut self, fullscreen: bool) {
+        let state = self.ui.global::<State>();
+        state.set_immersive_fullscreen(fullscreen);
+        drop(state);
+        self.ui.window().set_fullscreen(fullscreen);
+        if let Some(host) = self.video_host.as_ref() {
+            host.window.set_is_fullscreen(fullscreen);
+        }
+        self.sync_window_mode();
+        self.publish_appearance();
     }
 
     fn refresh_video_subtitles_popup(&mut self) {

@@ -835,10 +835,18 @@ impl App {
             .map(file_name)
             .unwrap_or_default()));
         state.set_tags_has_artwork(effective_artwork.is_some());
-        state.set_tags_format_note(ss(music_player_core::custom_field_format(Path::new(
-            &track.path,
-        ))
-        .unwrap_or("")));
+        let extension = Path::new(&track.path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let tags_write_supported = !matches!(extension.as_str(), "ogg" | "oga" | "opus");
+        state.set_tags_write_supported(tags_write_supported);
+        state.set_tags_format_note(ss(if tags_write_supported {
+            music_player_core::custom_field_format(Path::new(&track.path)).unwrap_or("")
+        } else {
+            "Tag editing is unavailable for OGG, OGA, and Opus files"
+        }));
         self.tags_additional = read_additional_standard_fields(Path::new(&track.path))
             .into_iter()
             .collect();
@@ -1121,6 +1129,9 @@ impl App {
 
     pub(crate) fn find_lyrics(&mut self) {
         let state = self.ui.global::<State>();
+        if state.get_lyrics_searching() {
+            return;
+        }
         let title = state.get_find_lyrics_title().to_string();
         let artist = state.get_find_lyrics_artist().to_string();
         let selected_profile = state.get_lyrics_search_provider().to_string();
@@ -1150,25 +1161,66 @@ impl App {
         track.artist = artist.clone();
         state.set_lyrics_searching(true);
         state.set_lyrics_search_status(ss(format!("Searching {profile}…")));
+        music_player_core::LocalAppLog::shared().info(
+            "lyrics-search",
+            &format!("Started manual lyrics lookup via {profile} and fallback sources."),
+        );
         let (tx, rx) = mpsc::channel();
         self.lyrics_rx = Some(rx);
         self.lyrics_results.clear();
         std::thread::spawn(move || {
-            let mut client = LrclibSearchClient::new();
-            let results = if profile == "LRCLIB" || profile == "LRCLIB + lyrics.ovh" {
-                match client.search(&title, &artist) {
-                    Ok(results) if !results.is_empty() => Ok(results),
-                    _ => {
-                        music_player_core::lyrics::providers::search(&mut client, &track, &profile)
-                            .map(|matched| {
-                                matched.map(|item| vec![item.result]).unwrap_or_default()
-                            })
+            let search = || {
+                let mut client = LrclibSearchClient::new();
+                if profile == "LRCLIB" || profile == "LRCLIB + lyrics.ovh" {
+                    match client.search(&title, &artist) {
+                        Ok(results) if !results.is_empty() => Ok(results),
+                        _ => music_player_core::lyrics::providers::search(
+                            &mut client,
+                            &track,
+                            &profile,
+                        )
+                        .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default()),
                     }
+                } else {
+                    music_player_core::lyrics::providers::search(&mut client, &track, &profile)
+                        .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default())
                 }
-            } else {
-                music_player_core::lyrics::providers::search(&mut client, &track, &profile)
-                    .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default())
             };
+
+            // A manual search is user initiated, so recover from a transient
+            // provider failure (or a failed provider hidden by its fallback) with
+            // a small bounded retry. Automatic playback lookups have their own
+            // longer backoff in the controller.
+            let mut results = search();
+            let mut empty_result_retries = 0;
+            for attempt in 1..=2 {
+                let failed = results.is_err();
+                let empty = results.as_ref().is_ok_and(Vec::is_empty);
+                if !failed && (!empty || empty_result_retries >= 2) {
+                    break;
+                }
+                if empty {
+                    empty_result_retries += 1;
+                }
+                let delay = if attempt == 1 {
+                    std::time::Duration::from_secs(1)
+                } else {
+                    std::time::Duration::from_secs(3)
+                };
+                music_player_core::LocalAppLog::shared().warning(
+                    "lyrics-search",
+                    &format!(
+                        "Retrying manual lookup via {profile} ({attempt}/2) after {}.",
+                        if failed {
+                            "a provider request failed"
+                        } else {
+                            "no provider returned lyrics"
+                        }
+                    ),
+                );
+                std::thread::sleep(delay);
+                results = search();
+            }
             let _ = tx.send(results);
             let _ = slint::invoke_from_event_loop(|| {
                 crate::with_app(|app| {
@@ -1179,6 +1231,9 @@ impl App {
     }
 
     pub(crate) fn select_lyrics_search_provider(&mut self, profile: &str) {
+        if self.ui.global::<State>().get_lyrics_searching() {
+            return;
+        }
         if music_player_core::lyrics::providers::PROVIDER_OPTIONS
             .iter()
             .any(|candidate| candidate.eq_ignore_ascii_case(profile))
@@ -1448,6 +1503,7 @@ impl App {
             }
             ConfirmAction::DeletePlaylist(id) => self.delete_playlist(&id),
             ConfirmAction::RestoreBackup(path) => self.restore_backup(&path),
+            ConfirmAction::RestoreLibraryBackup(path) => self.restore_library_backup(path),
             ConfirmAction::RemoveLyrics => self.remove_lyrics(),
         }
         self.close_modal();

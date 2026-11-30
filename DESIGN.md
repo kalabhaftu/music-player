@@ -73,8 +73,8 @@ When artwork is missing, player surfaces use the Music Player headphones fallbac
   - Hosts **Queue** (`QueueRow`: `52px` height, `6px` radius) and **Track Info** (`InfoRow`: `34px` height, `9px` label / `11px` value).
 - **Content Grid Spacing:**
   - `Palette.card-gap(browse-width)` = `clamp(browse-width * 0.05px, 10px, 20px)`.
-- **Dedicated Video Window (`video_window.slint` + `video_window.rs`):**
-  - Separate window hosting a native Win32 child HWND surface attached to LibVLC, with speed, subtitle, repeat, snapshot, and fullscreen (`F11` / `Esc`) controls.
+- **Embedded Video Host (`video_window.slint` + `video_window.rs`):**
+  - Video controls and the LibVLC render surface are hosted as native child windows inside the main player window. Playback does not open a second visible top-level window. The host provides speed, subtitle, repeat, snapshot, and fullscreen (`F11` / `Esc`) controls.
 
 ---
 

@@ -187,6 +187,7 @@ export global State {
     in property <[BackupItem]> detail-backups;
     in property <bool> details-has-artwork: false;
     in property <string> tags-format-note: "";
+    in property <bool> tags-write-supported: true;
     in property <[TagFieldItem]> tags-additional;
     in property <[TagFieldItem]> tags-custom;
     in property <string> tags-artwork-name: "";
@@ -223,6 +224,8 @@ export global State {
     // ---- Settings extras ----
     in property <string> accent-preset-name: "Lime";
     in property <string> crossfade-label: "Off";
+    in property <string> replay-gain-mode: "Off";
+    in property <bool> gapless-playback: true;
 
     // ---- Playlists ----
     in property <[TrackItem]> playlist-tracks;
@@ -508,6 +511,8 @@ export global Actions {
     callback toggle-navigation(string);
     callback rebuild-library-index();
     callback export-logs();
+    callback export-library-backup();
+    callback restore-library-backup();
     callback open-default-apps();
     callback open-url(string);
     callback check-updates();

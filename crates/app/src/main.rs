@@ -110,6 +110,7 @@ pub(crate) enum ConfirmAction {
     RemoveRoot(String),
     DeletePlaylist(String),
     RestoreBackup(String),
+    RestoreLibraryBackup(PathBuf),
     RemoveLyrics,
 }
 
@@ -143,6 +144,7 @@ pub(crate) struct App {
     pub(crate) watcher: LibraryFileWatcher,
     pub(crate) availability: TrackAvailabilityService,
     pub(crate) scan_progress_rx: Option<Receiver<ScanProgress>>,
+    pub(crate) pending_extension_rescan: bool,
     pub(crate) lyrics_rx: Option<Receiver<std::result::Result<Vec<LyricsSearchResult>, String>>>,
     pub(crate) auto_lyrics_rx: Option<
         Receiver<(
@@ -252,6 +254,7 @@ pub(crate) struct App {
     pub(crate) scan_outcome_time: Option<Instant>,
     pub(crate) track_cache: HashMap<String, Track>,
     pub(crate) startup_scan_deferred: bool,
+    pub(crate) library_restore_in_progress: bool,
     pub(crate) started: bool,
     pub(crate) allow_quit: bool,
     pub(crate) library_epoch: u64,
@@ -293,6 +296,11 @@ impl App {
             PlaybackCoordinator::with_crossfade_ms(QueueCoordinator::new(), crossfade_ms);
         let mut engine = music_player_core::AudioEngine::deferred();
         let _ = engine.set_volume(volume);
+        let _ = engine.set_replay_gain_mode(
+            &settings
+                .raw(music_player_core::settings::keys::REPLAY_GAIN_MODE)
+                .unwrap_or_else(|| "Off".into()),
+        );
         let mut eq_preset = settings.eq_current();
         if eq_preset.trim().is_empty() {
             eq_preset = "Off".into();
@@ -339,6 +347,7 @@ impl App {
             scan,
             watcher,
             scan_progress_rx: None,
+            pending_extension_rescan: false,
             lyrics_rx: None,
             auto_lyrics_rx: None,
             prefetch_lyrics_tx,
@@ -421,6 +430,7 @@ impl App {
             scan_outcome_time: None,
             track_cache: HashMap::new(),
             startup_scan_deferred: true,
+            library_restore_in_progress: false,
             started: false,
             allow_quit: false,
             library_epoch: 0,
@@ -487,13 +497,18 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     if !os::acquire_single_instance(&cli_args) {
         return Ok(());
     }
-    // Pre-warm LibVLC plugin initialization off the UI thread in parallel with window creation.
-    let vlc_prep = std::thread::Builder::new()
-        .name("vlc-prewarm".into())
-        .spawn(music_player_core::AudioEngine::prepare_vlc)
-        .ok();
     let ui = AppWindow::new()?;
     let app = Rc::new(RefCell::new(App::new(ui.clone_strong())));
+    // Pre-warm LibVLC with the persisted ReplayGain mode off the UI thread.
+    let replay_gain_mode = app
+        .borrow()
+        .settings
+        .raw(music_player_core::settings::keys::REPLAY_GAIN_MODE)
+        .unwrap_or_else(|| "Off".into());
+    let vlc_prep = std::thread::Builder::new()
+        .name("vlc-prewarm".into())
+        .spawn(move || music_player_core::AudioEngine::prepare_vlc(&replay_gain_mode))
+        .ok();
     app.borrow_mut().vlc_prep = vlc_prep;
     let (activation_verb, activation_paths) = os::parse_activation_args(&cli_args);
     let launch_mini_player = activation_verb == "play"

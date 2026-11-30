@@ -49,6 +49,7 @@ export component FindLyricsModal inherits Rectangle {
                     CustomSelect {
                         width: 228px;
                         height: 32px;
+                        enabled: !State.lyrics-searching;
                         max-popup-height: 290px;
                         options: ["LRCLIB", "LRCLIB + lyrics.ovh", "Lokal providers", "BiniLyrics", "BetterLyrics", "BetterLyrics Portato", "LyricsPlus", "Unison", "KuGou", "Spicy Lyrics", "lyrics.ovh"];
                         current-value: State.lyrics-search-provider;

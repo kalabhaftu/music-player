@@ -39,7 +39,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>().on_window_resized(move |w, h| {
-            let app = a.borrow();
+            let mut app = a.borrow_mut();
             let _ = app.store.set_setting("window-width", &w.to_string());
             let _ = app.store.set_setting("window-height", &h.to_string());
             let hwnd = app
@@ -62,6 +62,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                         .set_window_maximized(win.is_maximized());
                 });
             }
+            app.resize_video_host();
         });
     }
     {

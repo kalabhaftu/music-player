@@ -126,11 +126,10 @@ pub fn get_with_headers(
     bearer: Option<&str>,
 ) -> Result<HttpResponse, String> {
     let (host, _) = split_https_url(url)?;
-    let max_retries = if host.eq_ignore_ascii_case("lrclib.net") {
-        1
-    } else {
-        2
-    };
+    // Keep provider requests on the same bounded recovery policy. LRCLIB is
+    // often used for the first lookup, so giving it fewer attempts made weak
+    // connections look like an immediate no-match while fallbacks kept going.
+    let max_retries = 2;
     if bearer.is_some_and(|token| token.bytes().any(|byte| !byte.is_ascii_graphic())) {
         return Err("Invalid lyrics service token.".to_string());
     }
@@ -168,6 +167,14 @@ pub fn get_with_headers(
                             attempt + 1
                         ),
                         None,
+                    );
+                } else if matches!(response.status, 204 | 404) {
+                    crate::log::LocalAppLog::shared().info(
+                        "lyrics-network",
+                        &format!(
+                            "{host} had no lyrics result for this request (HTTP {}).",
+                            response.status
+                        ),
                     );
                 } else if response.status >= 400 {
                     crate::log::LocalAppLog::shared().warning(

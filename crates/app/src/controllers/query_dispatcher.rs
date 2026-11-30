@@ -226,8 +226,9 @@ impl QueryDispatcher {
                                                 && release_cache.len()
                                                     >= RELEASE_CACHE_MAX_ENTRIES
                                             {
-                                                // Keep lookups O(1) and clear this metadata-only
-                                                // optimization rarely at the high-water mark.
+                                                // This metadata cache is an optimization only.
+                                                // Keep lookups O(1) and clear it rarely rather than
+                                                // doing a linear LRU search on every album row.
                                                 release_cache.clear();
                                             }
                                             release_cache.insert(

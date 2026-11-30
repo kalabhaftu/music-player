@@ -534,7 +534,7 @@ export component SettingsView inherits Rectangle {
         || row-dupes.is-match || row-col-artwork.is-match || row-col-artist.is-match
         || row-col-album.is-match || row-col-added.is-match || row-col-year.is-match
         || row-col-duration.is-match || row-col-fav.is-match || row-autoplay.is-match
-        || row-sleep.is-match || row-open-panel.is-match || row-auto-lyrics.is-match || row-lyrics-provider.is-match || row-lyrics-style.is-match || row-seek-lyrics.is-match
+        || row-sleep.is-match || row-replaygain.is-match || row-gapless.is-match || row-open-panel.is-match || row-auto-lyrics.is-match || row-lyrics-provider.is-match || row-lyrics-style.is-match || row-seek-lyrics.is-match
         || row-lyrics-storage.is-match || row-tray.is-match || row-nav-width.is-match
         || row-browse-width.is-match || row-nav-order.is-match || row-updates.is-match
         || row-version.is-match || row-privacy.is-match;
@@ -584,6 +584,8 @@ export component SettingsView inherits Rectangle {
         if (row-nav-order.is-match) { return layout-section.y + row-nav-order.y; }
         if (row-autoplay.is-match) { return playback-section.y + row-autoplay.y; }
         if (row-sleep.is-match) { return playback-section.y + row-sleep.y; }
+        if (row-replaygain.is-match) { return playback-section.y + row-replaygain.y; }
+        if (row-gapless.is-match) { return playback-section.y + row-gapless.y; }
         if (row-open-panel.is-match) { return playback-section.y + row-open-panel.y; }
         if (row-auto-lyrics.is-match) { return playback-section.y + row-auto-lyrics.y; }
         if (row-lyrics-provider.is-match) { return playback-section.y + row-lyrics-provider.y; }
@@ -1055,7 +1057,7 @@ export component SettingsView inherits Rectangle {
                     playback-section := VerticalLayout {
                         spacing: 0px;
                         Text { text: "Playback & Audio"; color: Palette.text; font-size: 15px; font-weight: 700; }
-                        Text { text: "Queue autoplay, lyrics lookup/storage, and equalizer controls."; color: Palette.muted; font-size: 11px; }
+                        Text { text: "Queue behavior, loudness, lyrics lookup/storage, and audio controls."; color: Palette.muted; font-size: 11px; }
                         Rectangle { height: 8px; }
                         row-autoplay := SettingSwitchRow {
                             label: "Auto DJ";
@@ -1073,6 +1075,23 @@ export component SettingsView inherits Rectangle {
                             options: ["Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "90 minutes", "2 hours"];
                             value: State.sleep-timer-choice;
                             changed(value) => { Actions.set-sleep-timer(value); }
+                        }
+                        row-replaygain := SettingComboRow {
+                            label: "ReplayGain";
+                            description: "Apply saved track or album loudness tags during playback. Album mode keeps intentional level differences within an album.";
+                            keywords: "replaygain replay gain loudness normalize track album volume";
+                            search-query: root.search-query;
+                            options: ["Off", "Track", "Album"];
+                            value: State.replay-gain-mode;
+                            changed(value) => { Actions.set-setting("replay-gain-mode", value); }
+                        }
+                        row-gapless := SettingSwitchRow {
+                            label: "Gapless playback";
+                            description: "Prepare the next track for continuous album playback. The crossfade duration remains a separate setting.";
+                            keywords: "gapless no silence continuous album transition playback";
+                            search-query: root.search-query;
+                            checked: State.gapless-playback;
+                            toggled(value) => { Actions.set-setting("gapless-playback", value ? "true" : "false"); }
                         }
                         SettingComboRow {
                             label: "Files dropped into the queue";
@@ -1150,6 +1169,21 @@ export component SettingsView inherits Rectangle {
                         Text { text: "System & Diagnostics"; color: Palette.text; font-size: 15px; font-weight: 700; }
                         Text { text: "Tray behavior, Windows default associations, logs, and restart."; color: Palette.muted; font-size: 11px; }
                         Rectangle { height: 8px; }
+                        SectionTitle { text: "Library data"; font-size: 12px; letter-spacing: 0px; }
+                        Text {
+                            text: "Back up playlists, settings, ratings, listening history, and the saved queue to one file. Music files stay in their folders.";
+                            color: Palette.muted;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { height: 6px; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            ActionBtn { label: "Back up library…"; clicked => { Actions.export-library-backup(); } }
+                            ActionBtn { label: "Restore library…"; clicked => { Actions.restore-library-backup(); } }
+                        }
+                        Rectangle { height: 12px; }
                         row-tray := SettingSwitchRow {
                             label: "Keep running in notification area";
                             description: "Closing the window keeps Music Player and playback running. Use the tray icon to reopen it or choose Quit to exit.";

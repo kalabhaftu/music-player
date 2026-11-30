@@ -343,6 +343,7 @@ export component LyricsView inherits Rectangle {
             active-color: Palette.text;
             inactive-color: Palette.muted;
             inactive-opacity: 0.42;
+            inactive-blur: 1.6px;
             hover-bg: #ffffff10;
             resume-bg: Palette.raised;
         }
@@ -352,7 +353,10 @@ export component LyricsView inherits Rectangle {
             alignment: center;
             spacing: 12px;
             Text { text: State.lyrics-searching ? "Finding lyrics…" : "No lyrics found"; color: Palette.text; font-size: 15px; font-weight: 750; horizontal-alignment: center; }
-            Text { text: State.lyrics-searching ? "Searching LRCLIB for a match to this track." : "Lyrics saved in the audio file or beside it load automatically. You can also search online."; color: Palette.muted; font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
+            Text { text: State.lyrics-searching
+                ? "Searching " + (State.lyrics-session-provider != "" ? State.lyrics-session-provider : State.lyrics-provider) + " and its fallback sources."
+                : "Lyrics saved in the audio file or beside it load automatically. You can also search online.";
+                color: Palette.muted; font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
         }
     }
 }

@@ -132,6 +132,13 @@ impl App {
     }
 
     pub(crate) fn start_scan(&mut self, roots: &[String], force: bool) {
+        if self.library_restore_in_progress {
+            self.show_notice(
+                "Wait for the library restore to finish before starting a scan.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
         let paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
         let ignored: Vec<PathBuf> = self
             .settings
@@ -185,7 +192,7 @@ impl App {
         for item in &progress {
             self.apply_scan_progress(item);
         }
-        if let Some(result) = self.scan.poll_result() {
+        let scan_finished = if let Some(result) = self.scan.poll_result() {
             self.scan_progress_rx = None;
             match result {
                 Ok(index) => self.finish_scan(&index),
@@ -200,6 +207,25 @@ impl App {
                         .set_scan_outcome(ss(format!("Scan failed: {}", message)));
                     self.show_notice(message, NoticeSeverity::Error);
                 }
+            }
+            true
+        } else {
+            false
+        };
+        if scan_finished && self.pending_extension_rescan {
+            self.pending_extension_rescan = false;
+            let roots = self.settings.library_roots();
+            if roots.is_empty() {
+                LocalAppLog::shared().warning(
+                    "library-scan",
+                    "Skipped the queued extension rescan because no library roots remain configured.",
+                );
+            } else {
+                LocalAppLog::shared().info(
+                    "library-scan",
+                    "Starting a follow-up scan to apply media extensions enabled during the previous scan.",
+                );
+                self.start_scan(&roots, false);
             }
         }
         self.publish_scan();

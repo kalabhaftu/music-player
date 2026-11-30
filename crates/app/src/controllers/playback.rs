@@ -135,6 +135,7 @@ impl App {
         let profile = self.active_lyrics_provider();
         let provider_generation = self.lyrics_provider_generation;
         let session_only = self.lyrics_session_provider.is_some();
+        let should_fetch_online = auto_load || session_only;
         let now = Instant::now();
         let mut to_prefetch = Vec::new();
         for path in entries.iter().skip(upcoming_start).take(5) {
@@ -175,14 +176,14 @@ impl App {
             let store = self.store.clone();
             std::thread::spawn(move || {
                 let engine = HybridMetadataEngine::new();
-                let mut client = if auto_load {
+                let mut client = if should_fetch_online {
                     Some(music_player_core::lyrics::LrclibSearchClient::new())
                 } else {
                     None
                 };
                 for track in to_prefetch {
                     if let Ok(Some(cached)) = store.cached_lyrics(&track.path) {
-                        if cached.pinned || cached.timed {
+                        if !session_only && (cached.pinned || cached.timed) {
                             let matched = if cached.raw.trim().is_empty() {
                                 None
                             } else {
@@ -251,7 +252,7 @@ impl App {
                             score: 1.0,
                             result: music_player_core::lyrics::LyricsSearchResult::default(),
                         };
-                        if timed {
+                        if timed && !session_only {
                             let _ = tx.send((
                                 track.path.clone(),
                                 provider_generation,
@@ -261,7 +262,7 @@ impl App {
                             ));
                             continue;
                         }
-                        if !auto_load {
+                        if !should_fetch_online {
                             let _ = tx.send((
                                 track.path.clone(),
                                 provider_generation,
@@ -276,7 +277,7 @@ impl App {
                             music_player_core::lyrics::providers::search(client, &track, &profile)
                         });
                         match lookup {
-                            Ok(Some(online)) if online.timed => {
+                            Ok(Some(online)) if session_only || online.timed => {
                                 let _ = tx.send((
                                     track.path.clone(),
                                     provider_generation,
@@ -289,8 +290,8 @@ impl App {
                                 let _ = tx.send((
                                     track.path.clone(),
                                     provider_generation,
-                                    Ok(Some(m)),
-                                    true,
+                                    Ok(None),
+                                    false,
                                     session_only,
                                 ));
                             }
@@ -305,8 +306,8 @@ impl App {
                                 let _ = tx.send((
                                     track.path.clone(),
                                     provider_generation,
-                                    Ok(Some(m)),
-                                    true,
+                                    Err(error),
+                                    false,
                                     session_only,
                                 ));
                             }
@@ -509,7 +510,16 @@ impl App {
                     self.crossfade_source_index = Some(request.source_index);
                     self.crossfade_in_progress = true;
                     self.crossfade_target_path = Some(path.clone());
-                    let outcome = self.engine.start_crossfade(&path, request.duration_ms);
+                    let gapless = self.coordinator.crossfade_ms() == 0
+                        && self
+                            .settings
+                            .bool_or(music_player_core::settings::keys::GAPLESS_PLAYBACK, true);
+                    let outcome = if gapless {
+                        self.engine
+                            .start_gapless_transition(&path, request.duration_ms)
+                    } else {
+                        self.engine.start_crossfade(&path, request.duration_ms)
+                    };
                     match outcome {
                         CrossfadeOutcome::InProgress => {
                             self.crossfade_timer.start(

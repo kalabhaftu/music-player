@@ -90,6 +90,42 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         });
     }
     {
+        let a = app.clone();
+        ui.global::<Actions>().on_export_library_backup(move || {
+            let default_name = format!(
+                "music-player-library-{}.mpdb",
+                chrono::Local::now().format("%Y%m%d-%H%M%S")
+            );
+            let Some(path) =
+                save_file(&default_name, "Music Player library backup (*.mpdb)|*.mpdb")
+            else {
+                return;
+            };
+            a.borrow_mut().create_library_backup(PathBuf::from(path));
+        });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_restore_library_backup(move || {
+            let Some(path) = pick_file("Music Player library backup (*.mpdb)|*.mpdb") else {
+                return;
+            };
+            let mut app = a.borrow_mut();
+            app.confirm_action = Some(ConfirmAction::RestoreLibraryBackup(PathBuf::from(&path)));
+            let state = app.ui.global::<State>();
+            state.set_confirm_message(ss(
+                "Replace this app's playlists, settings, ratings, listening history, and saved queue with the selected backup? Music files are not copied.",
+            ));
+            state.set_confirm_button_label(ss("Restore library"));
+            state.set_confirm_has_choices(false);
+            state.set_confirm_danger(true);
+            app.open_modal("confirm");
+            app.ui
+                .global::<State>()
+                .set_modal_title(ss("Restore library backup?"));
+        });
+    }
+    {
         ui.global::<Actions>().on_open_default_apps(move || {
             let _ = crate::os_associations::register_associations();
             open_url("ms-settings:defaultapps");
@@ -547,15 +583,12 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>()
             .on_toggle_immersive_fullscreen(move || {
-                let app = a.borrow();
+                let mut app = a.borrow_mut();
                 let state = app.ui.global::<State>();
                 let fullscreen = !state.get_immersive_fullscreen();
-                state.set_immersive_fullscreen(fullscreen);
                 drop(state);
-                app.ui.window().set_fullscreen(fullscreen);
-                app.sync_window_mode();
+                app.set_video_fullscreen(fullscreen);
                 if !fullscreen {
-                    app.publish_appearance();
                     let a2 = a.clone();
                     slint::Timer::single_shot(std::time::Duration::from_millis(35), move || {
                         a2.borrow().settle_window_mode();
@@ -700,7 +733,18 @@ fn apply_extension_change(app: &mut App, trigger_scan: bool) {
     app.refresh_view();
     app.load_roots();
     app.publish_about();
-    if trigger_scan && !roots.is_empty() && !app.scan.is_running() {
-        app.start_scan(&roots, false);
+    if trigger_scan {
+        if roots.is_empty() {
+            app.pending_extension_rescan = false;
+        } else if app.scan.is_running() {
+            app.pending_extension_rescan = true;
+            LocalAppLog::shared().info(
+                "library-scan",
+                "Queued an extension rescan because a library scan is already running.",
+            );
+        } else {
+            app.pending_extension_rescan = false;
+            app.start_scan(&roots, false);
+        }
     }
 }

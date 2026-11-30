@@ -568,8 +568,8 @@ pub fn artwork_preview(path: &Path) -> Option<slint::Image> {
     if loader
         .tx
         .try_send(ArtworkTask {
-        path: path.to_path_buf(),
-        generation: current_gen,
+            path: path.to_path_buf(),
+            generation: current_gen,
         })
         .is_err()
     {
