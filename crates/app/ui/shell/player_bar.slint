@@ -5,7 +5,7 @@ import { Palette, IcBtn, PlayerSlider, DelayedTooltip } from "../widgets.slint";
 export component PlayerBar inherits Rectangle {
     height: 88px;
     background: Palette.surface;
-    animate background { duration: 350ms; easing: ease-in-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 
     // 1px top border matching original CSS
     Rectangle {
@@ -29,8 +29,8 @@ export component PlayerBar inherits Rectangle {
             spacing: State.window-width <= 850 ? 5px : 8px;
 
             if State.window-width > 650 : IcBtn {
-                width: State.window-width <= 650 ? 28px : 30px;
-                height: State.window-width <= 650 ? 28px : 30px;
+                width: State.window-width <= 650 ? 34px : 36px;
+                height: State.window-width <= 650 ? 34px : 36px;
                 icon: @image-url("../../assets/icons/shuffle.svg");
                 icon-size: 16px;
                 tint: Palette.icon-muted;
@@ -39,8 +39,8 @@ export component PlayerBar inherits Rectangle {
                 clicked => { Actions.toggle-shuffle(); }
             }
             IcBtn {
-                width: State.window-width <= 650 ? 28px : 30px;
-                height: State.window-width <= 650 ? 28px : 30px;
+                width: State.window-width <= 650 ? 34px : 36px;
+                height: State.window-width <= 650 ? 34px : 36px;
                 icon: @image-url("../../assets/icons/skip-back.svg");
                 icon-size: 16px;
                 tint: Palette.icon-muted;
@@ -51,8 +51,8 @@ export component PlayerBar inherits Rectangle {
                 width: State.window-width <= 650 ? 34px : 36px;
                 height: State.window-width <= 650 ? 34px : 36px;
                 border-radius: self.width / 2;
-                background: play-area.has-hover ? (State.light-theme ? Palette.text-subtle : #ffffff) : (State.light-theme ? Palette.text : #f4f6f3);
-                animate background { duration: 100ms; }
+                background: play-area.has-hover ? (Palette.is-light || State.artwork-palette-v2 ? Palette.text-subtle : #ffffff) : (Palette.is-light || State.artwork-palette-v2 ? Palette.text : #f4f6f3);
+                animate background { duration: Palette.motion-fast; }
                 play-area := TouchArea {
                     clicked => { Actions.toggle-play(); }
                 }
@@ -62,21 +62,21 @@ export component PlayerBar inherits Rectangle {
                     height: 17px;
                     x: (parent.width - self.width) / 2 + (State.is-playing ? 0px : 1px);
                     y: (parent.height - self.height) / 2;
-                    colorize: #0a0b0a;
+                    colorize: State.artwork-palette-v2 || Palette.is-light ? Palette.canvas : #0a0b0a;
                 }
                 DelayedTooltip {
                     text: State.is-playing ? "Pause (Space)" : "Play (Space)";
                     active: play-area.has-hover;
                     pressed: play-area.pressed;
-                    anchor-x: play-btn.absolute-position.x;
-                    anchor-y: play-btn.absolute-position.y;
-                    anchor-width: parent.width;
-                    anchor-height: parent.height;
+                    anchor-x: play-area.absolute-position.x;
+                    anchor-y: play-area.absolute-position.y;
+                    anchor-width: play-area.width;
+                    anchor-height: play-area.height;
                 }
             }
             IcBtn {
-                width: State.window-width <= 650 ? 28px : 30px;
-                height: State.window-width <= 650 ? 28px : 30px;
+                width: State.window-width <= 650 ? 34px : 36px;
+                height: State.window-width <= 650 ? 34px : 36px;
                 icon: @image-url("../../assets/icons/skip-forward.svg");
                 icon-size: 16px;
                 tint: Palette.icon-muted;
@@ -84,8 +84,8 @@ export component PlayerBar inherits Rectangle {
                 clicked => { Actions.next(); }
             }
             if State.window-width > 480 : Rectangle {
-                width: State.window-width <= 650 ? 28px : 30px;
-                height: State.window-width <= 650 ? 28px : 30px;
+                width: State.window-width <= 650 ? 34px : 36px;
+                height: State.window-width <= 650 ? 34px : 36px;
                 IcBtn {
                     width: 100%;
                     height: 100%;
@@ -116,7 +116,7 @@ export component PlayerBar inherits Rectangle {
             }
             if State.window-width > 850 : ab-btn := Rectangle {
                 width: 44px;
-                height: 28px;
+                height: State.window-width <= 650 ? 34px : 36px;
                 border-radius: 6px;
                 background: ab-area.has-hover ? Palette.overlay : transparent;
                 HorizontalLayout {
@@ -149,10 +149,10 @@ export component PlayerBar inherits Rectangle {
                     text: State.repeat-a != "" && State.repeat-b != "" ? "Clear A–B loop" : (State.repeat-a != "" ? "Set A–B loop end (B)" : "Set A–B loop start (A)");
                     active: ab-area.has-hover;
                     pressed: ab-area.pressed;
-                    anchor-x: ab-btn.absolute-position.x;
-                    anchor-y: ab-btn.absolute-position.y;
-                    anchor-width: parent.width;
-                    anchor-height: parent.height;
+                    anchor-x: ab-area.absolute-position.x;
+                    anchor-y: ab-area.absolute-position.y;
+                    anchor-width: ab-area.width;
+                    anchor-height: ab-area.height;
                 }
             }
         }
@@ -184,8 +184,8 @@ export component PlayerBar inherits Rectangle {
                     minimum: 0.0;
                     maximum: 1.0;
                     value: State.progress;
-                    fill-color: State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1);
-                    track-color: State.artwork-palette ? #ffffff38 : (State.light-theme ? #00000024 : #ffffff24);
+                    fill-color: State.artwork-palette-v2 ? Palette.text : (State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1));
+                    track-color: State.artwork-palette-v2 ? Palette.text.with-alpha(0.22) : (State.artwork-palette ? #ffffff38 : (State.light-theme ? #00000024 : #ffffff24));
                     thumb-color: State.artwork-palette || State.light-theme ? Palette.text : #ffffff;
                     preview(val) => { Actions.preview-seek-fraction(val); }
                     finished(val) => { Actions.seek-fraction(val); }
@@ -363,19 +363,6 @@ export component PlayerBar inherits Rectangle {
                     }
                 }
             }
-            if State.window-width > 480 : VerticalLayout {
-                alignment: center;
-                IcBtn {
-                    width: 30px;
-                    height: 30px;
-                    icon: State.immersive-fullscreen ? @image-url("../../assets/icons/compress.svg") : @image-url("../../assets/icons/expand.svg");
-                    icon-size: 16px;
-                    tint: Palette.icon-muted;
-                    tooltip: "Immersive Player (F11)";
-                    clicked => { Actions.open-immersive-player(); }
-                }
-            }
-
             // Volume control container (inline responsive matching WebUI)
             vol-box := Rectangle {
                 width: (State.window-width <= 650 ? 27px : 30px) + 6px + (State.window-width > 1100 ? 88px : (State.window-width > 680 ? 66px : 44px));
@@ -419,8 +406,8 @@ export component PlayerBar inherits Rectangle {
                             minimum: 0.0;
                             maximum: 100.0;
                             value: State.volume;
-                            fill-color: State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1);
-                            track-color: State.artwork-palette ? #ffffff38 : (State.light-theme ? #00000024 : #ffffff24);
+                            fill-color: State.artwork-palette-v2 ? Palette.text : (State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1));
+                            track-color: State.artwork-palette-v2 ? Palette.text.with-alpha(0.22) : (State.artwork-palette ? #ffffff38 : (State.light-theme ? #00000024 : #ffffff24));
                             thumb-color: State.artwork-palette || State.light-theme ? Palette.text : #ffffff;
                             scrollable: true;
                             scroll-step: 4.0;
@@ -435,6 +422,32 @@ export component PlayerBar inherits Rectangle {
                             }
                         }
                     }
+                }
+            }
+
+            if State.window-width > 520 : VerticalLayout {
+                alignment: center;
+                IcBtn {
+                    width: State.window-width <= 760 ? 26px : 30px;
+                    height: State.window-width <= 760 ? 26px : 30px;
+                    icon: @image-url("../../assets/icons/mini-player.svg");
+                    icon-size: State.window-width <= 760 ? 16px : 18px;
+                    tint: Palette.icon-muted;
+                    tooltip: "Mini player";
+                    clicked => { Actions.toggle-mini-player(); }
+                }
+            }
+
+            if State.window-width > 520 : VerticalLayout {
+                alignment: center;
+                IcBtn {
+                    width: 30px;
+                    height: 30px;
+                    icon: State.immersive-fullscreen ? @image-url("../../assets/icons/compress.svg") : @image-url("../../assets/icons/expand.svg");
+                    icon-size: 16px;
+                    tint: Palette.icon-muted;
+                    tooltip: "Immersive Player (F11)";
+                    clicked => { Actions.open-immersive-player(); }
                 }
             }
         }

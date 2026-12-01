@@ -1,17 +1,17 @@
 //! Local application log — 1:1 port of `LocalAppLog.cs`.
 //!
 //! Layout: `%LOCALAPPDATA%\MusicPlayer\Logs\music-player-{yyyy-MM-dd}.log`
-//! Entries: `{UTC:O} [{INFO|WARN|ERROR}] [{area}] {message}` (+ exception).
+//! Entries: `{UTC:O} [{INFO|WARN|ERROR}] [{area}] [thread={name}/{id}] {message}` (+ exception).
 //! Roll: file rolls to `.1` when a write would exceed 4 MiB.
 //! Retention: files older than 14 days deleted; 50 MiB total cap enforced
 //! oldest-first, at most once per UTC day. Export writes a ZIP of all
 //! `music-player-*.log*` files.
 
+use chrono::{DateTime, Local, Utc};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use chrono::{DateTime, Local, Utc};
 
 const LOG_PREFIX: &str = "music-player-";
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -76,20 +76,18 @@ impl LocalAppLog {
     }
 
     pub fn error(&self, area: &str, message: &str, err: Option<&dyn std::fmt::Display>) {
-        self.write(
-            LogLevel::Error,
-            area,
-            message,
-            err.map(|e| e.to_string()),
-        );
+        self.write(LogLevel::Error, area, message, err.map(|e| e.to_string()));
     }
 
     fn write(&self, level: LogLevel, area: &str, message: &str, err: Option<String>) {
+        let thread = std::thread::current();
+        let thread_name = format!("{}/{:?}", thread.name().unwrap_or("unnamed"), thread.id());
         let mut entry = format!(
-            "{} [{}] [{}] {}\n",
+            "{} [{}] [{}] [thread={}] {}\n",
             Utc::now().to_rfc3339(),
             level.label(),
             area,
+            thread_name,
             message
         );
         if let Some(detail) = err {
@@ -97,27 +95,66 @@ impl LocalAppLog {
             entry.push('\n');
         }
         if entry.len() > MAX_BYTES as usize {
-            entry.truncate(MAX_BYTES as usize);
+            let mut boundary = MAX_BYTES as usize;
+            while !entry.is_char_boundary(boundary) {
+                boundary -= 1;
+            }
+            entry.truncate(boundary);
             entry.push_str("\n[log entry truncated]\n");
         }
 
-        let _ = fs::create_dir_all(&self.folder);
+        if let Err(error) = fs::create_dir_all(&self.folder) {
+            self.report_write_failure("create log folder", &error);
+            return;
+        }
         let stamp = Local::now().format("%Y-%m-%d");
         let path = self.folder.join(format!("{}{}.log", LOG_PREFIX, stamp));
 
         // Roll when the existing file would exceed the cap.
-        if let Ok(meta) = fs::metadata(&path) {
-            if meta.len() + entry.len() as u64 > MAX_BYTES {
+        match fs::metadata(&path) {
+            Ok(meta) if meta.len() + entry.len() as u64 > MAX_BYTES => {
                 let rolled = self.folder.join(format!("{}{}.log.1", LOG_PREFIX, stamp));
-                let _ = fs::rename(&path, &rolled);
+                let can_rotate = match fs::remove_file(&rolled) {
+                    Ok(()) => true,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+                    Err(error) => {
+                        self.report_write_failure("remove previous rolled log", &error);
+                        false
+                    }
+                };
+                if can_rotate {
+                    if let Err(error) = fs::rename(&path, &rolled) {
+                        self.report_write_failure("rotate current log", &error);
+                    }
+                }
             }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => self.report_write_failure("inspect daily log", &error),
         }
 
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = file.write_all(entry.as_bytes());
+        match OpenOptions::new().create(true).append(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(entry.as_bytes()) {
+                    self.report_write_failure("append log entry", &error);
+                }
+            }
+            Err(error) => self.report_write_failure("open daily log", &error),
         }
 
         self.enforce_retention();
+    }
+
+    fn report_write_failure(&self, operation: &str, error: &io::Error) {
+        let note = format!(
+            "{} [ERROR] [logging] {operation} failed: {error}\n",
+            Utc::now().to_rfc3339()
+        );
+        eprintln!("{}", note.trim_end());
+        let fallback = self.folder.join(format!("{}logger-errors.log", LOG_PREFIX));
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(fallback) {
+            let _ = file.write_all(note.as_bytes());
+        }
     }
 
     fn enforce_retention(&self) {
@@ -135,25 +172,45 @@ impl LocalAppLog {
         drop(state);
 
         let mut entries: Vec<(PathBuf, u64)> = Vec::new();
-        if let Ok(dir) = fs::read_dir(&self.folder) {
-            for item in dir.flatten() {
-                let path = item.path();
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if !name.starts_with(LOG_PREFIX) || !name.ends_with(".log") && !name.contains(".log.") {
-                    continue;
-                }
-                if let Ok(meta) = item.metadata() {
-                    let modified = meta
-                        .modified()
-                        .ok()
-                        .map(DateTime::<Utc>::from)
-                        .unwrap_or(now);
-                    if (now - modified).num_days() > RETENTION_DAYS {
-                        let _ = fs::remove_file(&path);
+        match fs::read_dir(&self.folder) {
+            Ok(dir) => {
+                for item in dir {
+                    let item = match item {
+                        Ok(item) => item,
+                        Err(error) => {
+                            self.report_write_failure("read log directory entry", &error);
+                            continue;
+                        }
+                    };
+                    let path = item.path();
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if !name.starts_with(LOG_PREFIX)
+                        || !name.ends_with(".log") && !name.contains(".log.")
+                    {
                         continue;
                     }
-                    entries.push((path, meta.len()));
+                    match item.metadata() {
+                        Ok(meta) => {
+                            let modified = meta
+                                .modified()
+                                .ok()
+                                .map(DateTime::<Utc>::from)
+                                .unwrap_or(now);
+                            if (now - modified).num_days() > RETENTION_DAYS {
+                                if let Err(error) = fs::remove_file(&path) {
+                                    self.report_write_failure("remove expired log", &error);
+                                }
+                                continue;
+                            }
+                            entries.push((path, meta.len()));
+                        }
+                        Err(error) => self.report_write_failure("inspect retained log", &error),
+                    }
                 }
+            }
+            Err(error) => {
+                self.report_write_failure("read log directory", &error);
+                return;
             }
         }
 
@@ -169,8 +226,9 @@ impl LocalAppLog {
             if total <= MAX_TOTAL_BYTES {
                 break;
             }
-            if fs::remove_file(&path).is_ok() {
-                total = total.saturating_sub(size);
+            match fs::remove_file(&path) {
+                Ok(()) => total = total.saturating_sub(size),
+                Err(error) => self.report_write_failure("enforce total log size", &error),
             }
         }
     }
@@ -191,13 +249,12 @@ impl LocalAppLog {
         }
 
         let mut files: Vec<PathBuf> = Vec::new();
-        if let Ok(dir) = fs::read_dir(&self.folder) {
-            for item in dir.flatten() {
-                let path = item.path();
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if (name.starts_with(LOG_PREFIX) && name.contains(".log")) || name == "crash.log" {
-                    files.push(path);
-                }
+        let dir = fs::read_dir(&self.folder)?;
+        for item in dir {
+            let path = item?.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if (name.starts_with(LOG_PREFIX) && name.contains(".log")) || name == "crash.log" {
+                files.push(path);
             }
         }
         files.sort();
@@ -225,6 +282,7 @@ impl LocalAppLog {
                 .unwrap_or_else(|| "unknown location".to_string());
             let thread = std::thread::current();
             let thread_name = thread.name().unwrap_or("unnamed");
+            let backtrace = std::backtrace::Backtrace::force_capture();
 
             let report = format!(
                 "\n==================== CRASH REPORT ====================\n\
@@ -232,13 +290,26 @@ impl LocalAppLog {
                  Thread: {}\n\
                  Location: {}\n\
                  Message: {}\n\
+                 Backtrace:\n{}\n\
                  ======================================================\n",
-                now, thread_name, location, payload
+                now, thread_name, location, payload, backtrace
             );
 
-            let _ = std::fs::create_dir_all(&folder);
-            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&crash_file) {
-                let _ = f.write_all(report.as_bytes());
+            if let Err(error) = std::fs::create_dir_all(&folder) {
+                eprintln!("Could not create crash log folder: {error}");
+            } else {
+                match OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&crash_file)
+                {
+                    Ok(mut file) => {
+                        if let Err(error) = file.write_all(report.as_bytes()) {
+                            eprintln!("Could not write crash report: {error}");
+                        }
+                    }
+                    Err(error) => eprintln!("Could not open crash report: {error}"),
+                }
             }
 
             old_hook(info);
@@ -257,7 +328,11 @@ fn crc32(data: &[u8]) -> u32 {
         for (i, item) in table.iter_mut().enumerate() {
             let mut c = i as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0xEDB88320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
             *item = c;
         }
@@ -286,7 +361,12 @@ fn write_zip(dest: &Path, base: &Path, files: &[PathBuf]) -> std::io::Result<()>
         let name = file
             .strip_prefix(base)
             .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|_| file.file_name().unwrap_or_default().to_string_lossy().into_owned());
+            .unwrap_or_else(|_| {
+                file.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            });
         let mut data = Vec::new();
         File::open(file)?.read_to_end(&mut data)?;
 
@@ -308,7 +388,12 @@ fn write_zip(dest: &Path, base: &Path, files: &[PathBuf]) -> std::io::Result<()>
         out.write_all(name.as_bytes())?;
         out.write_all(&data)?;
 
-        entries.push(ZipEntry { name, crc, size, offset });
+        entries.push(ZipEntry {
+            name,
+            crc,
+            size,
+            offset,
+        });
     }
 
     let central_offset = out.stream_position()? as u32;

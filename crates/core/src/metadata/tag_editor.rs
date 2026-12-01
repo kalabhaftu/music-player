@@ -15,8 +15,8 @@
 //! - ASF (wma): the header objects are rebuilt; stream data stays raw.
 //! - MP4 (m4a/m4b/mp4): the `moov/udta/meta/ilst` chain is rebuilt with
 //!   size-chain awareness; audio atoms are untouched.
-//! - OGG/OGA/OPUS: tag writing is not implemented; a save succeeds by staging
-//!   an untouched copy so the tags stay unchanged.
+//! - OGG/OGA/OPUS: tag writing is not implemented; saves fail explicitly
+//!   before a backup or staged copy is created.
 //! - DFF/TTA: saving is not supported and fails with "unsupported format",
 //!   leaving the file bytes intact (TagLib parity).
 
@@ -63,8 +63,8 @@ pub(crate) enum SaveContainer {
     Ape,
     /// QuickTime atoms (.m4a/.m4b/.mp4).
     Mp4,
-    /// Copy the file unchanged (tag writing not implemented for .ogg family).
-    CopyOnly,
+    /// Tag reading is supported, but writing is not implemented for .ogg family.
+    UnsupportedTagWrite,
     /// Saving this container is not supported.
     FailUnsupported,
 }
@@ -81,7 +81,7 @@ impl SaveContainer {
             "wma" => SaveContainer::Asf,
             "ape" | "wv" | "mpc" => SaveContainer::Ape,
             "m4a" | "m4b" | "mp4" => SaveContainer::Mp4,
-            "ogg" | "oga" | "opus" => SaveContainer::CopyOnly,
+            "ogg" | "oga" | "opus" => SaveContainer::UnsupportedTagWrite,
             // .dff and .tta plus anything unrecognized: TagLib reports
             // "unsupported format" for these extensions.
             _ => SaveContainer::FailUnsupported,
@@ -199,6 +199,12 @@ impl TagEditor {
         // field validation runs, so mirror that order here.
         if container == SaveContainer::FailUnsupported {
             return Err("unsupported format".into());
+        }
+        if container == SaveContainer::UnsupportedTagWrite {
+            return Err(
+                "Tag editing is not available for OGG, OGA, or Opus files yet. The file was not changed."
+                    .into(),
+            );
         }
 
         let plan = build_edit_plan(edit)?;
@@ -847,7 +853,7 @@ fn is_common_id3_frame(id: &str) -> bool {
 // ======================================================================
 
 /// Rewrites `data` in place for `container`, returning the new bytes.
-/// `Ok(None)` means "leave the staged copy untouched" (OGG family).
+/// Every supported container returns rewritten bytes.
 fn rewrite_staged(
     container: SaveContainer,
     plan: &EditPlan,
@@ -863,9 +869,10 @@ fn rewrite_staged(
         SaveContainer::Asf => Ok(Some(rewrite_asf(&data, plan)?)),
         SaveContainer::Ape => Ok(Some(rewrite_ape_tag(&data, plan)?)),
         SaveContainer::Mp4 => Ok(Some(rewrite_mp4(&data, plan)?)),
-        // Tag writing is not implemented for the OGG family: the save
-        // succeeds by staging an untouched copy (tags stay unchanged).
-        SaveContainer::CopyOnly => Ok(None),
+        SaveContainer::UnsupportedTagWrite => Err(
+            "Tag editing is not available for OGG, OGA, or Opus files yet. The file was not changed."
+                .into(),
+        ),
         // Mirrors TagLib's UnsupportedFormatException for these extensions.
         SaveContainer::FailUnsupported => Err("unsupported format".into()),
     }

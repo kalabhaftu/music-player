@@ -1,8 +1,8 @@
+use super::search;
 use crate::models::{LibraryGroup, LibraryStats, Track, TrackSort};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, Result, Row};
 use std::path::Path;
-use super::search;
 
 pub fn row_to_track(row: &Row) -> Result<Track> {
     let path: String = row.get("path")?;
@@ -38,7 +38,11 @@ pub fn row_to_track(row: &Row) -> Result<Track> {
             .ok()
     });
 
-    let unavailable = row.get::<_, Option<i64>>("unavailable").unwrap_or(Some(0)).unwrap_or(0) != 0;
+    let unavailable = row
+        .get::<_, Option<i64>>("unavailable")
+        .unwrap_or(Some(0))
+        .unwrap_or(0)
+        != 0;
 
     Ok(Track {
         path,
@@ -138,7 +142,8 @@ pub fn get_track_by_path(conn: &Connection, path: &str) -> Result<Option<Track>>
         return Ok(Some(row_to_track(row)?));
     }
     if cfg!(windows) {
-        let mut nocase = conn.prepare("SELECT * FROM tracks WHERE path = ?1 COLLATE NOCASE LIMIT 1")?;
+        let mut nocase =
+            conn.prepare("SELECT * FROM tracks WHERE path = ?1 COLLATE NOCASE LIMIT 1")?;
         let mut nc_rows = nocase.query(params![path])?;
         if let Some(row) = nc_rows.next()? {
             return Ok(Some(row_to_track(row)?));
@@ -188,15 +193,6 @@ pub fn update_rating(conn: &Connection, path: &str, rating: u8) -> Result<()> {
     Ok(())
 }
 
-pub fn record_play(conn: &Connection, path: &str) -> Result<()> {
-    let now = Utc::now().to_rfc3339();
-    conn.execute(
-        "UPDATE tracks SET play_count = play_count + 1, last_played_utc = ?1 WHERE path = ?2",
-        params![now, path],
-    )?;
-    Ok(())
-}
-
 pub fn get_all_tracks(conn: &Connection, sort: TrackSort, descending: bool) -> Result<Vec<Track>> {
     let order_col = match sort {
         TrackSort::Title => "title COLLATE NOCASE",
@@ -226,7 +222,8 @@ pub fn get_all_tracks(conn: &Connection, sort: TrackSort, descending: bool) -> R
 }
 
 pub fn get_favorites(conn: &Connection) -> Result<Vec<Track>> {
-    let mut stmt = conn.prepare("SELECT * FROM tracks WHERE favorite = 1 ORDER BY title COLLATE NOCASE")?;
+    let mut stmt =
+        conn.prepare("SELECT * FROM tracks WHERE favorite = 1 ORDER BY title COLLATE NOCASE")?;
     let mut rows = stmt.query([])?;
     let mut tracks = Vec::new();
     while let Some(row) = rows.next()? {
@@ -297,7 +294,11 @@ pub fn count_tracks_under_root(conn: &Connection, root: &str) -> Result<i64> {
     } else {
         "SELECT COUNT(*) FROM tracks WHERE unavailable = 0 AND ((path LIKE ?1 ESCAPE '!') OR (path LIKE ?2 ESCAPE '!') OR musicplayer_directory(path) = ?3)"
     };
-    conn.query_row(query, rusqlite::params![pattern_bs, pattern_fs, trimmed], |row| row.get(0))
+    conn.query_row(
+        query,
+        rusqlite::params![pattern_bs, pattern_fs, trimmed],
+        |row| row.get(0),
+    )
 }
 
 pub fn get_album_groups(conn: &Connection) -> Result<Vec<LibraryGroup>> {
@@ -316,6 +317,7 @@ pub fn get_album_groups(conn: &Connection) -> Result<Vec<LibraryGroup>> {
         groups.push(LibraryGroup {
             name: row.get(0)?,
             track_count: row.get::<_, i64>(1)? as u32,
+            video_count: 0,
             artwork_path: row.get(2)?,
             artist: row.get(3)?,
             year: row.get::<_, i64>(4).unwrap_or(0) as u32,
@@ -340,6 +342,7 @@ pub fn get_artist_groups(conn: &Connection) -> Result<Vec<LibraryGroup>> {
         groups.push(LibraryGroup {
             name: row.get(0)?,
             track_count: row.get::<_, i64>(1)? as u32,
+            video_count: 0,
             artwork_path: row.get(2)?,
             artist: None,
             year: 0,
@@ -364,6 +367,7 @@ pub fn get_genre_groups(conn: &Connection) -> Result<Vec<LibraryGroup>> {
         groups.push(LibraryGroup {
             name: row.get(0)?,
             track_count: row.get::<_, i64>(1)? as u32,
+            video_count: 0,
             artwork_path: row.get(2)?,
             artist: None,
             year: 0,
@@ -429,9 +433,11 @@ fn order_expression(sort: TrackSort, descending: bool) -> String {
 
 /// True when the duplicate-fingerprint cache holds rows for the current library.
 fn fingerprints_present(conn: &Connection) -> bool {
-    conn.query_row("SELECT EXISTS(SELECT 1 FROM track_fingerprints LIMIT 1)", [], |r| {
-        r.get::<_, i64>(0)
-    })
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM track_fingerprints LIMIT 1)",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
     .map(|v| v != 0)
     .unwrap_or(false)
 }
@@ -525,7 +531,10 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
                 // Folder detail shows direct children only (1:1 with
                 // `musicplayer_directory(tracks.path) = $folderPrefix`).
                 clauses.push(super::functions::FOLDER_CHILD_PREDICATE.to_string());
-                let normalized = value.trim_end_matches('\\').trim_end_matches('/').to_string();
+                let normalized = value
+                    .trim_end_matches('\\')
+                    .trim_end_matches('/')
+                    .to_string();
                 params.push(normalized);
             }
             _ => {}
@@ -550,10 +559,7 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
 
 /// Paginated track page for a view query: `(tracks, total_count)`.
 /// `hide_duplicates` only takes effect when a fingerprint cache exists.
-pub fn query_track_page(
-    conn: &Connection,
-    query: &TrackQuery,
-) -> Result<(Vec<Track>, i64)> {
+pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Track>, i64)> {
     let suppression = if query.hide_duplicates && fingerprints_present(conn) {
         duplicate_suppression_sql().to_string()
     } else {
@@ -562,13 +568,15 @@ pub fn query_track_page(
 
     let run_query = |use_fts: bool, include_suppression: bool| -> Result<(Vec<Track>, i64)> {
         let (where_sql, params) = build_view_where(query, use_fts);
-        let sup = if include_suppression { suppression.as_str() } else { "" };
+        let sup = if include_suppression {
+            suppression.as_str()
+        } else {
+            ""
+        };
         let order = order_expression(query.sort, query.descending);
         let sql = format!(
             "SELECT t.* FROM tracks t WHERE {}{} ORDER BY {} LIMIT ? OFFSET ?",
-            where_sql,
-            sup,
-            order
+            where_sql, sup, order
         );
         let mut stmt = conn.prepare(&sql)?;
         let mut bound: Vec<Box<dyn rusqlite::ToSql>> = params
@@ -584,11 +592,10 @@ pub fn query_track_page(
         }
 
         let count_sql = format!("SELECT COUNT(*) FROM tracks t WHERE {}{}", where_sql, sup);
-        let total: i64 = conn.query_row(
-            &count_sql,
-            rusqlite::params_from_iter(params.iter()),
-            |r| r.get(0),
-        )?;
+        let total: i64 =
+            conn.query_row(&count_sql, rusqlite::params_from_iter(params.iter()), |r| {
+                r.get(0)
+            })?;
         Ok((tracks, total))
     };
 
@@ -623,12 +630,24 @@ pub fn query_group_page(
         "album" => (
             "t.album",
             "MAX(NULLIF(t.artwork_path, ''))",
-            "MIN(t.artist)",
+            "COALESCE(NULLIF(MIN(t.album_artist), ''), MIN(t.artist))",
             "MIN(t.year)",
             "t.album",
         ),
-        "artist" => ("t.artist", "MAX(NULLIF(t.artwork_path, ''))", "NULL", "0", "t.artist"),
-        "genre" => ("t.genre", "MAX(NULLIF(t.artwork_path, ''))", "NULL", "0", "t.genre"),
+        "artist" => (
+            "t.artist",
+            "MAX(NULLIF(t.artwork_path, ''))",
+            "NULL",
+            "0",
+            "t.artist",
+        ),
+        "genre" => (
+            "t.genre",
+            "MAX(NULLIF(t.artwork_path, ''))",
+            "NULL",
+            "0",
+            "t.genre",
+        ),
         "folder" => (
             "musicplayer_directory(t.path)",
             "MAX(NULLIF(t.artwork_path, ''))",
@@ -681,20 +700,27 @@ pub fn query_group_page(
         "COUNT(*)"
     };
 
+    let video_expr = if column == "folder" {
+        "COALESCE(SUM(CASE WHEN LOWER(t.path) LIKE '%.mp4' OR LOWER(t.path) LIKE '%.m4v' OR LOWER(t.path) LIKE '%.mkv' OR LOWER(t.path) LIKE '%.avi' OR LOWER(t.path) LIKE '%.mov' OR LOWER(t.path) LIKE '%.wmv' OR LOWER(t.path) LIKE '%.webm' OR LOWER(t.path) LIKE '%.mpeg' OR LOWER(t.path) LIKE '%.mpg' OR LOWER(t.path) LIKE '%.mts' OR LOWER(t.path) LIKE '%.m2ts' OR LOWER(t.path) LIKE '%.3gp' OR LOWER(t.path) LIKE '%.ogv' THEN 1 ELSE 0 END), 0)"
+    } else {
+        "0"
+    };
+
     let sql = format!(
         r#"
         WITH groups AS (
-            SELECT {} AS value, {} AS cnt, {} AS artwork, {} AS artist, {} AS year
+            SELECT {} AS value, {} AS cnt, {} AS video_cnt, {} AS artwork, {} AS artist, {} AS year
             FROM tracks t
             WHERE {}
             GROUP BY value COLLATE NOCASE
         )
-        SELECT value, cnt, artwork, artist, year FROM groups
+        SELECT value, cnt, video_cnt, artwork, artist, year FROM groups
         ORDER BY value COLLATE NOCASE ASC
         LIMIT ?{} OFFSET ?{}
         "#,
         value_expr,
         count_expr,
+        video_expr,
         artwork_expr,
         artist_expr,
         year_expr,
@@ -719,9 +745,10 @@ pub fn query_group_page(
         groups.push(LibraryGroup {
             name: row.get(0)?,
             track_count: row.get::<_, i64>(1)? as u32,
-            artwork_path: row.get(2)?,
-            artist: row.get(3)?,
-            year: row.get::<_, Option<i64>>(4).unwrap_or(None).unwrap_or(0) as u32,
+            video_count: row.get::<_, i64>(2).unwrap_or(0) as u32,
+            artwork_path: row.get(3)?,
+            artist: row.get(4)?,
+            year: row.get::<_, Option<i64>>(5).unwrap_or(None).unwrap_or(0) as u32,
         });
     }
 
@@ -747,11 +774,9 @@ fn path_key(path: &str) -> String {
     }
 }
 
-/// Smart autoplay recommendation query (1:1 port of
-/// `LibraryStore.GetSmartAutoplayTracks`): weighted genre/artist/favorite/
-/// play-count scoring plus random jitter, bounded to 150 rows, then filtered
-/// for queue exclusions and on-disk availability. Falls back to 50 random
-/// visible rows when nothing survives.
+/// Selects available Auto DJ candidates while respecting every caller exclusion.
+/// Similarity influences ranking, but recent plays are penalized and neighboring
+/// results favor different artists. Filtering happens before the candidate cap.
 pub fn smart_autoplay_tracks(
     conn: &Connection,
     current_path: &str,
@@ -763,68 +788,56 @@ pub fn smart_autoplay_tracks(
     if limit == 0 {
         return Ok(Vec::new());
     }
-
-    let mut excludes = std::collections::HashSet::new();
-    if !current_path.trim().is_empty() {
-        excludes.insert(path_key(current_path));
-    }
+    let mut excluded = std::collections::HashSet::new();
+    excluded.insert(path_key(current_path));
     for path in exclude_paths {
-        if !path.trim().is_empty() {
-            excludes.insert(path_key(path));
-        }
+        excluded.insert(path_key(path));
     }
-
     let mut stmt = conn.prepare(
         r#"
-        SELECT path
-        FROM tracks
-        WHERE duration_ms >= 15000
+        SELECT path, artist FROM tracks
+        WHERE unavailable = 0 AND path != '' AND duration_ms > 0
         ORDER BY (
-            (CASE WHEN ?1 != '' AND genre = ?1 COLLATE NOCASE THEN 4.5 ELSE 0.0 END) +
-            (CASE WHEN ?2 != '' AND artist = ?2 COLLATE NOCASE THEN 3.0 ELSE 0.0 END) +
-            (CASE WHEN favorite = 1 THEN 2.0 ELSE 0.0 END) +
-            MIN(play_count * 0.4, 3.0) +
-            (abs(random()) % 300) / 100.0
+            (CASE WHEN ?1 != '' AND genre = ?1 COLLATE NOCASE THEN 3.0 ELSE 0.0 END) +
+            (CASE WHEN ?2 != '' AND artist = ?2 COLLATE NOCASE THEN 1.0 ELSE 0.0 END) +
+            (CASE WHEN favorite = 1 THEN 0.8 ELSE 0.0 END) +
+            MIN(play_count, 5) * 0.1 +
+            (CASE WHEN last_played_utc IS NULL THEN 1.5
+                  WHEN julianday(last_played_utc) > julianday('now', '-1 day') THEN -8.0
+                  WHEN julianday(last_played_utc) > julianday('now', '-7 days') THEN -3.0
+                  ELSE 0.0 END) +
+            CAST(random() AS REAL) / 9223372036854775808.0 * 4.0
         ) DESC
-        LIMIT 150
-        "#,
+    "#,
     )?;
     let mut rows = stmt.query(params![genre, artist])?;
-    let mut result: Vec<String> = Vec::with_capacity(limit);
+    let mut candidates = Vec::<(String, String)>::new();
+    let pool_limit = limit.saturating_mul(12).clamp(100, 1000);
     while let Some(row) = rows.next()? {
         let path: String = row.get(0)?;
-        if excludes.contains(&path_key(&path)) {
+        if excluded.contains(&path_key(&path)) || !crate::cue::playable_exists(&path) {
             continue;
         }
-        if !Path::new(&path).exists() {
-            continue;
-        }
-        result.push(path);
-        if result.len() >= limit {
+        let candidate_artist: String = row.get(1)?;
+        candidates.push((path, candidate_artist));
+        if candidates.len() >= pool_limit {
             break;
         }
     }
-
-    if result.is_empty() {
-        let mut fallback = conn.prepare(
-            "SELECT path FROM tracks WHERE unavailable = 0 AND path != '' ORDER BY random() LIMIT 50",
-        )?;
-        let mut rows = fallback.query([])?;
-        while let Some(row) = rows.next()? {
-            let path: String = row.get(0)?;
-            if path.eq_ignore_ascii_case(current_path) {
-                continue;
-            }
-            if !Path::new(&path).exists() {
-                continue;
-            }
-            result.push(path);
-            if result.len() >= limit {
-                break;
-            }
-        }
+    let mut previous_artist = artist.to_lowercase();
+    let mut result = Vec::with_capacity(limit.min(candidates.len()));
+    while !candidates.is_empty() && result.len() < limit {
+        let index = candidates
+            .iter()
+            .position(|(_, candidate_artist)| {
+                !candidate_artist.trim().is_empty()
+                    && candidate_artist.to_lowercase() != previous_artist
+            })
+            .unwrap_or(0);
+        let (path, candidate_artist) = candidates.remove(index);
+        previous_artist = candidate_artist.to_lowercase();
+        result.push(path);
     }
-
     Ok(result)
 }
 
@@ -1002,7 +1015,7 @@ pub fn find_album_artwork(conn: &Connection, album: &str) -> Result<Option<Strin
     let mut rows = stmt.query(rusqlite::params![trimmed])?;
     if let Some(row) = rows.next()? {
         let path: String = row.get(0)?;
-        if Path::new(&path).exists() {
+        if crate::cue::playable_exists(&path) {
             return Ok(Some(path));
         }
     }
@@ -1017,7 +1030,14 @@ pub fn find_folder_artwork(_conn: &Connection, track_path: &str) -> Result<Optio
     let Some(dir) = p.parent() else {
         return Ok(None);
     };
-    for name in &["cover.jpg", "folder.jpg", "cover.png", "folder.png", "front.jpg", "albumart.jpg"] {
+    for name in &[
+        "cover.jpg",
+        "folder.jpg",
+        "cover.png",
+        "folder.png",
+        "front.jpg",
+        "albumart.jpg",
+    ] {
         let candidate = dir.join(name);
         if candidate.is_file() {
             return Ok(Some(candidate.to_string_lossy().to_string()));

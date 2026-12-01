@@ -3,12 +3,23 @@ import { Palette, IcBtn } from "../widgets.slint";
 import { TagsModal, DetailsModal } from "tags.slint";
 import { FindLyricsModal, EditLyricsModal } from "lyrics.slint";
 import { FoldersModal, ExclusionsModal, LocationsModal } from "library.slint";
-import { AddToPlaylistModal, NameModal } from "playlists.slint";
+import { AddToPlaylistModal, NameModal, SmartPlaylistModal } from "playlists.slint";
 import { ConfirmModal, RatingModal, ResetModal, UpdateModal } from "dialogs.slint";
 import { HelpModal } from "help.slint";
 
 export component ModalHost inherits Rectangle {
+    in property <bool> closing: false;
+    property <bool> entrance-complete: State.motion-style == "Off";
+
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
+
     background: #00000094;
+    opacity: root.closing ? 0.0 : (State.motion-style == "Off" || root.entrance-complete ? 1.0 : 0.0);
+    animate opacity { duration: Palette.motion-nav; easing: ease-out; }
 
     property <bool> is-scrollable-modal:
         State.modal == "edit-lyrics"
@@ -19,27 +30,33 @@ export component ModalHost inherits Rectangle {
         || State.modal == "exclusions"
         || State.modal == "duplicate-locations"
         || State.modal == "add-to-playlist"
-        || State.modal == "help";
+        || State.modal == "smart-playlist"
+        || State.modal == "help"
+        || State.modal == "update";
 
     in property <length> modal-width:
-        State.modal == "edit-lyrics" ? min(680px, root.width - 32px) :
-        State.modal == "details" ? min(660px, root.width - 32px) :
-        State.modal == "help" ? min(620px, root.width - 32px) :
-        State.modal == "find-lyrics" ? min(580px, root.width - 32px) :
-        State.modal == "tags" ? min(580px, root.width - 32px) :
-        State.modal == "folders" || State.modal == "exclusions" || State.modal == "duplicate-locations" ? min(560px, root.width - 32px) :
-        min(520px, root.width - 32px);
+        State.modal == "smart-playlist" ? min(700px, root.width - 36px) :
+        State.modal == "update" ? min(720px, root.width - 36px) :
+        State.modal == "edit-lyrics" ? min(680px, root.width - 36px) :
+        State.modal == "details" ? min(660px, root.width - 36px) :
+        State.modal == "help" ? min(620px, root.width - 36px) :
+        State.modal == "find-lyrics" ? min(600px, root.width - 36px) :
+        State.modal == "tags" ? min(600px, root.width - 36px) :
+        State.modal == "folders" || State.modal == "exclusions" || State.modal == "duplicate-locations" ? min(580px, root.width - 36px) :
+        min(480px, root.width - 36px);
 
     in property <length> scrollable-height:
-        State.modal == "edit-lyrics" ? min(580px, root.height - 40px) :
-        State.modal == "help" ? min(560px, root.height - 40px) :
-        State.modal == "find-lyrics" ? min(520px, root.height - 40px) :
-        State.modal == "tags" ? min(590px, root.height - 40px) :
-        State.modal == "details" ? min(560px, root.height - 40px) :
-        State.modal == "exclusions" ? min(560px, root.height - 40px) :
-        State.modal == "folders" ? min(440px, root.height - 40px) :
-        State.modal == "add-to-playlist" ? min(400px, root.height - 40px) :
-        min(420px, root.height - 40px);
+        State.modal == "smart-playlist" ? min(490px, root.height - 48px) :
+        State.modal == "update" ? min(600px, root.height - 48px) :
+        State.modal == "edit-lyrics" ? min(580px, root.height - 48px) :
+        State.modal == "help" ? min(560px, root.height - 48px) :
+        State.modal == "find-lyrics" ? min(520px, root.height - 48px) :
+        State.modal == "tags" ? min(600px, root.height - 48px) :
+        State.modal == "details" ? min(560px, root.height - 48px) :
+        State.modal == "exclusions" ? min(600px, root.height - 48px) :
+        State.modal == "folders" ? min(440px, root.height - 48px) :
+        State.modal == "add-to-playlist" ? min(420px, root.height - 48px) :
+        min(420px, root.height - 48px);
 
     TouchArea {
         clicked => { Actions.close-modal(); }
@@ -47,13 +64,14 @@ export component ModalHost inherits Rectangle {
 
     Rectangle {
         width: root.modal-width;
-        height: root.is-scrollable-modal ? root.scrollable-height : min(modal-layout.preferred-height, root.height - 40px);
+        height: root.is-scrollable-modal ? root.scrollable-height : min(modal-layout.preferred-height, root.height - 48px);
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: (parent.height - self.height) / 2 + (root.closing ? 6px : (root.entrance-complete ? 0px : 6px));
+        animate y { duration: Palette.motion-nav; easing: ease-out; }
         border-radius: 14px;
         background: Palette.panel;
         border-width: 1px;
-        border-color: Palette.border;
+        border-color: Palette.border-hover;
         drop-shadow-offset-x: 0px;
         drop-shadow-offset-y: 20px;
         drop-shadow-blur: 60px;
@@ -64,19 +82,19 @@ export component ModalHost inherits Rectangle {
         TouchArea { }
 
         modal-layout := VerticalLayout {
-            // WebUI `.modal header`: padding 11px 14px, 1px bottom border, 14px title + close icon
             HorizontalLayout {
-                height: 48px;
-                padding-left: 14px;
+                height: 52px;
+                padding-left: 18px;
                 padding-right: 12px;
                 spacing: 8px;
                 Text {
                     text: State.modal-title;
                     color: Palette.text;
-                    font-size: 14px;
+                    font-size: 15px;
                     font-weight: 700;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     overflow: elide;
                 }
                 VerticalLayout {
@@ -84,7 +102,9 @@ export component ModalHost inherits Rectangle {
                     IcBtn {
                         icon: @image-url("../../assets/icons/close.svg");
                         icon-size: 13px;
-                        tint: Palette.muted-2;
+                        width: 32px;
+                        height: 32px;
+                        tint: Palette.muted;
                         clicked => { Actions.close-modal(); }
                     }
                 }
@@ -101,6 +121,7 @@ export component ModalHost inherits Rectangle {
             if State.modal == "add-to-playlist" : AddToPlaylistModal { vertical-stretch: 1; }
             if State.modal == "duplicate-locations" : LocationsModal { vertical-stretch: 1; }
             if State.modal == "help" : HelpModal { vertical-stretch: 1; }
+            if State.modal == "smart-playlist" : SmartPlaylistModal { vertical-stretch: 1; }
             if State.modal == "new-playlist" : NameModal { field-label: "Playlist name"; placeholder: "Playlist name"; action: "Create playlist"; submit(text) => { Actions.create-playlist(text); } }
             if State.modal == "rename-playlist" : NameModal { field-label: "Playlist name"; placeholder: "Playlist name"; action: "Save"; submit(text) => { Actions.rename-playlist(State.view-playlist-id, text); } }
             if State.modal == "save-preset" : NameModal { field-label: "Preset name"; placeholder: "Preset name"; action: "Save preset"; submit(text) => { Actions.save-eq-preset(text); } }
@@ -110,4 +131,6 @@ export component ModalHost inherits Rectangle {
             if State.modal == "update" : UpdateModal { }
         }
     }
+
+    if root.closing : TouchArea { width: 100%; height: 100%; }
 }

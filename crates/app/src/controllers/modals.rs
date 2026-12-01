@@ -1,4 +1,13 @@
 use crate::*;
+use slint::Model;
+
+fn default_smart_rule() -> SmartRuleItem {
+    SmartRuleItem {
+        field: ss("Genre"),
+        operator: ss("Contains"),
+        value: ss(""),
+    }
+}
 
 impl App {
     // ---- Playlists ----------------------------------------------------------
@@ -19,7 +28,15 @@ impl App {
         }
         let id = self.new_playlist_id();
         if self.store.create_playlist(&id, trimmed).is_ok() {
-            let pending = self.pending_external_playlist_paths.take();
+            let mut pending = self.pending_external_playlist_paths.take();
+            if pending.is_none() {
+                pending = self
+                    .add_playlist_track
+                    .take()
+                    .and_then(|track_id| self.track_by_id(&track_id))
+                    .map(|track| vec![track.path]);
+            }
+            self.add_playlist_track = None;
             if let Some(ref paths) = pending {
                 if !paths.is_empty() {
                     let _ = self.store.add_tracks_to_playlist(&id, paths);
@@ -44,6 +61,145 @@ impl App {
         } else {
             self.show_notice("Could not create the playlist.", NoticeSeverity::Error);
         }
+    }
+
+    pub(crate) fn edit_smart_playlist(&mut self, id: &str) {
+        let saved = self.store.smart_playlist(id).ok().flatten();
+        let state = self.ui.global::<State>();
+        state.set_smart_edit_id(ss(id));
+        state.set_smart_error(ss(""));
+        if let Some(playlist) = saved {
+            state.set_smart_name(state.get_playlist_name());
+            state.set_smart_match(ss(if playlist.any {
+                "Any rule"
+            } else {
+                "All rules"
+            }));
+            state.set_smart_sort(ss(playlist.sort));
+            state.set_smart_limit(ss(if playlist.limit == 0 {
+                String::new()
+            } else {
+                playlist.limit.to_string()
+            }));
+            state.set_smart_rules(
+                ui_model(
+                    playlist
+                        .rules
+                        .into_iter()
+                        .map(|rule| SmartRuleItem {
+                            field: ss(rule.field),
+                            operator: ss(rule.operator),
+                            value: ss(rule.value),
+                        })
+                        .collect(),
+                )
+                .into(),
+            );
+        } else {
+            state.set_smart_name(ss(""));
+            state.set_smart_match(ss("All rules"));
+            state.set_smart_sort(ss("Title"));
+            state.set_smart_limit(ss(""));
+            state.set_smart_rules(ui_model(vec![default_smart_rule()]).into());
+        }
+        self.open_modal("smart-playlist");
+        self.ui
+            .global::<State>()
+            .set_modal_title(ss(if id.is_empty() {
+                "New smart playlist"
+            } else {
+                "Edit smart playlist"
+            }));
+    }
+
+    pub(crate) fn change_smart_rule(&self, index: usize, property: &str, value: SharedString) {
+        let state = self.ui.global::<State>();
+        let rules = state.get_smart_rules();
+        let Some(mut rule) = rules.row_data(index) else {
+            return;
+        };
+        match property {
+            "field" => {
+                rule.operator = ss(match value.as_str() {
+                    "Favorite" => "Yes",
+                    "Folder" => "Is in",
+                    "Last played" | "Date added" => "Within last days",
+                    "Year" | "Plays" | "Rating" | "Length (minutes)" => "At least",
+                    _ => "Contains",
+                });
+                rule.field = value;
+                rule.value = ss("");
+            }
+            "operator" => rule.operator = value,
+            "value" => rule.value = value,
+            _ => return,
+        }
+        rules.set_row_data(index, rule);
+    }
+
+    pub(crate) fn resize_smart_rules(&self, index: Option<usize>) {
+        let state = self.ui.global::<State>();
+        let mut rules: Vec<_> = state.get_smart_rules().iter().collect();
+        match index {
+            Some(index) if index < rules.len() => {
+                rules.remove(index);
+            }
+            None if rules.len() < 12 => rules.push(default_smart_rule()),
+            _ => return,
+        }
+        state.set_smart_rules(ui_model(rules).into());
+    }
+
+    pub(crate) fn save_smart_playlist(&mut self) {
+        let state = self.ui.global::<State>();
+        let name = state.get_smart_name();
+        let name = name.trim();
+        if name.is_empty() {
+            state.set_smart_error(ss("Enter a name for this smart playlist."));
+            return;
+        }
+        let limit = state.get_smart_limit();
+        let limit = if limit.trim().is_empty() {
+            Ok(0)
+        } else {
+            limit.trim().parse()
+        };
+        let Ok(limit) = limit else {
+            state.set_smart_error(ss("The track limit must be a whole number."));
+            return;
+        };
+        let rules = music_player_core::db::smart::SmartPlaylist {
+            any: state.get_smart_match() == "Any rule",
+            sort: state.get_smart_sort().to_string(),
+            limit,
+            rules: state
+                .get_smart_rules()
+                .iter()
+                .map(|rule| music_player_core::db::smart::SmartRule {
+                    field: rule.field.to_string(),
+                    operator: rule.operator.to_string(),
+                    value: rule.value.to_string(),
+                })
+                .collect(),
+        };
+        if let Err(message) = rules.validate() {
+            state.set_smart_error(ss(message));
+            return;
+        }
+        let current = state.get_smart_edit_id();
+        let id = if current.is_empty() {
+            self.new_playlist_id()
+        } else {
+            current.to_string()
+        };
+        if self.store.save_smart_playlist(&id, name, rules).is_err() {
+            state.set_smart_error(ss("Could not save this smart playlist."));
+            return;
+        }
+        self.close_modal();
+        self.invalidate_view_caches();
+        self.refresh_playlists();
+        self.set_view("Playlist", "", "", &id);
     }
 
     pub(crate) fn rename_playlist(&mut self, id: &str, name: &str) {
@@ -74,7 +230,7 @@ impl App {
         let paths: Vec<String> = playlist
             .paths
             .into_iter()
-            .filter(|p| Path::new(p).exists())
+            .filter(|p| music_player_core::cue::playable_exists(p))
             .collect();
         if paths.is_empty() {
             self.show_notice(
@@ -99,9 +255,7 @@ impl App {
             return;
         };
         self.view_paths = ordered.clone();
-        self.coordinator
-            .queue_mut()
-            .replace(ordered, Some(0));
+        self.coordinator.queue_mut().replace(ordered, Some(0));
         if effective_shuffle {
             self.coordinator.queue_mut().shuffle_upcoming(1);
         }
@@ -112,6 +266,11 @@ impl App {
 
     pub(crate) fn open_context_menu(&mut self, id: &str, x: i32, y: i32) {
         self.context_target = Some(id.to_string());
+        let has_art = self
+            .track_by_id(id)
+            .and_then(|t| t.artwork_path)
+            .map(|p| Path::new(&p).is_file())
+            .unwrap_or(false);
 
         let menu_defs = vec![
             ("Play", false, false, true),
@@ -129,6 +288,13 @@ impl App {
             ("Restore previous tags", false, false, true),
             ("Track details", false, false, true),
             ("Show in File Explorer", false, false, true),
+            ("Save artwork to Documents", false, false, has_art),
+            ("—", false, true, false),
+            ("Convert to FLAC…", false, false, true),
+            ("Convert to MP3…", false, false, true),
+            ("Convert to WAV…", false, false, true),
+            ("Convert to Opus…", false, false, true),
+            ("Choose FFmpeg…", false, false, true),
         ];
 
         let items: Vec<ContextMenuItem> = menu_defs
@@ -158,7 +324,9 @@ impl App {
                     let mut paths = self.context_paths_for_track_play(&t);
                     let shuffle = self.coordinator.queue().shuffle;
                     let q_idx = if shuffle {
-                        if let Some(pos) = paths.iter().position(|p| p.eq_ignore_ascii_case(&t.path)) {
+                        if let Some(pos) =
+                            paths.iter().position(|p| p.eq_ignore_ascii_case(&t.path))
+                        {
                             paths.remove(pos);
                         }
                         paths.insert(0, t.path.clone());
@@ -201,10 +369,7 @@ impl App {
             }
             5 => self.toggle_favorite(&id),
             6 => {
-                let current_rating = self
-                    .track_by_id(&id)
-                    .map(|t| t.rating as i32)
-                    .unwrap_or(0);
+                let current_rating = self.track_by_id(&id).map(|t| t.rating as i32).unwrap_or(0);
                 self.ui.global::<State>().set_rate_value(current_rating);
                 self.open_modal("rating");
             }
@@ -248,7 +413,110 @@ impl App {
                     open_in_explorer(&t.path);
                 }
             }
+            15 => self.save_track_artwork(&id),
+            17 => self.convert_track(&id, music_player_core::audio::ConversionFormat::Flac),
+            18 => self.convert_track(&id, music_player_core::audio::ConversionFormat::Mp3),
+            19 => self.convert_track(&id, music_player_core::audio::ConversionFormat::Wav),
+            20 => self.convert_track(&id, music_player_core::audio::ConversionFormat::Opus),
+            21 => {
+                if let Some(path) =
+                    native_io::pick_file("Choose FFmpeg executable (ffmpeg.exe)|ffmpeg.exe")
+                {
+                    self.settings.set_raw("ffmpeg-path", &path);
+                    self.show_notice("FFmpeg location saved.", NoticeSeverity::Success);
+                }
+            }
             _ => {}
+        }
+    }
+
+    pub(crate) fn convert_track(
+        &mut self,
+        id: &str,
+        format: music_player_core::audio::ConversionFormat,
+    ) {
+        let Some(track) = self.track_by_id(id) else {
+            return;
+        };
+        let source = PathBuf::from(&track.path);
+        let saved = self
+            .settings
+            .raw("ffmpeg-path")
+            .map(PathBuf::from)
+            .filter(|p| p.is_file());
+        let beside_app = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("ffmpeg.exe")))
+            .filter(|p| p.is_file());
+        let on_path = std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|dir| dir.join("ffmpeg.exe"))
+                .find(|p| p.is_file())
+        });
+        let ffmpeg = saved.or(beside_app).or(on_path).or_else(|| {
+            native_io::pick_file("Choose FFmpeg executable (ffmpeg.exe)|ffmpeg.exe")
+                .map(PathBuf::from)
+        });
+        let Some(ffmpeg) = ffmpeg else {
+            self.show_notice(
+                "Conversion needs FFmpeg. Select ffmpeg.exe to use the converter.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        };
+        self.settings
+            .set_raw("ffmpeg-path", &ffmpeg.to_string_lossy());
+        let stem = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("converted");
+        let extension = format.extension();
+        let default_name = format!("{stem}.{extension}");
+        let filter = format!(
+            "{} audio (*.{extension})|*.{extension}",
+            extension.to_ascii_uppercase()
+        );
+        let Some(output) = native_io::save_file(&default_name, &filter) else {
+            return;
+        };
+        let mut output = PathBuf::from(output);
+        if output.extension().is_none() {
+            output.set_extension(extension);
+        }
+        self.show_notice(
+            "Converting audio in the background…",
+            NoticeSeverity::Informational,
+        );
+        let result = std::thread::Builder::new()
+            .name("audio-conversion".into())
+            .spawn(move || {
+                let outcome =
+                    music_player_core::audio::convert_audio(&ffmpeg, &source, &output, format);
+                let _ = slint::invoke_from_event_loop(move || {
+                    crate::with_app(|app| match outcome {
+                        Ok(()) => app.show_notice(
+                            &format!("Converted audio saved to {}", output.display()),
+                            NoticeSeverity::Success,
+                        ),
+                        Err(error) => {
+                            LocalAppLog::shared().error(
+                                "conversion",
+                                "Audio conversion failed",
+                                Some(&error),
+                            );
+                            app.show_notice(
+                                &format!("Audio conversion failed: {error}"),
+                                NoticeSeverity::Error,
+                            );
+                        }
+                    });
+                });
+            });
+        if let Err(error) = result {
+            self.show_notice(
+                &format!("Could not start conversion: {error}"),
+                NoticeSeverity::Error,
+            );
         }
     }
 
@@ -256,7 +524,9 @@ impl App {
 
     pub(crate) fn open_add_to_playlist(&mut self, id: &str) {
         self.add_playlist_track = Some(id.to_string());
-        self.ui.global::<State>().set_add_to_playlist_id(ss(id));
+        let state = self.ui.global::<State>();
+        state.set_add_to_playlist_id(ss(id));
+        state.set_context_visible(false);
         self.open_modal("add-to-playlist");
     }
 
@@ -301,11 +571,13 @@ impl App {
     pub(crate) fn close_modal(&mut self) {
         let state = self.ui.global::<State>();
         state.set_modal(ss(""));
+        state.set_suppress_row_context(false);
         state.set_confirm_danger(false);
         state.set_confirm_button_label(ss("Confirm"));
         state.set_confirm_has_choices(false);
         self.confirm_action = None;
         self.edit_target = None;
+        self.add_playlist_track = None;
         self.pending_external_playlist_paths = None;
     }
 
@@ -315,7 +587,10 @@ impl App {
         };
         let clean_path = music_player_core::normalize_windows_path_str(&track.path);
         self.details_target = Some(track.path.clone());
-        let details = self.metadata_engine.inspect_file(Path::new(&track.path)).ok();
+        let details = self
+            .metadata_engine
+            .inspect_file(Path::new(&track.path))
+            .ok();
         let mut rows = vec![
             DetailRowItem {
                 label: ss("File"),
@@ -390,12 +665,135 @@ impl App {
                 label: ss(file_name(&b.backup_path)),
             })
             .collect();
+        let has_art = track
+            .artwork_path
+            .as_deref()
+            .map(|p| Path::new(p).is_file())
+            .unwrap_or(false);
         let state = self.ui.global::<State>();
         state.set_detail_rows(ui_model(rows).into());
         state.set_detail_additional(ui_model(additional).into());
         state.set_detail_custom(ui_model(custom).into());
         state.set_detail_backups(ui_model(backups).into());
+        state.set_details_has_artwork(has_art);
         self.open_modal("details");
+    }
+
+    pub(crate) fn edit_tags_from_details(&mut self) {
+        let Some(path) = self.details_target.clone() else {
+            return;
+        };
+        let id = music_player_core::track_id_for_path(&path);
+        self.id_to_path.insert(id.clone(), path);
+        self.open_tags(&id);
+    }
+
+    pub(crate) fn save_track_artwork(&mut self, id: &str) {
+        let track = if !id.is_empty() {
+            self.track_by_id(id)
+        } else if self.ui.global::<State>().get_modal() == "tags" {
+            self.tags_target
+                .clone()
+                .and_then(|p| self.resolve_track(&p))
+        } else if let Some(path) = self.details_target.clone() {
+            self.resolve_track(&path)
+        } else {
+            self.current.clone()
+        };
+        let Some(track) = track else {
+            return;
+        };
+        let mut art_file: Option<PathBuf> = if self.ui.global::<State>().get_modal() == "tags" {
+            self.tags_pending_artwork
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+        } else {
+            None
+        };
+        if art_file.is_none() {
+            art_file = track
+                .artwork_path
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_file());
+        }
+        if art_file.is_none() {
+            if let Ok(meta) = self
+                .metadata_engine
+                .read_metadata(Path::new(&track.path), Some(&artwork_cache_dir()))
+            {
+                art_file = meta.artwork_path.map(PathBuf::from).filter(|p| p.is_file());
+            }
+        }
+        if art_file.is_none() && self.is_video_path(&track.path) {
+            art_file =
+                native_io::extract_video_thumbnail(Path::new(&track.path), &artwork_cache_dir())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_file());
+        }
+        let Some(src) = art_file else {
+            self.show_notice(
+                "This track does not have embedded or cached artwork to save.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        };
+        let save_result = if id.is_empty() {
+            let extension = src
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("jpg");
+            let mut default_name: String = track
+                .title
+                .chars()
+                .map(|character| {
+                    if matches!(
+                        character,
+                        '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                    ) || character.is_control()
+                    {
+                        '_'
+                    } else {
+                        character
+                    }
+                })
+                .collect();
+            default_name = default_name.trim().trim_end_matches('.').to_string();
+            if default_name.is_empty() {
+                default_name = "Artwork".to_string();
+            }
+            default_name.push('.');
+            default_name.push_str(extension);
+            let filter = format!("Artwork image (*.{extension})|*.{extension}");
+            let Some(destination) = native_io::save_file(&default_name, &filter) else {
+                return;
+            };
+            let mut destination = PathBuf::from(destination);
+            if destination.extension().is_none() {
+                destination.set_extension(extension);
+            }
+            std::fs::copy(&src, &destination).map(|_| destination)
+        } else {
+            native_io::save_artwork_to_documents(&track.title, &src)
+        };
+
+        match save_result {
+            Ok(dest) => {
+                self.show_notice(
+                    format!("Saved artwork to {}", dest.display()),
+                    NoticeSeverity::Success,
+                );
+            }
+            Err(err) => {
+                LocalAppLog::shared().error(
+                    "artwork",
+                    "Artwork export failed",
+                    Some(&err.to_string()),
+                );
+                self.show_notice("Could not save the artwork file.", NoticeSeverity::Error);
+            }
+        }
     }
 
     pub(crate) fn open_tags(&mut self, id: &str) {
@@ -403,6 +801,7 @@ impl App {
             return;
         };
         self.tags_target = Some(track.path.clone());
+        self.tags_pending_artwork = None;
         let tags = self
             .metadata_engine
             .read_metadata(Path::new(&track.path), Some(&artwork_cache_dir()))
@@ -425,16 +824,29 @@ impl App {
         } else {
             String::new()
         }));
-        state.set_tags_artwork_name(ss(tags
-            .artwork_path
+        let effective_artwork = tags.artwork_path.or_else(|| {
+            track
+                .artwork_path
+                .clone()
+                .filter(|p| Path::new(p).is_file())
+        });
+        state.set_tags_artwork_name(ss(effective_artwork
             .as_deref()
             .map(file_name)
             .unwrap_or_default()));
-        state.set_tags_has_artwork(tags.artwork_path.is_some());
-        state.set_tags_format_note(ss(music_player_core::custom_field_format(Path::new(
-            &track.path,
-        ))
-        .unwrap_or("")));
+        state.set_tags_has_artwork(effective_artwork.is_some());
+        let extension = Path::new(&track.path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let tags_write_supported = !matches!(extension.as_str(), "ogg" | "oga" | "opus");
+        state.set_tags_write_supported(tags_write_supported);
+        state.set_tags_format_note(ss(if tags_write_supported {
+            music_player_core::custom_field_format(Path::new(&track.path)).unwrap_or("")
+        } else {
+            "Tag editing is unavailable for OGG, OGA, and Opus files"
+        }));
         self.tags_additional = read_additional_standard_fields(Path::new(&track.path))
             .into_iter()
             .collect();
@@ -507,6 +919,7 @@ impl App {
             } else {
                 Some(additional)
             },
+            artwork_path: self.tags_pending_artwork.take(),
             ..TagEdit::default()
         };
         let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
@@ -545,17 +958,21 @@ impl App {
                     &snapshot,
                     Some(&backup.backup_path),
                 );
+                if edit.artwork_path.is_some() {
+                    native_io::clear_memory_artwork_caches();
+                }
+                self.sync_track_after_tag_change(path, Some(edit));
                 self.invalidate_view_caches();
                 self.show_notice(
                     "Tags saved. A backup of the original was kept.",
                     NoticeSeverity::Success,
                 );
-                if let Ok(Some(track)) = self.store.get_track(path) {
-                    self.track_cache.insert(path.to_string(), track.clone());
-                    self.update_current_track(&track);
-                }
                 self.close_modal();
+                self.publish_queue(true);
+                self.refresh_playlists();
                 self.refresh_view();
+                self.load_roots();
+                self.publish_about();
             }
             Err(err) => {
                 LocalAppLog::shared().error("tags", "save failed", Some(&err));
@@ -592,15 +1009,97 @@ impl App {
                     "{}",
                     Some(&restored.backup_path),
                 );
+                native_io::clear_memory_artwork_caches();
+                self.sync_track_after_tag_change(&target, None);
                 self.invalidate_view_caches();
                 self.show_notice("Tag backup restored.", NoticeSeverity::Success);
                 self.close_modal();
+                self.publish_queue(true);
+                self.refresh_playlists();
                 self.refresh_view();
             }
             Err(err) => {
                 LocalAppLog::shared().error("tags", "restore failed", Some(&err));
                 self.show_notice("Could not restore the tag backup.", NoticeSeverity::Error);
             }
+        }
+    }
+
+    /// Refreshes SQLite, in-memory track/artwork caches, currently-playing UI,
+    /// and the active v1/v2 theme immediately after tags or artwork change.
+    pub(crate) fn sync_track_after_tag_change(&mut self, path: &str, edit: Option<&TagEdit>) {
+        let mut updated = self
+            .store
+            .get_track(path)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| Track::unavailable_placeholder(path));
+        if let Some(e) = edit {
+            if let Some(v) = &e.title {
+                updated.title = v.clone();
+            }
+            if let Some(v) = &e.artist {
+                updated.artist = v.clone();
+            }
+            if let Some(v) = &e.album {
+                updated.album = v.clone();
+            }
+            if let Some(v) = &e.album_artist {
+                updated.album_artist = v.clone();
+            }
+            if let Some(v) = &e.genre {
+                updated.genre = v.clone();
+            }
+            if let Some(y) = e.year {
+                updated.year = y;
+            }
+            if let Some(n) = e.track_number {
+                updated.track_number = n;
+            }
+        }
+        if let Ok(fresh) = self
+            .metadata_engine
+            .read_metadata(Path::new(path), Some(&artwork_cache_dir()))
+        {
+            if edit.is_none() {
+                if let Some(v) = fresh.title {
+                    updated.title = v;
+                }
+                if let Some(v) = fresh.artist {
+                    updated.artist = v;
+                }
+                if let Some(v) = fresh.album {
+                    updated.album = v;
+                }
+                if let Some(v) = fresh.album_artist {
+                    updated.album_artist = v;
+                }
+                if let Some(v) = fresh.genre {
+                    updated.genre = v;
+                }
+                if fresh.year > 0 {
+                    updated.year = fresh.year;
+                }
+                if fresh.track_number > 0 {
+                    updated.track_number = fresh.track_number;
+                }
+            }
+            if fresh.artwork_path.is_some() || !self.is_video_path(path) {
+                updated.artwork_path = fresh.artwork_path;
+            }
+            updated.has_lyrics = fresh.has_lyrics;
+        }
+        let _ = self.store.upsert_track(&updated);
+        self.track_cache.insert(path.to_string(), updated.clone());
+        let is_current = self
+            .current
+            .as_ref()
+            .map(|c| c.path.eq_ignore_ascii_case(path))
+            .unwrap_or(false);
+        if is_current {
+            self.update_current_track(&updated);
+            self.publish_playback();
+            self.publish_appearance();
         }
     }
 
@@ -621,6 +1120,7 @@ impl App {
         let state = self.ui.global::<State>();
         state.set_find_lyrics_title(ss(&track.title));
         state.set_find_lyrics_artist(ss(&track.artist));
+        state.set_lyrics_search_provider(ss(self.active_lyrics_provider()));
         state.set_lyrics_results(ui_model(Vec::<LyricResultItem>::new()).into());
         state.set_lyrics_search_status(ss(""));
         self.open_modal("find-lyrics");
@@ -629,22 +1129,151 @@ impl App {
 
     pub(crate) fn find_lyrics(&mut self) {
         let state = self.ui.global::<State>();
+        if state.get_lyrics_searching() {
+            return;
+        }
         let title = state.get_find_lyrics_title().to_string();
         let artist = state.get_find_lyrics_artist().to_string();
+        let selected_profile = state.get_lyrics_search_provider().to_string();
+        let profile = if music_player_core::lyrics::providers::PROVIDER_OPTIONS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(&selected_profile))
+        {
+            selected_profile
+        } else {
+            self.active_lyrics_provider()
+        };
+        let mut track = self
+            .current
+            .clone()
+            .filter(|track| self.lyrics_target.as_deref() == Some(track.path.as_str()))
+            .or_else(|| {
+                self.lyrics_target
+                    .as_deref()
+                    .and_then(|path| self.store.get_track(path).ok().flatten())
+            });
+        let Some(mut track) = track.take() else {
+            state.set_lyrics_searching(false);
+            state.set_lyrics_search_status(ss("The selected track is no longer in the library."));
+            return;
+        };
+        track.title = title.clone();
+        track.artist = artist.clone();
         state.set_lyrics_searching(true);
-        state.set_lyrics_search_status(ss("Searching LRCLIB…"));
+        state.set_lyrics_search_status(ss(format!("Searching {profile}…")));
+        music_player_core::LocalAppLog::shared().info(
+            "lyrics-search",
+            &format!("Started manual lyrics lookup via {profile} and fallback sources."),
+        );
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
         let (tx, rx) = mpsc::channel();
         self.lyrics_rx = Some(rx);
         self.lyrics_results.clear();
         std::thread::spawn(move || {
-            let mut client = LrclibSearchClient::new();
-            let _ = tx.send(client.search(&title, &artist));
+            let search = || {
+                let mut client = LrclibSearchClient::new();
+                if profile == "LRCLIB" || profile == "LRCLIB + lyrics.ovh" {
+                    match client.search(&title, &artist) {
+                        Ok(results) if !results.is_empty() => {
+                            let has_word_timing = results.iter().any(|result| {
+                                result.synced_lyrics.as_deref().is_some_and(
+                                    music_player_core::lyrics::providers::has_word_timing,
+                                )
+                            });
+                            if prefer_word_timing && !has_word_timing {
+                                music_player_core::lyrics::providers::search_with_timing_preference(
+                                    &mut client,
+                                    &track,
+                                    &profile,
+                                    true,
+                                )
+                                .map(|matched| {
+                                    match matched {
+                                        Some(item)
+                                            if music_player_core::lyrics::providers::has_word_timing(
+                                                &item.raw,
+                                            ) => vec![item.result],
+                                        _ => results,
+                                    }
+                                })
+                            } else {
+                                Ok(results)
+                            }
+                        }
+                        _ => music_player_core::lyrics::providers::search_with_timing_preference(
+                            &mut client,
+                            &track,
+                            &profile,
+                            prefer_word_timing,
+                        )
+                        .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default()),
+                    }
+                } else {
+                    music_player_core::lyrics::providers::search_with_timing_preference(
+                        &mut client,
+                        &track,
+                        &profile,
+                        prefer_word_timing,
+                    )
+                    .map(|matched| matched.map(|item| vec![item.result]).unwrap_or_default())
+                }
+            };
+
+            // A manual search is user initiated, so recover from a transient
+            // provider failure (or a failed provider hidden by its fallback) with
+            // a small bounded retry. Automatic playback lookups have their own
+            // longer backoff in the controller.
+            let mut results = search();
+            let mut empty_result_retries = 0;
+            for attempt in 1..=2 {
+                let failed = results.is_err();
+                let empty = results.as_ref().is_ok_and(Vec::is_empty);
+                if !failed && (!empty || empty_result_retries >= 2) {
+                    break;
+                }
+                if empty {
+                    empty_result_retries += 1;
+                }
+                let delay = if attempt == 1 {
+                    std::time::Duration::from_secs(1)
+                } else {
+                    std::time::Duration::from_secs(3)
+                };
+                music_player_core::LocalAppLog::shared().warning(
+                    "lyrics-search",
+                    &format!(
+                        "Retrying manual lookup via {profile} ({attempt}/2) after {}.",
+                        if failed {
+                            "a provider request failed"
+                        } else {
+                            "no provider returned lyrics"
+                        }
+                    ),
+                );
+                std::thread::sleep(delay);
+                results = search();
+            }
+            let _ = tx.send(results);
             let _ = slint::invoke_from_event_loop(|| {
                 crate::with_app(|app| {
                     app.poll_lyrics_search();
                 });
             });
         });
+    }
+
+    pub(crate) fn select_lyrics_search_provider(&mut self, profile: &str) {
+        if self.ui.global::<State>().get_lyrics_searching() {
+            return;
+        }
+        if music_player_core::lyrics::providers::PROVIDER_OPTIONS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(profile))
+        {
+            self.ui
+                .global::<State>()
+                .set_lyrics_search_provider(ss(profile));
+        }
     }
 
     pub(crate) fn use_lyric_result(&mut self, id: &str, timed: bool) {
@@ -668,9 +1297,12 @@ impl App {
             return;
         };
         let stored = self.save_lyrics_for_path(&path, &text, self.should_embed_lyrics());
-        if stored {
-            let _ = self.store.update_track_lyrics_status(&path, true);
+        if !stored {
+            self.show_notice("Lyrics could not be saved.", NoticeSeverity::Error);
+            return;
         }
+        self.update_persisted_lyrics_status(&path, true);
+        self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache.remove(&path);
         if let Ok(Some(track)) = self.store.get_track(&path) {
             self.load_lyrics(&track);
@@ -691,7 +1323,7 @@ impl App {
         let sidecar = read_sidecar(&path);
         let sidecar_timed = sidecar
             .as_deref()
-            .map(|s| !parse_lrc(s).lines.is_empty())
+            .map(|s| !music_player_core::lyrics::parse_lyrics(s).lines.is_empty())
             .unwrap_or(false);
         let embedded = if sidecar_timed {
             None
@@ -704,7 +1336,7 @@ impl App {
         };
         let embedded_timed = embedded
             .as_deref()
-            .map(|s| !parse_lrc(s).lines.is_empty())
+            .map(|s| !music_player_core::lyrics::parse_lyrics(s).lines.is_empty())
             .unwrap_or(false);
         let (text, source) = if sidecar_timed {
             (sidecar.unwrap(), "sidecar file")
@@ -725,7 +1357,7 @@ impl App {
             (String::new(), "no existing lyrics")
         };
         let state = self.ui.global::<State>();
-        state.set_edit_lyrics_text(ss(text));
+        state.set_edit_lyrics_text(ss(music_player_core::lyrics::editable_lyrics(&text)));
         state.set_edit_lyrics_source_label(ss(format!("Source: {}", source)));
         state.set_edit_lyrics_sidecar(!self.should_embed_lyrics());
         state.set_edit_lyrics_offset(ss(self
@@ -764,7 +1396,8 @@ impl App {
             return;
         }
         let has_lyrics = !text.trim().is_empty();
-        let _ = self.store.update_track_lyrics_status(&path, has_lyrics);
+        self.update_persisted_lyrics_status(&path, has_lyrics);
+        self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache.remove(&path);
         if let Ok(Some(track)) = self.store.get_track(&path) {
             self.load_lyrics(&track);
@@ -789,8 +1422,19 @@ impl App {
                 ..TagEdit::default()
             },
         );
-        let _ = self.store.update_track_lyrics_status(&path, false);
-        self.lyrics_cache.insert(path.clone(), (Instant::now(), None, false));
+        let _ = self.store.cache_lyrics(
+            &path,
+            &music_player_core::db::lyrics::CachedLyrics {
+                raw: String::new(),
+                source: "user".into(),
+                timed: false,
+                pinned: true,
+            },
+        );
+        self.update_persisted_lyrics_status(&path, false);
+        self.lyrics_retry_schedule.remove(&path.to_lowercase());
+        self.lyrics_cache
+            .insert(path.clone(), (Instant::now(), None, false));
         if let Ok(Some(track)) = self.store.get_track(&path) {
             self.load_lyrics(&track);
         }
@@ -880,14 +1524,18 @@ impl App {
                     .filter(|r| !r.eq_ignore_ascii_case(&path))
                     .collect();
                 let _ = self.store.purge_tracks_under_directory(&path);
+                self.prune_removed_media_caches();
                 self.invalidate_view_caches();
                 self.settings.set_library_roots(&roots);
                 roots.retain(|r| Path::new(r).exists());
                 self.load_roots();
+                self.refresh_playlists();
                 self.refresh_view();
+                self.publish_about();
             }
             ConfirmAction::DeletePlaylist(id) => self.delete_playlist(&id),
             ConfirmAction::RestoreBackup(path) => self.restore_backup(&path),
+            ConfirmAction::RestoreLibraryBackup(path) => self.restore_library_backup(path),
             ConfirmAction::RemoveLyrics => self.remove_lyrics(),
         }
         self.close_modal();

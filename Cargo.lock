@@ -2849,7 +2849,7 @@ dependencies = [
 
 [[package]]
 name = "music-player-app"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -2857,6 +2857,7 @@ dependencies = [
  "image",
  "music-player-core",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",
@@ -2867,8 +2868,9 @@ dependencies = [
 
 [[package]]
 name = "music-player-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
+ "base64",
  "chrono",
  "crossbeam-channel",
  "directories",
@@ -2877,6 +2879,7 @@ dependencies = [
  "lofty",
  "notify",
  "regex",
+ "roxmltree",
  "rusqlite",
  "serde",
  "serde_json",

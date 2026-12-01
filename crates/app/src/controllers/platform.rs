@@ -1,15 +1,28 @@
 use crate::*;
 
+const GAPLESS_EDGE_FADE_MS: u64 = 40;
+
 impl App {
     // ---- Startup (port of MainWindow.LibraryScan.StartStartupScanAsync) ---
 
     pub(crate) fn startup(&mut self) {
         self.started = true;
-        LocalAppLog::shared().info("startup", "Music Player starting");
+        LocalAppLog::shared().info(
+            "startup",
+            &format!(
+                "Music Player starting (version {}, process {}, {} / {}).",
+                env!("CARGO_PKG_VERSION"),
+                std::process::id(),
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ),
+        );
         music_player_core::clean_stale_temp_files(&tag_backups_dir());
         self.publish_settings_initial();
         self.load_roots();
-        self.restore_session();
+        if self.current.is_none() {
+            self.restore_session();
+        }
         self.restore_view_context();
         self.refresh_view();
         self.publish_playback();
@@ -27,6 +40,17 @@ impl App {
             self.engine.attach_prepared_vlc(prepared);
         }
         let _ = self.engine.set_volume(self.volume);
+        if let Err(error) = self.engine.set_replay_gain_mode(
+            &self
+                .settings
+                .raw(music_player_core::settings::keys::REPLAY_GAIN_MODE)
+                .unwrap_or_else(|| "Off".into()),
+        ) {
+            LocalAppLog::shared().warning(
+                "audio-engine",
+                &format!("Could not apply the saved ReplayGain mode: {error}"),
+            );
+        }
         let video_exts = self.all_video_extensions();
         self.engine.set_video_extensions(&video_exts);
 
@@ -35,10 +59,97 @@ impl App {
             .raw(music_player_core::settings::keys::AUDIO_OUTPUT_DEVICE)
             .unwrap_or_default();
         if !selected_device.trim().is_empty() {
-            let direct_sound = os_shell::direct_sound_device_id(&selected_device).unwrap_or_default();
+            let direct_sound =
+                os_shell::direct_sound_device_id(&selected_device).unwrap_or_default();
             let _ = self.engine.set_audio_output_device(&direct_sound);
         }
         self.apply_equalizer();
+    }
+
+    pub(crate) fn cycle_repeat(&mut self) {
+        self.cancel_crossfade();
+        self.coordinator.queue_mut().cycle_repeat_mode();
+        self.publish_playback();
+        self.save_session();
+    }
+
+    pub(crate) fn toggle_mini_player(&mut self) {
+        use slint::winit_030::{winit::window::WindowLevel, WinitWindowAccessor};
+
+        let state = self.ui.global::<State>();
+        let mini = !state.get_mini_player_mode();
+        let hwnd = self
+            .ui
+            .window()
+            .window_handle()
+            .window_handle()
+            .ok()
+            .and_then(|handle| match handle.as_raw() {
+                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        if mini {
+            native_io::save_window_placement(hwnd, &self.store);
+        } else {
+            native_io::save_mini_window_placement(hwnd, &self.store);
+        }
+        if !mini {
+            self.ui.set_full_player_enabled(true);
+        }
+        state.set_mini_player_mode(mini);
+        drop(state);
+
+        if mini {
+            self.ui.window().with_winit_window(|window| {
+                window.set_maximized(false);
+            });
+        }
+        // Apply the matching native frame before restoring the saved client
+        // rectangle, so Winit doesn't repaint once with the mini-player frame.
+        self.sync_window_mode();
+        let size = if mini {
+            (
+                self.settings
+                    .int_or("mini-window-width", 320)
+                    .clamp(320, 2000) as u32,
+                self.settings
+                    .int_or("mini-window-height", 392)
+                    .clamp(360, 1400) as u32,
+            )
+        } else {
+            (
+                self.settings.int_or("window-width", 1024).clamp(720, 1440) as u32,
+                self.settings.int_or("window-height", 640).clamp(500, 920) as u32,
+            )
+        };
+        if mini {
+            self.ui
+                .window()
+                .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
+            native_io::restore_mini_window_placement(hwnd, &self.store);
+        } else if !native_io::restore_window_placement(hwnd, &self.store) {
+            self.ui
+                .window()
+                .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
+        }
+        self.ui.window().with_winit_window(|window| {
+            window.set_window_level(if mini {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            });
+        });
+        self.publish_appearance();
+
+        slint::Timer::single_shot(Duration::from_millis(35), || {
+            crate::with_app(|app| app.settle_mini_window_mode());
+        });
+
+        if !mini && !self.started {
+            self.startup();
+            self.complete_deferred_startup();
+        }
     }
 
     pub(crate) fn complete_deferred_startup(&mut self) {
@@ -95,21 +206,35 @@ impl App {
     pub(crate) fn clear_stale_artwork(&mut self) {
         let store = self.store.clone();
         let cache = artwork_cache_dir();
-        let verify_embedded = self
-            .settings
-            .raw("artwork-embedded-verified-v1")
-            .as_deref()
-            != Some("true");
+        let verify_embedded =
+            self.settings.raw("artwork-embedded-verified-v1").as_deref() != Some("true");
         let (tx, rx) = mpsc::channel();
         self.artwork_repair_rx = Some(rx);
+        let video_exts: HashSet<String> = self
+            .all_video_extensions()
+            .into_iter()
+            .map(|e| e.to_ascii_lowercase())
+            .collect();
         std::thread::spawn(move || {
             let _guard = music_player_core::ArtworkOperationGuard::new();
             let engine = music_player_core::HybridMetadataEngine::new();
             let mut repaired = 0usize;
+            let is_video_ext = |p: &str| {
+                Path::new(p)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| {
+                        let dotted = format!(".{}", e.to_ascii_lowercase());
+                        video_exts.contains(&dotted)
+                            || music_player_core::settings::is_video_extension_default(&dotted)
+                    })
+                    .unwrap_or(false)
+            };
 
             // One-time cleanup: clear any track artwork_path entries that were
             // inherited from other tracks (e.g. "Unknown Album" / shared folders)
             // when the file itself embeds no artwork or embeds a different cover.
+            // Preserve valid video thumbnails since video containers don't always carry tags.
             if verify_embedded {
                 if let Ok(existing) = store.tracks_with_artwork() {
                     let mut to_clear: Vec<String> = Vec::new();
@@ -118,9 +243,16 @@ impl App {
                         if !Path::new(&path).is_file() {
                             continue;
                         }
+                        if is_video_ext(&path) && Path::new(&recorded).is_file() {
+                            continue;
+                        }
                         if let Ok(tags) = engine.read_metadata(Path::new(&path), Some(&cache)) {
                             match tags.artwork_path {
-                                None => to_clear.push(path),
+                                None => {
+                                    if !is_video_ext(&path) {
+                                        to_clear.push(path);
+                                    }
+                                }
                                 Some(real) if !real.eq_ignore_ascii_case(&recorded) => {
                                     to_fix.push((path, real));
                                 }
@@ -162,9 +294,7 @@ impl App {
                 .collect();
             let mut repair_paths = Vec::new();
             if !missing.is_empty() {
-                let affected = store
-                    .tracks_with_artwork_refs(&missing)
-                    .unwrap_or_default();
+                let affected = store.tracks_with_artwork_refs(&missing).unwrap_or_default();
                 repair_paths.extend(affected);
             }
             if let Ok(paths) = store.tracks_missing_artwork() {
@@ -192,7 +322,11 @@ impl App {
                 let tags = engine
                     .read_metadata(Path::new(&path), Some(&cache))
                     .unwrap_or_default();
-                if let Some(artwork) = tags.artwork_path {
+                let mut artwork = tags.artwork_path;
+                if artwork.is_none() && is_video_ext(&path) {
+                    artwork = crate::native_io::extract_video_thumbnail(Path::new(&path), &cache);
+                }
+                if let Some(artwork) = artwork {
                     batch.push((path, artwork));
                     if batch.len() >= 64 {
                         if let Ok(count) = store.set_track_artworks(&batch) {
@@ -385,11 +519,28 @@ impl App {
         // Startup runs from the first clock tick, after the window has painted.
         // Doing it before `ui.run()` blocked the first frame behind artwork
         // decoding and library queries.
-        if !self.started {
+        if !self.started && !self.ui.global::<State>().get_mini_player_mode() {
             self.started = true;
             self.startup();
         }
         self.attach_os();
+        if self
+            .sleep_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.sleep_deadline = None;
+            self.cancel_crossfade();
+            if self.engine.is_playing() {
+                let _ = self.engine.pause();
+            }
+            let _ = self.engine.take_end_reached();
+            self.ui.global::<State>().set_sleep_timer_choice(ss("Off"));
+            self.publish_playback();
+            self.show_notice(
+                "Sleep timer paused playback.",
+                NoticeSeverity::Informational,
+            );
+        }
 
         // Search debouncing (150 ms).
         if let Some((when, query)) = self.search_debounce.clone() {
@@ -421,6 +572,12 @@ impl App {
             }
         }
         for payload in activations {
+            if payload.verb == "play"
+                && self.settings.bool_or("mini-player-on-open", false)
+                && !self.ui.global::<State>().get_mini_player_mode()
+            {
+                self.toggle_mini_player();
+            }
             if payload.verb == "addtoqueue" {
                 self.add_external_files_to_queue(&payload.paths);
             } else if payload.verb == "createplaylist" {
@@ -452,15 +609,24 @@ impl App {
 
         // A track counts as a play once half of it has been heard (silent background update).
         if let Some(track) = self.current.clone() {
-            if self.listening.observe(
+            let before = self.listening.heard_milliseconds();
+            let counted = self.listening.observe(
                 true,
                 self.engine.is_playing(),
                 position as i64,
                 duration as i64,
-            ) {
-                let path = track.path.clone();
-                let _ = self.store.record_play(&path);
+            );
+            self.pending_listening_ms +=
+                self.listening.heard_milliseconds().saturating_sub(before) as u64;
+            if self.pending_listening_ms >= 15_000 {
+                self.persist_listening_time();
+            }
+            if counted {
+                let _ = self.store.record_play(&track.path);
                 self.invalidate_view_caches();
+                if self.ui.global::<State>().get_view() == "Listening Stats" {
+                    self.publish_listening_profile();
+                }
             }
         }
 
@@ -490,6 +656,17 @@ impl App {
 
         let automatic_next = self.coordinator.queue().next_index(true);
         let crossfade_ms = self.coordinator.crossfade_ms();
+        let gapless_playback = self
+            .settings
+            .bool_or(music_player_core::settings::keys::GAPLESS_PLAYBACK, true);
+        let transition_ms = if crossfade_ms > 0 {
+            crossfade_ms
+        } else if gapless_playback && self.engine.supports_gapless_transition() {
+            GAPLESS_EDGE_FADE_MS
+        } else {
+            0
+        };
+        let gapless_transition = crossfade_ms == 0 && gapless_playback;
         let autoplay = self
             .settings
             .bool_or(music_player_core::settings::keys::AUTOPLAY_SIMILAR, true);
@@ -510,11 +687,13 @@ impl App {
                         .queue_mut()
                         .append(&recommendations, Some(&current.path));
                     self.publish_queue(true);
+                    self.prefetch_upcoming_tracks();
                 }
             }
         }
 
-        // Crossfade window: duration - position <= fadeMs + 1500. Skipped for video tracks.
+        // Prepare a second decoder before the current track ends. When crossfade
+        // is off, the short edge fade masks output-buffer and timer boundaries.
         if self.engine.is_playing()
             && !self.engine.is_video_mode()
             && self.coordinator.queue().repeat_mode != RepeatMode::Track
@@ -530,20 +709,24 @@ impl App {
                         .unwrap_or(false)
                 })
                 .unwrap_or(false)
-            && crossfade_ms > 0
+            && transition_ms > 0
             && duration > 0
-            && duration.saturating_sub(position) <= crossfade_ms + 2000
+            && duration.saturating_sub(position) <= transition_ms + 2000
         {
             if let Some(next) = self.coordinator.queue().next_index(true) {
-                let next_is_video = self
+                let next_path = self
                     .coordinator
                     .queue()
                     .entries()
                     .get(next)
-                    .map(|p| self.is_video_path(p))
-                    .unwrap_or(false);
-                if !next_is_video {
-                    self.start_crossfade(next, crossfade_ms);
+                    .map(String::as_str)
+                    .unwrap_or_default();
+                let is_cue_chapter = self.current.as_ref().is_some_and(|track| {
+                    music_player_core::cue::entry_identity(&track.path).is_some()
+                }) || music_player_core::cue::entry_identity(next_path)
+                    .is_some();
+                if !self.is_video_path(next_path) && (!is_cue_chapter || gapless_transition) {
+                    self.start_crossfade(next, transition_ms);
                 }
             }
         }
@@ -587,12 +770,17 @@ impl App {
         self.pump_watcher();
         self.poll_scan();
         self.poll_lyrics_search();
+        self.poll_lyrics_retries();
         self.poll_update_check();
+        self.poll_update_download();
         self.poll_artwork_repair();
         self.poll_artwork_images();
         self.poll_duplicate_load();
         self.poll_os_commands();
-        if self.startup_scan_deferred {
+        if self.startup_scan_deferred
+            && !self.library_restore_in_progress
+            && !self.ui.global::<State>().get_mini_player_mode()
+        {
             self.startup_scan_deferred = false;
             self.startup_scan();
             self.check_updates_if_enabled();
@@ -613,8 +801,8 @@ impl App {
             self.watcher
                 .pump(Instant::now(), Some(&mut on_removed), Some(&mut on_rescan));
         }
-        for path in removed_paths {
-            self.on_paths_removed(&[path]);
+        if !removed_paths.is_empty() {
+            self.on_paths_removed(&removed_paths);
         }
         for (path, full) in rescan_paths {
             self.on_paths_rescan(&[path], full);
@@ -657,14 +845,7 @@ impl App {
                 0,
                 LR_DEFAULTSIZE | LR_SHARED,
             );
-            let icon_small = LoadImageW(
-                hinstance,
-                1 as *const u16,
-                IMAGE_ICON,
-                16,
-                16,
-                LR_SHARED,
-            );
+            let icon_small = LoadImageW(hinstance, 1 as *const u16, IMAGE_ICON, 16, 16, LR_SHARED);
             if icon_big != std::ptr::null_mut() {
                 SendMessageW(hwnd as _, WM_SETICON, ICON_BIG as _, icon_big as isize);
                 SetClassLongPtrW(hwnd as _, GCLP_HICON, icon_big as isize);
@@ -697,12 +878,19 @@ impl App {
         }
         for command in commands {
             match command {
-                os::MediaCommand::Open => {
+                os::MediaCommand::Open | os::MediaCommand::UpdateAvailable => {
+                    let update_available = command == os::MediaCommand::UpdateAvailable;
+                    if self.ui.global::<State>().get_mini_player_mode() {
+                        self.toggle_mini_player();
+                    }
                     let _ = self.ui.show();
                     if let Ok(handle) = self.ui.window().window_handle().window_handle() {
                         if let RawWindowHandle::Win32(win32) = handle.as_raw() {
                             os::restore_window(win32.hwnd.get());
                         }
+                    }
+                    if update_available {
+                        self.open_modal("update");
                     }
                 }
                 os::MediaCommand::Previous => {
@@ -759,6 +947,13 @@ impl App {
                     }
                 }
                 os::MediaCommand::Next => self.advance_queue(false),
+                os::MediaCommand::Favorite => {
+                    if let Some(track) = self.current.clone() {
+                        let id = music_player_core::track_id_for_path(&track.path);
+                        self.toggle_favorite(&id);
+                    }
+                }
+                os::MediaCommand::CycleRepeat => self.cycle_repeat(),
                 os::MediaCommand::Quit => {
                     self.allow_quit = true;
                     self.close_video_window(false);
@@ -773,9 +968,42 @@ impl App {
     // ---- Settings / equalizer ----------------------------------------------
 
     pub(crate) fn set_setting(&mut self, name: &str, value: &str) {
+        let replay_gain_value = if name == "replay-gain-mode" {
+            Some(match value.to_ascii_lowercase().as_str() {
+                "off" => "Off",
+                "track" => "Track",
+                "album" => "Album",
+                _ => {
+                    self.show_notice(
+                        "Choose Off, Track, or Album for ReplayGain.",
+                        NoticeSeverity::Warning,
+                    );
+                    return;
+                }
+            })
+        } else {
+            None
+        };
+        let value = replay_gain_value.unwrap_or(value);
+        let lyrics_provider_changed =
+            name == "lyrics-provider" && self.settings.raw(name).as_deref() != Some(value);
+        let replay_gain_changed =
+            name == "replay-gain-mode" && self.settings.raw(name).as_deref() != Some(value);
+        let previous_replay_gain = replay_gain_changed.then(|| {
+            self.settings
+                .raw(music_player_core::settings::keys::REPLAY_GAIN_MODE)
+                .unwrap_or_else(|| "Off".into())
+        });
+        if lyrics_provider_changed {
+            self.lyrics_provider_generation = self.lyrics_provider_generation.wrapping_add(1);
+            self.lyrics_cache.clear();
+            self.lyrics_retry_schedule.clear();
+        }
         let web_name = match name {
             "theme" => "theme",
             "accent-mode" => "accentMode",
+            "immersive-v2-style" => "immersiveV2Style",
+            "immersive-layout" => "immersiveLayout",
             "accent-manual" => "accentManual",
             "accent-color" => "accentColor",
             "selection-color-mode" => "selectionColorMode",
@@ -789,6 +1017,8 @@ impl App {
             "autoplay-similar" => "autoplaySimilar",
             "auto-open-side-panel" => "autoOpenPanel",
             "auto-load-lyrics" => "autoLoadLyrics",
+            "lyrics-provider" => "lyricsProvider",
+            "lyrics-style" => "lyricsStyle",
             "seek-from-lyrics" => "seekFromLyrics",
             "show-list-artwork" => "showArtwork",
             "show-list-artist" => "showArtist",
@@ -797,6 +1027,7 @@ impl App {
             "show-list-year" => "showYear",
             "show-list-duration" => "showDuration",
             "show-list-favorite" => "showFavorite",
+            "drop-queue-position" => "dropQueuePosition",
             "check-updates" => "checkUpdates",
             "minimize-to-tray" => "minimizeToTray",
             "right-panel-open" => "rightPanelOpen",
@@ -814,13 +1045,14 @@ impl App {
             json!(value)
         };
         match web_name {
-            "theme" | "accentMode" | "accentManual" | "accentColor" | "windowTransparency"
-            | "selectionColorMode" | "selectionColor" | "navigationWidth" | "browseWidth"
-            | "motionStyle" | "transparentWindow" | "hideDuplicates" | "autoplaySimilar"
-            | "autoOpenPanel" | "autoLoadLyrics" | "seekFromLyrics" | "showArtwork"
+            "theme" | "accentMode" | "immersiveV2Style" | "immersiveLayout" | "accentManual"
+            | "accentColor" | "windowTransparency" | "selectionColorMode" | "selectionColor"
+            | "navigationWidth" | "browseWidth" | "motionStyle" | "transparentWindow"
+            | "hideDuplicates" | "autoplaySimilar" | "autoOpenPanel" | "autoLoadLyrics"
+            | "lyricsProvider" | "lyricsStyle" | "seekFromLyrics" | "showArtwork"
             | "showArtist" | "showAlbum" | "showAdded" | "showYear" | "showDuration"
             | "showFavorite" | "checkUpdates" | "minimizeToTray" | "rightPanelOpen"
-            | "rightPanelWidth" | "tagBackupMaxMb" => {
+            | "rightPanelWidth" | "tagBackupMaxMb" | "dropQueuePosition" => {
                 if let Err(message) = self.settings.update_web_setting(web_name, &json_value) {
                     self.show_notice(message, NoticeSeverity::Warning);
                 }
@@ -835,17 +1067,46 @@ impl App {
                 .int_or(music_player_core::settings::keys::WINDOW_TRANSPARENCY, 0)
                 == 0
         {
-            self.settings.set_raw(
-                music_player_core::settings::keys::WINDOW_TRANSPARENCY,
-                "35",
-            );
+            self.settings
+                .set_raw(music_player_core::settings::keys::WINDOW_TRANSPARENCY, "35");
         }
         if name == "tag-backup-max-mb" {
             let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
-            let _ = music_player_core::prune_backup_directory_to_bytes(&tag_backups_dir(), max_bytes);
+            let _ =
+                music_player_core::prune_backup_directory_to_bytes(&tag_backups_dir(), max_bytes);
+        }
+        if replay_gain_changed {
+            self.cancel_crossfade();
+            if let Err(error) = self.engine.set_replay_gain_mode(value) {
+                if let Some(previous) = previous_replay_gain {
+                    self.settings.set_raw(
+                        music_player_core::settings::keys::REPLAY_GAIN_MODE,
+                        &previous,
+                    );
+                }
+                self.show_notice(
+                    format!("Could not apply ReplayGain mode: {error}"),
+                    NoticeSeverity::Warning,
+                );
+            } else {
+                self.publish_playback();
+            }
         }
         // Keep the live UI in sync with settings without waiting for restart.
         self.publish_settings();
+        if lyrics_provider_changed && self.lyrics_session_provider.is_none() {
+            if let Some(track) = self
+                .current
+                .clone()
+                .filter(|track| !self.is_video_path(&track.path))
+            {
+                self.lyrics_in_flight.remove(&track.path.to_lowercase());
+                self.load_lyrics(&track);
+            }
+            // Discarded in-flight results were fetched with the previous default.
+            // Refill the upcoming queue using the newly selected provider.
+            self.prefetch_upcoming_tracks();
+        }
         if name == "check-updates" {
             self.check_updates_if_enabled();
         }
@@ -873,7 +1134,11 @@ impl App {
         if !force && !self.settings.bool_or(k::CHECK_UPDATES, true) {
             return;
         }
-        if self.update_rx.is_some() || (!force && !self.update_check_due()) {
+        if self.update_rx.is_some() {
+            self.update_check_manual |= force;
+            return;
+        }
+        if !force && !self.update_check_due() {
             return;
         }
         let Some(version) = updates::ReleaseVersion::parse(updates::current_version()) else {
@@ -893,6 +1158,17 @@ impl App {
                 self.settings.raw(k::UPDATE_RELEASE_TAG).as_deref(),
                 self.settings.raw(k::UPDATE_RELEASE_URL).as_deref(),
             )
+            .map(|mut release| {
+                release.body = self
+                    .settings
+                    .raw(k::UPDATE_RELEASE_NOTES)
+                    .unwrap_or_default();
+                release.installer_url = self
+                    .settings
+                    .raw(k::UPDATE_RELEASE_INSTALLER_URL)
+                    .filter(|url| updates::is_installer_url(url));
+                release
+            })
         } else {
             None
         };
@@ -904,6 +1180,7 @@ impl App {
         let cached_for_request = cached.clone();
         let (sender, receiver) = mpsc::channel();
         self.update_rx = Some(receiver);
+        self.update_check_manual = force;
         self.ui.global::<State>().set_update_checking(true);
         std::thread::spawn(move || {
             let result = updates::get_latest(
@@ -948,10 +1225,12 @@ impl App {
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.ui.global::<State>().set_update_checking(false);
+                self.update_check_manual = false;
                 return;
             }
         };
         self.ui.global::<State>().set_update_checking(false);
+        let manual = std::mem::take(&mut self.update_check_manual);
         use music_player_core::settings::keys as k;
         match outcome.result {
             Ok(check) => {
@@ -962,13 +1241,12 @@ impl App {
                 self.settings.set_raw(k::LAST_UPDATE_CHECK, &timestamp);
                 self.settings
                     .set_raw(k::UPDATE_ETAG, check.etag.as_deref().unwrap_or(""));
-                let tag = check
-                    .release
+                let latest = check.release.clone();
+                let tag = latest
                     .as_ref()
                     .map(|release| release.tag.clone())
                     .unwrap_or_default();
-                let url = check
-                    .release
+                let url = latest
                     .as_ref()
                     .map(|release| release.url.clone())
                     .unwrap_or_default();
@@ -976,7 +1254,110 @@ impl App {
                 self.settings.set_raw(k::UPDATE_RELEASE_URL, &url);
                 self.settings
                     .set_raw(k::UPDATE_RELEASE_CHANNEL, &outcome.channel);
-                self.ui.global::<State>().set_update_tag(ss(tag));
+                self.settings.set_raw(
+                    k::UPDATE_RELEASE_NOTES,
+                    latest
+                        .as_ref()
+                        .map(|release| release.body.as_str())
+                        .unwrap_or_default(),
+                );
+                self.settings.set_raw(
+                    k::UPDATE_RELEASE_INSTALLER_URL,
+                    latest
+                        .as_ref()
+                        .and_then(|release| release.installer_url.as_deref())
+                        .unwrap_or_default(),
+                );
+                if !check.releases.is_empty() {
+                    let mut history = check.releases.clone();
+                    if let Some(cached_history) = self
+                        .settings
+                        .raw(k::UPDATE_RELEASE_HISTORY)
+                        .and_then(|json| serde_json::from_str::<Vec<updates::Release>>(&json).ok())
+                    {
+                        for cached in cached_history {
+                            if !history
+                                .iter()
+                                .any(|release| release.tag.eq_ignore_ascii_case(&cached.tag))
+                            {
+                                history.push(cached);
+                            }
+                        }
+                    }
+                    history.sort_by(|left, right| {
+                        let left = updates::ReleaseVersion::parse(&left.tag).unwrap_or_default();
+                        let right = updates::ReleaseVersion::parse(&right.tag).unwrap_or_default();
+                        right.cmp(&left)
+                    });
+                    history.truncate(10);
+                    if let Ok(history) = serde_json::to_string(&history) {
+                        self.settings.set_raw(k::UPDATE_RELEASE_HISTORY, &history);
+                    }
+                }
+                self.publish_release_history();
+                let state = self.ui.global::<State>();
+                state.set_update_tag(ss(tag.clone()));
+                state.set_update_notes(ss(latest
+                    .as_ref()
+                    .map(|release| release.body.as_str())
+                    .unwrap_or_default()));
+                state.set_update_installer_url(ss(latest
+                    .as_ref()
+                    .and_then(|release| release.installer_url.as_deref())
+                    .unwrap_or_default()));
+                state.set_update_download_status(ss(""));
+                state.set_update_downloading(false);
+                state.set_update_downloaded(false);
+                self.update_downloaded_path = None;
+
+                let installed = updates::ReleaseVersion::parse(updates::current_version());
+                let is_newer = latest
+                    .as_ref()
+                    .and_then(|release| updates::ReleaseVersion::parse(&release.tag))
+                    .zip(installed)
+                    .is_some_and(|(available, installed)| available > installed);
+                state.set_update_available(is_newer);
+                if is_newer {
+                    if manual {
+                        self.settings.set_raw(k::UPDATE_NOTIFIED_TAG, &tag);
+                        self.open_modal("update");
+                    } else {
+                        let previously_notified =
+                            self.settings.raw(k::UPDATE_NOTIFIED_TAG).as_deref()
+                                == Some(tag.as_str());
+                        if !previously_notified {
+                            let title = format!("Music Player {tag} is available");
+                            let message = "Select this notification to review changes and install.";
+                            let notified = self.os.as_ref().is_some_and(|os| {
+                                os.notify(os::TrayNotification {
+                                    title: title.clone(),
+                                    message: message.to_owned(),
+                                })
+                            });
+                            if !notified {
+                                self.show_notice(
+                                    format!("{title}. Open Settings → About to review it."),
+                                    NoticeSeverity::Informational,
+                                );
+                            }
+                            self.settings.set_raw(k::UPDATE_NOTIFIED_TAG, &tag);
+                        }
+                    }
+                } else if manual {
+                    match latest {
+                        Some(_) => self.show_notice(
+                            format!(
+                                "Music Player is up to date ({}).",
+                                updates::current_version()
+                            ),
+                            NoticeSeverity::Informational,
+                        ),
+                        None => self.show_notice(
+                            "No published release was returned by GitHub.",
+                            NoticeSeverity::Warning,
+                        ),
+                    }
+                }
             }
             Err(error) => {
                 let reason = match error.kind {
@@ -990,6 +1371,173 @@ impl App {
                     }
                 };
                 LocalAppLog::shared().warning("updates", &format!("{reason} {}", error.message));
+                if manual {
+                    self.show_notice(
+                        format!("{reason} Try again when you are online."),
+                        NoticeSeverity::Warning,
+                    );
+                }
+            }
+        }
+    }
+
+    pub(crate) fn open_update_download(&self) {
+        let url = self
+            .ui
+            .global::<State>()
+            .get_update_installer_url()
+            .to_string();
+        if updates::is_installer_url(&url) {
+            native_io::open_url(&url);
+        }
+    }
+
+    pub(crate) fn download_update(&mut self) {
+        if self.update_download_rx.is_some() {
+            return;
+        }
+        let state = self.ui.global::<State>();
+        let url = state.get_update_installer_url().to_string();
+        let tag = state.get_update_tag().to_string();
+        if !updates::is_installer_url(&url) || updates::ReleaseVersion::parse(&tag).is_none() {
+            state
+                .set_update_download_status(ss("The installer is not available for this release."));
+            return;
+        }
+        let safe_tag: String = tag
+            .chars()
+            .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-'))
+            .collect();
+        let Some(base_dirs) = directories::BaseDirs::new() else {
+            state.set_update_download_status(ss("Could not locate the local update folder."));
+            return;
+        };
+        let destination = base_dirs
+            .data_local_dir()
+            .join("MusicPlayer")
+            .join("Updates")
+            .join(safe_tag)
+            .join("MusicPlayer-Setup-x64.exe");
+        let (sender, receiver) = mpsc::channel();
+        self.update_download_rx = Some(receiver);
+        self.update_downloaded_path = None;
+        state.set_update_downloading(true);
+        state.set_update_downloaded(false);
+        state.set_update_download_status(ss("Starting download…"));
+        std::thread::Builder::new()
+            .name("music-player-update-download".into())
+            .spawn(move || {
+                let progress_tx = sender.clone();
+                let result = updates::download_installer(&url, &destination, move |done, total| {
+                    let _ = progress_tx.send(UpdateDownloadEvent::Progress(done, total));
+                })
+                .map(|()| destination)
+                .map_err(|error| error.message);
+                let _ = sender.send(UpdateDownloadEvent::Completed(result));
+            })
+            .ok();
+    }
+
+    pub(crate) fn poll_update_download(&mut self) {
+        let Some(receiver) = self.update_download_rx.take() else {
+            return;
+        };
+        loop {
+            match receiver.try_recv() {
+                Ok(UpdateDownloadEvent::Progress(done, total)) => {
+                    let message = total
+                        .filter(|total| *total > 0)
+                        .map(|total| {
+                            format!(
+                                "Downloading update… {:.0}%",
+                                done as f64 * 100.0 / total as f64
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            format!("Downloaded {:.1} MiB…", done as f64 / 1_048_576.0)
+                        });
+                    self.ui
+                        .global::<State>()
+                        .set_update_download_status(ss(message));
+                }
+                Ok(UpdateDownloadEvent::Completed(result)) => {
+                    let state = self.ui.global::<State>();
+                    state.set_update_downloading(false);
+                    match result {
+                        Ok(path) => {
+                            self.update_downloaded_path = Some(path);
+                            state.set_update_downloaded(true);
+                            state.set_update_download_status(ss(
+                                "Download complete. Choose Install update to continue.",
+                            ));
+                        }
+                        Err(error) => {
+                            state.set_update_downloaded(false);
+                            state.set_update_download_status(ss(format!(
+                                "Download failed: {error}"
+                            )));
+                            self.show_notice(
+                                "The update download failed. Check your connection and try again.",
+                                NoticeSeverity::Warning,
+                            );
+                        }
+                    }
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.update_download_rx = Some(receiver);
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.ui.global::<State>().set_update_downloading(false);
+                    self.ui.global::<State>().set_update_download_status(ss(
+                        "The update download stopped unexpectedly. Please try again.",
+                    ));
+                    return;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn install_downloaded_update(&mut self) {
+        let Some(path) = self.update_downloaded_path.as_ref() else {
+            return;
+        };
+        let Some(base_dirs) = directories::BaseDirs::new() else {
+            return;
+        };
+        let update_root = base_dirs
+            .data_local_dir()
+            .join("MusicPlayer")
+            .join("Updates");
+        if !path.starts_with(&update_root)
+            || path.file_name().and_then(|name| name.to_str()) != Some("MusicPlayer-Setup-x64.exe")
+            || !path.is_file()
+        {
+            self.show_notice(
+                "The downloaded installer could not be verified.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
+        match std::process::Command::new(path).spawn() {
+            Ok(_) => {
+                self.allow_quit = true;
+                self.close_video_window(false);
+                self.flush_pending_persistence();
+                let _ = self.ui.hide();
+                let _ = slint::quit_event_loop();
+            }
+            Err(error) => {
+                self.ui
+                    .global::<State>()
+                    .set_update_download_status(ss(format!(
+                        "Could not start the installer: {error}"
+                    )));
+                self.show_notice(
+                    "Could not start the update installer.",
+                    NoticeSeverity::Warning,
+                );
             }
         }
     }

@@ -29,7 +29,7 @@ export component HomeSectionHeader inherits Rectangle {
                 font-weight: 700;
                 horizontal-alignment: right;
                 vertical-alignment: bottom;
-                animate color { duration: 100ms; }
+                animate color { duration: Palette.motion-fast; }
             }
             see-all-area := TouchArea {
                 mouse-cursor: pointer;
@@ -49,7 +49,7 @@ export component HomeQuickTrackTile inherits Rectangle {
     height: 58px;
     border-radius: 6px;
     background: area.has-hover ? Palette.hover : Palette.raised;
-    animate background { duration: 120ms; }
+    animate background { duration: Palette.motion-fast; }
     area := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.play(); }
@@ -111,7 +111,7 @@ export component HomeQuickTrackTile inherits Rectangle {
                 height: 30px;
                 border-radius: 15px;
                 background: play-btn-area.has-hover ? #ffffff0f : transparent;
-                animate background { duration: 100ms; }
+                animate background { duration: Palette.motion-fast; }
                 play-btn-area := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.play(); }
@@ -123,7 +123,7 @@ export component HomeQuickTrackTile inherits Rectangle {
                     x: (parent.width - self.width) / 2 + 1px;
                     y: (parent.height - self.height) / 2;
                     colorize: play-btn-area.has-hover ? #ffffff : #939a93;
-                    animate colorize { duration: 100ms; }
+                    animate colorize { duration: Palette.motion-fast; }
                 }
             }
         }
@@ -226,8 +226,10 @@ export component HomeView inherits Rectangle {
             padding-bottom: 32px;
             spacing: 24px;
 
-            // Page Header (.home-head)
-            VerticalLayout {
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: space-between;
+                VerticalLayout {
                 spacing: 5px;
                 Text {
                     text: State.home-greeting != "" ? State.home-greeting : "Good afternoon";
@@ -241,6 +243,9 @@ export component HomeView inherits Rectangle {
                     color: Palette.muted;
                     font-size: 12px;
                 }
+            }
+
+                ActionBtn { label: "Listening stats"; clicked => { Actions.set-view("Listening Stats", "", "", ""); } }
             }
 
             if State.library-empty : HomeEmptyState {

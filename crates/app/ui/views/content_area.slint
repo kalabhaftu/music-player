@@ -1,5 +1,7 @@
 import { State } from "../state.slint";
+import { Palette } from "../widgets.slint";
 import { HomeView } from "home.slint";
+import { ListeningStatsView } from "listening_stats.slint";
 import { SearchView } from "search.slint";
 import { SongsView, GridView, ArtistsView, FoldersView, DetailView } from "library.slint";
 import { PlaylistsView, PlaylistView } from "playlists.slint";
@@ -10,63 +12,100 @@ import { DuplicatesView } from "duplicates.slint";
 // ---- Root content router -----------------------------------------------------
 export component ContentArea inherits Rectangle {
     background: transparent;
+    clip: true;
 
-    if State.view == "Home" : HomeView { width: 100%; height: 100%; }
-    if State.view == "Search" : SearchView { width: 100%; height: 100%; }
-    if State.view == "Songs" : SongsView { width: 100%; height: 100%; }
-    if State.view == "Favorites" : SongsView { width: 100%; height: 100%; }
-    if State.view == "Most Played" : SongsView { width: 100%; height: 100%; }
-    if State.view == "Recently Played" : SongsView { width: 100%; height: 100%; }
-    if State.view == "Recently Added" : SongsView { width: 100%; height: 100%; }
-    if State.view == "With Lyrics" : SongsView { width: 100%; height: 100%; }
-    if State.view == "Videos" : SongsView { width: 100%; height: 100%; }
-    if State.view == "Albums" : GridView {
-        width: 100%;
-        height: 100%;
-        title: "Albums";
-        empty-text: "No albums indexed yet.";
+    property <string> route-key: State.view + "|" + State.view-group-value + "|" + State.view-playlist-id;
+    property <bool> route-entering: false;
+
+    changed route-key => {
+        if (State.motion-style != "Off") {
+            root.route-entering = true;
+        }
     }
-    if State.view == "Artists" : ArtistsView {
-        width: 100%;
-        height: 100%;
+
+    route-timer := Timer {
+        interval: 16ms;
+        running: root.route-entering;
+        triggered => {
+            root.route-entering = false;
+        }
     }
-    if State.view == "Genres" : GridView {
-        width: 100%;
-        height: 100%;
-        title: "Genres";
-        empty-text: "No genres indexed yet.";
+
+    view-stage := Rectangle {
+        x: 0px;
+        y: root.route-entering ? (State.motion-style == "Expressive" ? 10px : 4px) : 0px;
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        opacity: root.route-entering ? (State.motion-style == "Expressive" ? 0.0 : 0.78) : 1.0;
+
+        animate y {
+            duration: root.route-entering ? 0ms : Palette.motion-nav;
+            easing: State.motion-style == "Expressive" ? cubic-bezier(0.22, 1.0, 0.36, 1.0) : ease-out;
+        }
+        animate opacity {
+            duration: root.route-entering ? 0ms : Palette.motion-nav;
+            easing: ease-out;
+        }
+
+        if State.view == "Listening Stats" : ListeningStatsView { width: 100%; height: 100%; }
+        if State.view == "Home" : HomeView { width: 100%; height: 100%; }
+        if State.view == "Search" : SearchView { width: 100%; height: 100%; }
+        if State.view == "Songs" : SongsView { width: 100%; height: 100%; }
+        if State.view == "Favorites" : SongsView { width: 100%; height: 100%; }
+        if State.view == "Most Played" : SongsView { width: 100%; height: 100%; }
+        if State.view == "Recently Played" : SongsView { width: 100%; height: 100%; }
+        if State.view == "Recently Added" : SongsView { width: 100%; height: 100%; }
+        if State.view == "With Lyrics" : SongsView { width: 100%; height: 100%; }
+        if State.view == "Videos" : SongsView { width: 100%; height: 100%; }
+        if State.view == "Albums" : GridView {
+            width: 100%;
+            height: 100%;
+            title: "Albums";
+            empty-text: "No albums indexed yet.";
+        }
+        if State.view == "Artists" : ArtistsView {
+            width: 100%;
+            height: 100%;
+        }
+        if State.view == "Genres" : GridView {
+            width: 100%;
+            height: 100%;
+            title: "Genres";
+            empty-text: "No genres indexed yet.";
+        }
+        if State.view == "Folders" : FoldersView { width: 100%; height: 100%; }
+        if State.view == "Playlists" : PlaylistsView { width: 100%; height: 100%; }
+        if State.view == "Playlist" : PlaylistView { width: 100%; height: 100%; }
+        if State.view == "Album" : DetailView {
+            width: 100%;
+            height: 100%;
+            eyebrow: "ALBUM";
+            empty-text: "No tracks in this album.";
+        }
+        if State.view == "Artist" : DetailView {
+            width: 100%;
+            height: 100%;
+            eyebrow: "ARTIST";
+            empty-text: "No tracks by this artist.";
+        }
+        if State.view == "Genre" : DetailView {
+            width: 100%;
+            height: 100%;
+            eyebrow: "GENRE";
+            empty-text: "No tracks in this genre.";
+        }
+        if State.view == "Folder" : DetailView {
+            width: 100%;
+            height: 100%;
+            eyebrow: "FOLDER";
+            empty-text: "No tracks in this folder.";
+        }
+        if State.view == "Queue" : QueueView { width: 100%; height: 100%; }
+        if State.view == "Now Playing" : NowPlayingView { width: 100%; height: 100%; }
+        if State.view == "Lyrics" : LyricsView { width: 100%; height: 100%; }
+        if State.view == "Audio" : AudioView { width: 100%; height: 100%; }
+        if State.view == "Settings" : SettingsView { width: 100%; height: 100%; }
+        if State.view == "Duplicates" : DuplicatesView { width: 100%; height: 100%; }
     }
-    if State.view == "Folders" : FoldersView { width: 100%; height: 100%; }
-    if State.view == "Playlists" : PlaylistsView { width: 100%; height: 100%; }
-    if State.view == "Playlist" : PlaylistView { width: 100%; height: 100%; }
-    if State.view == "Album" : DetailView {
-        width: 100%;
-        height: 100%;
-        eyebrow: "ALBUM";
-        empty-text: "No tracks in this album.";
-    }
-    if State.view == "Artist" : DetailView {
-        width: 100%;
-        height: 100%;
-        eyebrow: "ARTIST";
-        empty-text: "No tracks by this artist.";
-    }
-    if State.view == "Genre" : DetailView {
-        width: 100%;
-        height: 100%;
-        eyebrow: "GENRE";
-        empty-text: "No tracks in this genre.";
-    }
-    if State.view == "Folder" : DetailView {
-        width: 100%;
-        height: 100%;
-        eyebrow: "FOLDER";
-        empty-text: "No tracks in this folder.";
-    }
-    if State.view == "Queue" : QueueView { width: 100%; height: 100%; }
-    if State.view == "Now Playing" : NowPlayingView { width: 100%; height: 100%; }
-    if State.view == "Lyrics" : LyricsView { width: 100%; height: 100%; }
-    if State.view == "Audio" : AudioView { width: 100%; height: 100%; }
-    if State.view == "Settings" : SettingsView { width: 100%; height: 100%; }
-    if State.view == "Duplicates" : DuplicatesView { width: 100%; height: 100%; }
 }

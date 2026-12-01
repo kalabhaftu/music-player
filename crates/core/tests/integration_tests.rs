@@ -1,12 +1,12 @@
-use music_player_core::{
-    parse_lrc, plain_text, EqualizerState, LibraryFileWatcher, LibraryScanCoordinator, LibraryStore,
-    QueueCoordinator, RepeatMode, RgbColor, TagEdit, TagEditor, Track, TrackAvailabilityService,
-    TrackSort, inspect_file, read_tags, read_tags_in_cache,
-};
+use chrono::Utc;
 use music_player_core::metadata::tag_reader::{
     read_additional_standard_fields, read_custom_fields,
 };
-use chrono::Utc;
+use music_player_core::{
+    inspect_file, parse_lrc, plain_text, read_tags, read_tags_in_cache, EqualizerState,
+    LibraryFileWatcher, LibraryScanCoordinator, LibraryStore, QueueCoordinator, RepeatMode,
+    RgbColor, TagEdit, TagEditor, Track, TrackAvailabilityService, TrackSort,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -39,9 +39,19 @@ fn sample_track(path: &str, title: &str, artist: &str, album: &str) -> Track {
 fn test_database_crud_and_fts5_search() {
     let store = LibraryStore::in_memory().expect("in-memory db failed");
 
-    let t1 = sample_track("C:/Music/song1.mp3", "Bohemian Rhapsody", "Queen", "A Night at the Opera");
+    let t1 = sample_track(
+        "C:/Music/song1.mp3",
+        "Bohemian Rhapsody",
+        "Queen",
+        "A Night at the Opera",
+    );
     let t2 = sample_track("C:/Music/song2.mp3", "Radio Ga Ga", "Queen", "The Works");
-    let t3 = sample_track("C:/Music/song3.mp3", "Hotel California", "Eagles", "Hotel California");
+    let t3 = sample_track(
+        "C:/Music/song3.mp3",
+        "Hotel California",
+        "Eagles",
+        "Hotel California",
+    );
 
     store.upsert_track(&t1).unwrap();
     store.upsert_track(&t2).unwrap();
@@ -183,8 +193,16 @@ fn test_equalizer_state() {
 
 #[test]
 fn test_artwork_colors_contrast() {
-    let dark = RgbColor { r: 20, g: 20, b: 20 };
-    let bright = RgbColor { r: 240, g: 240, b: 240 };
+    let dark = RgbColor {
+        r: 20,
+        g: 20,
+        b: 20,
+    };
+    let bright = RgbColor {
+        r: 240,
+        g: 240,
+        b: 240,
+    };
     assert!(dark.luminance() < bright.luminance());
     assert!(dark.contrast_ratio(bright) >= 4.5);
 }
@@ -197,7 +215,8 @@ fn test_lyrics_query_normalization() {
     assert_eq!(title, "In The End");
     assert_eq!(artist, "Linkin Park");
 
-    let (title2, artist2) = normalize_query("Artist Name - Track Title [Slowed + Reverb]", "Unknown");
+    let (title2, artist2) =
+        normalize_query("Artist Name - Track Title [Slowed + Reverb]", "Unknown");
     assert_eq!(title2, "Track Title");
     assert_eq!(artist2, "Artist Name");
 
@@ -208,7 +227,9 @@ fn test_lyrics_query_normalization() {
 
 #[test]
 fn test_lyrics_match_scoring() {
-    use music_player_core::lyrics::{select_lyrics_match, lyric_match_score, timing_matches, LyricsSearchResult};
+    use music_player_core::lyrics::{
+        lyric_match_score, select_lyrics_match, timing_matches, LyricsSearchResult,
+    };
 
     assert!(timing_matches(200.0, 204.0));
     assert!(!timing_matches(200.0, 220.0));
@@ -221,7 +242,9 @@ fn test_lyrics_match_scoring() {
         duration: 216.0,
         instrumental: false,
         plain_lyrics: Some("It starts with one thing".to_string()),
-        synced_lyrics: Some("[00:10.50] It starts with one thing\n[00:13.20] I don't know why".to_string()),
+        synced_lyrics: Some(
+            "[00:10.50] It starts with one thing\n[00:13.20] I don't know why".to_string(),
+        ),
     };
 
     let bad_result = LyricsSearchResult {
@@ -236,10 +259,18 @@ fn test_lyrics_match_scoring() {
     };
 
     let score_good = lyric_match_score("In The End (Official)", "Linkin Park", 216.0, &good_result);
-    assert!(score_good > 0.8, "Expected high match score, got {}", score_good);
+    assert!(
+        score_good > 0.8,
+        "Expected high match score, got {}",
+        score_good
+    );
 
     let score_bad = lyric_match_score("In The End (Official)", "Linkin Park", 216.0, &bad_result);
-    assert!(score_bad < 0.0, "Expected negative match score, got {}", score_bad);
+    assert!(
+        score_bad < 0.0,
+        "Expected negative match score, got {}",
+        score_bad
+    );
 
     let results = vec![bad_result, good_result];
     let selected = select_lyrics_match("In The End", "Linkin Park", 216.0, &results);
@@ -273,7 +304,11 @@ fn test_lyrics_match_scoring() {
     let candidates = vec![censored_result, uncensored_result];
     let pick = select_lyrics_match("A Tale Of 2 Citiez", "J. Cole", 269.0, &candidates);
     assert!(pick.is_some());
-    assert_eq!(pick.unwrap().result.id, 11, "Should select uncensored version");
+    assert_eq!(
+        pick.unwrap().result.id,
+        11,
+        "Should select uncensored version"
+    );
 }
 
 #[test]
@@ -318,7 +353,13 @@ fn test_tag_editor_backup_history() {
     use music_player_core::models::TagEdit;
     use std::fs;
 
-    let temp_dir = std::env::temp_dir().join(format!("mp_tag_test_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let temp_dir = std::env::temp_dir().join(format!(
+        "mp_tag_test_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     let backup_dir = temp_dir.join("backups");
     fs::create_dir_all(&backup_dir).unwrap();
 
@@ -357,7 +398,11 @@ fn test_watcher_batch_deduplication() {
     batch.add_directory(PathBuf::from(r"C:\Music\Rock\Queen"));
     batch.add_directory(PathBuf::from(r"C:\Podcasts"));
 
-    let DrainResult { directories, full_scan, retry_after } = batch.drain(Instant::now());
+    let DrainResult {
+        directories,
+        full_scan,
+        retry_after,
+    } = batch.drain(Instant::now());
     assert!(!full_scan);
     assert!(retry_after.is_none());
     assert_eq!(directories.len(), 2);
@@ -468,11 +513,7 @@ fn coordinator_advance_skips_missing_entries_and_repeat_modes() {
 
     // An empty queue is rebuilt from the autoplay continuation paths.
     let mut coordinator = PlaybackCoordinator::new(NavQueue::new());
-    let result = coordinator.advance(
-        true,
-        &any_resolver,
-        Some(vec![a.clone(), b.clone()]),
-    );
+    let result = coordinator.advance(true, &any_resolver, Some(vec![a.clone(), b.clone()]));
     assert_eq!(result.kind, PlaybackCommandKind::TrackStarted);
     assert_eq!(result.track_path.as_deref(), Some(a.as_str()));
     assert_eq!(coordinator.queue().entries().len(), 2);
@@ -497,7 +538,13 @@ fn coordinator_start_toggle_previous_play_queue_entry() {
 
     // Missing file at its saved location.
     let mut coordinator = PlaybackCoordinator::new(NavQueue::new());
-    let result = coordinator.start_track(&coordinator_track(&missing), false, None, &[], &any_resolver);
+    let result = coordinator.start_track(
+        &coordinator_track(&missing),
+        false,
+        None,
+        &[],
+        &any_resolver,
+    );
     assert_eq!(result.kind, PlaybackCommandKind::TrackUnavailable);
     let notice = result.notice.expect("notice");
     assert!(notice.message.contains(&missing));
@@ -517,7 +564,9 @@ fn coordinator_start_toggle_previous_play_queue_entry() {
     assert_eq!(coordinator.queue().entries(), &[a.clone(), b.clone()]);
     assert_eq!(coordinator.queue().current_index(), Some(1));
     // AB repeat is cleared on every start.
-    coordinator.queue_mut().set_ab_repeat_points(Some(10), Some(20));
+    coordinator
+        .queue_mut()
+        .set_ab_repeat_points(Some(10), Some(20));
     let _ = coordinator.start_track(&coordinator_track(a), false, None, &[], &any_resolver);
     assert!(coordinator.queue().repeat_a_ms().is_none());
     assert!(coordinator.queue().repeat_b_ms().is_none());
@@ -525,17 +574,45 @@ fn coordinator_start_toggle_previous_play_queue_entry() {
     // Toggle decisions: paused -> Resumed, near end -> restart, no track -> NoChange.
     let mut coordinator = PlaybackCoordinator::new(NavQueue::new());
     coordinator.set_current_track_path(Some(a.clone()));
-    let result = coordinator.toggle(Some(&coordinator_track(a)), true, false, 0, 180_000, &any_resolver);
+    let result = coordinator.toggle(
+        Some(&coordinator_track(a)),
+        true,
+        false,
+        0,
+        180_000,
+        &any_resolver,
+    );
     assert_eq!(result.kind, PlaybackCommandKind::Paused);
-    let result = coordinator.toggle(Some(&coordinator_track(a)), false, false, 0, 180_000, &any_resolver);
+    let result = coordinator.toggle(
+        Some(&coordinator_track(a)),
+        false,
+        false,
+        0,
+        180_000,
+        &any_resolver,
+    );
     assert_eq!(result.kind, PlaybackCommandKind::Resumed);
-    let result = coordinator.toggle(Some(&coordinator_track(a)), false, true, 180_000, 180_000, &any_resolver);
+    let result = coordinator.toggle(
+        Some(&coordinator_track(a)),
+        false,
+        true,
+        180_000,
+        180_000,
+        &any_resolver,
+    );
     assert_eq!(result.kind, PlaybackCommandKind::TrackStarted);
     assert_eq!(result.track_path.as_deref(), Some(a.as_str()));
     let result = coordinator.toggle(None, false, false, 0, 0, &any_resolver);
     assert_eq!(result.kind, PlaybackCommandKind::NoChange);
     // Resume of a vanished file is unavailable.
-    let result = coordinator.toggle(Some(&coordinator_track(&missing)), false, false, 0, 180_000, &any_resolver);
+    let result = coordinator.toggle(
+        Some(&coordinator_track(&missing)),
+        false,
+        false,
+        0,
+        180_000,
+        &any_resolver,
+    );
     assert_eq!(result.kind, PlaybackCommandKind::TrackUnavailable);
 
     // Previous within 3 s walks back; beyond 3 s it is a position reset.
@@ -646,10 +723,7 @@ fn build_external_open_queue_semantics() {
         "y.mp3".to_string(),
     ];
     let result = build_external_open_queue(&opened, Some("a.mp3"), &existing, 0);
-    assert_eq!(
-        result,
-        vec!["b.mp3", "c.mp3", "a.mp3", "x.mp3", "y.mp3"]
-    );
+    assert_eq!(result, vec!["b.mp3", "c.mp3", "a.mp3", "x.mp3", "y.mp3"]);
 
     // Case-insensitive dedup and no duplicate current.
     let opened = vec!["A.mp3".to_string(), "a.mp3".to_string()];
@@ -663,7 +737,11 @@ fn build_external_open_queue_semantics() {
 
     // A current index past the end clamps past the queue: nothing is appended.
     let opened = vec!["b.mp3".to_string()];
-    let existing = vec!["a.mp3".to_string(), "b.mp3".to_string(), "c.mp3".to_string()];
+    let existing = vec![
+        "a.mp3".to_string(),
+        "b.mp3".to_string(),
+        "c.mp3".to_string(),
+    ];
     let result = build_external_open_queue(&opened, None, &existing, 99);
     assert_eq!(result, vec!["b.mp3"]);
 }
@@ -695,7 +773,14 @@ fn queue_move_and_remove_constraints() {
     // so a Track repeat cannot wrap onto a vanished entry.
     let mut queue = NavQueue::new();
     queue.set_repeat_mode(music_player_core::RepeatMode::Track);
-    queue.replace(vec!["a.mp3".to_string(), "b.mp3".to_string(), "c.mp3".to_string()], Some(1));
+    queue.replace(
+        vec![
+            "a.mp3".to_string(),
+            "b.mp3".to_string(),
+            "c.mp3".to_string(),
+        ],
+        Some(1),
+    );
     assert!(queue.remove_paths(&["b.mp3".to_string()]));
     assert_eq!(queue.entries(), &["a.mp3".to_string(), "c.mp3".to_string()]);
     assert_eq!(queue.current_index(), Some(0));
@@ -722,14 +807,8 @@ fn queue_move_and_remove_constraints() {
     // insert_next_range lands right after the current entry.
     let mut queue = NavQueue::new();
     queue.replace(vec!["a.mp3".to_string(), "d.mp3".to_string()], Some(0));
-    queue.insert_next_range(
-        &["b.mp3".to_string(), "c.mp3".to_string()],
-        Some("a.mp3"),
-    );
-    assert_eq!(
-        queue.entries(),
-        &["a.mp3", "b.mp3", "c.mp3", "d.mp3"]
-    );
+    queue.insert_next_range(&["b.mp3".to_string(), "c.mp3".to_string()], Some("a.mp3"));
+    assert_eq!(queue.entries(), &["a.mp3", "b.mp3", "c.mp3", "d.mp3"]);
     assert_eq!(queue.current_index(), Some(0));
 
     // ensure_current_track inserts after the current entry when unknown.
@@ -751,10 +830,7 @@ fn queue_move_and_remove_constraints() {
     assert_eq!(queue.entries()[0], "a.mp3");
     let mut upcoming: Vec<String> = queue.entries()[1..].to_vec();
     upcoming.sort();
-    assert_eq!(
-        upcoming,
-        vec!["b.mp3", "c.mp3", "d.mp3"]
-    );
+    assert_eq!(upcoming, vec!["b.mp3", "c.mp3", "d.mp3"]);
     assert!(queue.content_revision() > 1);
 
     // Cycle repeat mode mirrors QueueNavigation.CycleRepeatMode.
@@ -812,9 +888,15 @@ fn availability_reconcile_marks_and_purges() {
     let never_indexed = root.join("missing.mp3").to_string_lossy().to_string();
 
     let store = LibraryStore::in_memory().expect("in-memory db failed");
-    store.upsert_track(&sample_track(&path_a, "A", "Artist", "Album")).unwrap();
-    store.upsert_track(&sample_track(&path_b, "B", "Artist", "Album")).unwrap();
-    store.upsert_track(&sample_track(&never_indexed, "Missing", "Artist", "Album")).unwrap();
+    store
+        .upsert_track(&sample_track(&path_a, "A", "Artist", "Album"))
+        .unwrap();
+    store
+        .upsert_track(&sample_track(&path_b, "B", "Artist", "Album"))
+        .unwrap();
+    store
+        .upsert_track(&sample_track(&never_indexed, "Missing", "Artist", "Album"))
+        .unwrap();
 
     let service = TrackAvailabilityService::new(&store);
     // A row whose file is gone while its folder exists is a confirmed
@@ -828,7 +910,9 @@ fn availability_reconcile_marks_and_purges() {
     // Tracks on an unreachable volume stay flagged unavailable instead.
     let ghost_drive = unavailable_drive_letter();
     let ghost_track = format!("{}\\Remote\\song.mp3", ghost_drive);
-    store.upsert_track(&sample_track(&ghost_track, "Offline", "Artist", "Album")).unwrap();
+    store
+        .upsert_track(&sample_track(&ghost_track, "Offline", "Artist", "Album"))
+        .unwrap();
     let result = service.reconcile_indexed_tracks(&[], &[], None);
     assert_eq!(result.unavailable_count, 1);
     assert!(result.removed_paths.is_empty());
@@ -838,7 +922,9 @@ fn availability_reconcile_marks_and_purges() {
 
     // Deleting a file on disk purges the index row and its references.
     store.create_playlist("p1", "Mix").unwrap();
-    store.add_tracks_to_playlist("p1", &[path_b.clone()]).unwrap();
+    store
+        .add_tracks_to_playlist("p1", &[path_b.clone()])
+        .unwrap();
     std::fs::remove_file(&file_b).unwrap();
     let result = service.reconcile_indexed_tracks(&[], &[], None);
     assert_eq!(result.removed_paths.len(), 1);
@@ -873,17 +959,17 @@ fn availability_reconcile_protected_prefixes_count_unavailable() {
     let missing = root.join("missing.mp3").to_string_lossy().to_string();
 
     let store = LibraryStore::in_memory().expect("in-memory db failed");
-    store.upsert_track(&sample_track(&path_a, "A", "Artist", "Album")).unwrap();
-    store.upsert_track(&sample_track(&missing, "Missing", "Artist", "Album")).unwrap();
+    store
+        .upsert_track(&sample_track(&path_a, "A", "Artist", "Album"))
+        .unwrap();
+    store
+        .upsert_track(&sample_track(&missing, "Missing", "Artist", "Album"))
+        .unwrap();
 
     let service = TrackAvailabilityService::new(&store);
     // An unavailable root protects every track beneath it: nothing is purged
     // or reinstated, and all rows count as unavailable.
-    let result = service.reconcile_indexed_tracks(
-        &[root.to_string_lossy().to_string()],
-        &[],
-        None,
-    );
+    let result = service.reconcile_indexed_tracks(&[root.to_string_lossy().to_string()], &[], None);
     assert_eq!(result.unavailable_count, 2);
     assert!(result.removed_paths.is_empty());
     assert!(store.get_track(&path_a).unwrap().is_some());
@@ -893,7 +979,9 @@ fn availability_reconcile_protected_prefixes_count_unavailable() {
 }
 
 #[test]
-fn reconcile_removed_paths_purges_descendants_of_deleted_folder() {
+fn reconcile_removed_paths_preserves_replaced_file_and_purges_confirmed_deletion() {
+    use music_player_core::TrackQuery;
+
     let root = temp_dir("removed-paths");
     let album = root.join("album");
     std::fs::create_dir_all(&album).unwrap();
@@ -905,15 +993,51 @@ fn reconcile_removed_paths_purges_descendants_of_deleted_folder() {
     let path_2 = file_2.to_string_lossy().to_string();
 
     let store = LibraryStore::in_memory().expect("in-memory db failed");
-    store.upsert_track(&sample_track(&path_1, "One", "Artist", "Album")).unwrap();
-    store.upsert_track(&sample_track(&path_2, "Two", "Artist", "Album")).unwrap();
+    store
+        .upsert_track(&sample_track(&path_1, "One", "Artist", "Album"))
+        .unwrap();
+    store
+        .upsert_track(&sample_track(&path_2, "Two", "Artist", "Album"))
+        .unwrap();
     store.create_playlist("p1", "Album").unwrap();
-    store.add_tracks_to_playlist("p1", &[path_1.clone(), path_2.clone()]).unwrap();
+    store
+        .add_tracks_to_playlist("p1", &[path_1.clone(), path_2.clone()])
+        .unwrap();
 
-    // Delete one file: the watcher reports the exact path.
+    store.save_queue(&[path_1.clone(), path_2.clone()]).unwrap();
+    let service =
+        TrackAvailabilityService::new(&store).with_artwork_directory(root.join("artwork"));
+
+    // Replacing a file at the same path can produce a delayed removal event.
     std::fs::remove_file(&file_1).unwrap();
-    let service = TrackAvailabilityService::new(&store);
-    let confirmed = service.reconcile_removed_paths(&[path_1.clone()]);
+    std::fs::write(&file_1, b"replacement audio").unwrap();
+    let removed = service
+        .reconcile_removed_paths(std::slice::from_ref(&path_1))
+        .unwrap();
+    assert!(removed.is_empty());
+    assert!(!store.get_track(&path_1).unwrap().unwrap().unavailable);
+    assert_eq!(store.get_playlist_entries("p1").unwrap().len(), 2);
+    assert_eq!(store.load_queue().unwrap(), vec![path_1.clone(), path_2.clone()]);
+
+    for query in [
+        TrackQuery {
+            group_column: Some("album".into()),
+            group_value: Some("Album".into()),
+            ..TrackQuery::default()
+        },
+        TrackQuery {
+            search: Some("One".into()),
+            ..TrackQuery::default()
+        },
+    ] {
+        let (tracks, _) = store.query_track_page(&query).unwrap();
+        assert!(tracks.iter().any(|track| track.path == path_1));
+    }
+
+    std::fs::remove_file(&file_1).unwrap();
+    let confirmed = service
+        .reconcile_removed_paths(std::slice::from_ref(&path_1))
+        .unwrap();
     assert_eq!(confirmed, vec![path_1.clone()]);
     assert!(store.get_track(&path_1).unwrap().is_none());
     let entries = store.get_playlist_entries("p1").unwrap();
@@ -932,7 +1056,12 @@ fn purge_deleted_tracks_compacts_playlists_and_queue() {
         .collect();
     for (index, path) in paths.iter().enumerate() {
         store
-            .upsert_track(&sample_track(path, &format!("T{}", index), "Artist", "Album"))
+            .upsert_track(&sample_track(
+                path,
+                &format!("T{}", index),
+                "Artist",
+                "Album",
+            ))
             .unwrap();
     }
     store.create_playlist("p1", "Mix").unwrap();
@@ -940,7 +1069,9 @@ fn purge_deleted_tracks_compacts_playlists_and_queue() {
     store.save_queue(&paths).unwrap();
 
     // Purge two tracks in one pass.
-    store.purge_deleted_tracks(&[paths[1].clone(), paths[3].clone()]).unwrap();
+    store
+        .purge_deleted_tracks(&[paths[1].clone(), paths[3].clone()])
+        .unwrap();
 
     let entries = store.get_playlist_entries("p1").unwrap();
     let compacted: Vec<(u32, String)> = entries
@@ -990,7 +1121,10 @@ fn scan_coordinator_lifecycle_and_empty_start() {
     assert!(coordinator.get_status().paused);
     assert!(coordinator.cancel());
     assert!(coordinator.get_status().cancelling);
-    assert!(!coordinator.toggle_pause(), "pause is rejected while cancelling");
+    assert!(
+        !coordinator.toggle_pause(),
+        "pause is rejected while cancelling"
+    );
 
     let deadline = Instant::now() + Duration::from_secs(15);
     while coordinator.is_running() && Instant::now() < deadline {
@@ -1085,11 +1219,15 @@ fn write_png(root: &std::path::Path, name: &str) -> PathBuf {
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn ape_item(key: &str, value: &[u8]) -> Vec<u8> {
-    let mut item = ((key.len() + 1 + value.len()) as u32).to_le_bytes().to_vec();
+    let mut item = ((key.len() + 1 + value.len()) as u32)
+        .to_le_bytes()
+        .to_vec();
     item.extend_from_slice(&0u32.to_le_bytes()); // flags
     item.extend_from_slice(key.as_bytes());
     item.push(0);
@@ -1121,7 +1259,9 @@ fn ape_tag_bytes(items: &[Vec<u8>]) -> Vec<u8> {
 }
 
 fn asf_wide(text: &str) -> Vec<u8> {
-    text.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect()
+    text.encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect()
 }
 
 fn asf_object(guid: &[u8; 16], body: &[u8]) -> Vec<u8> {
@@ -1189,7 +1329,10 @@ fn mp4_freeform_child(key: &str, value: &str) -> Vec<u8> {
         b"mean",
         &[&[0u8; 4][..], b"com.apple.iTunes"].concat(),
     ));
-    body.extend_from_slice(&mp4_atom(b"name", &[&[0u8; 4][..], key.as_bytes()].concat()));
+    body.extend_from_slice(&mp4_atom(
+        b"name",
+        &[&[0u8; 4][..], key.as_bytes()].concat(),
+    ));
     body.extend_from_slice(&mp4_data_atom(1, value.as_bytes()));
     mp4_atom(b"----", &body)
 }
@@ -1223,8 +1366,14 @@ fn mp4_seed() -> (Vec<u8>, usize) {
     });
     let stbl = mp4_atom(b"stbl", &[&stsd[..], &stco[..]].concat());
     let minf = mp4_atom(b"minf", &stbl);
-    let mdia = mp4_atom(b"mdia", &[&mp4_atom(b"mdhd", &vec![0u8; 24])[..], &minf[..]].concat());
-    let trak = mp4_atom(b"trak", &[&mp4_atom(b"tkhd", &vec![0u8; 84])[..], &mdia[..]].concat());
+    let mdia = mp4_atom(
+        b"mdia",
+        &[&mp4_atom(b"mdhd", &vec![0u8; 24])[..], &minf[..]].concat(),
+    );
+    let trak = mp4_atom(
+        b"trak",
+        &[&mp4_atom(b"tkhd", &vec![0u8; 84])[..], &mdia[..]].concat(),
+    );
     let mvhd = mp4_atom(b"mvhd", &{
         let mut body = vec![0u8; 100];
         body[12..16].copy_from_slice(&1000u32.to_be_bytes()); // timescale
@@ -1374,13 +1523,19 @@ fn writer_mp3_standard_composites_custom_and_preservation() {
 
     // The track composite kept its total ("3/12").
     let additional1 = read_additional_standard_fields(&file);
-    assert_eq!(additional1.get("TRACK_COUNT").map(String::as_str), Some("12"));
+    assert_eq!(
+        additional1.get("TRACK_COUNT").map(String::as_str),
+        Some("12")
+    );
 
     // Save 2: custom reconcile (TMED drops), lyrics cleared, total updated.
     let edit2 = TagEdit {
         lyrics: Some(String::new()),
         custom_fields: Some(HashMap::from([("SOURCE".to_string(), "CD".to_string())])),
-        additional_fields: Some(HashMap::from([("TRACK_COUNT".to_string(), "14".to_string())])),
+        additional_fields: Some(HashMap::from([(
+            "TRACK_COUNT".to_string(),
+            "14".to_string(),
+        )])),
         ..Default::default()
     };
     editor.save(&file, &edit2).unwrap();
@@ -1392,7 +1547,10 @@ fn writer_mp3_standard_composites_custom_and_preservation() {
     assert!(!tags2.has_lyrics);
     assert_eq!(tags2.track_number, 3);
     let additional2 = read_additional_standard_fields(&file);
-    assert_eq!(additional2.get("TRACK_COUNT").map(String::as_str), Some("14"));
+    assert_eq!(
+        additional2.get("TRACK_COUNT").map(String::as_str),
+        Some("14")
+    );
 
     std::fs::remove_dir_all(&root).ok();
 }
@@ -1700,10 +1858,7 @@ fn writer_mp4_grow_patch_shrink_free_and_errors() {
     let edit1 = TagEdit {
         title: Some("M4a Title".to_string()),
         genre: Some("Rock".to_string()),
-        additional_fields: Some(HashMap::from([(
-            "COMMENT".to_string(),
-            "Hi".to_string(),
-        )])),
+        additional_fields: Some(HashMap::from([("COMMENT".to_string(), "Hi".to_string())])),
         ..Default::default()
     };
     editor.save(&file, &edit1).unwrap();
@@ -1809,19 +1964,31 @@ fn writer_ape_roundtrip_preserves_binary_and_id3v1() {
 }
 
 #[test]
-fn writer_ogg_copy_only_and_unsupported_formats() {
+fn writer_ogg_family_refuses_unsupported_formats() {
     let root = temp_dir("writer-ogg-unsupported");
     let editor = TagEditor::new(&root.join("backups"));
 
-    // The OGG family is copy-only: the file bytes stay identical.
-    let ogg = root.join("song.ogg");
-    std::fs::write(&ogg, b"OggS-fake-ogg-payload").unwrap();
     let edit = TagEdit {
-        title: Some("Ogg Title".to_string()),
+        title: Some("Edited Title".to_string()),
         ..Default::default()
     };
-    editor.save(&ogg, &edit).unwrap();
-    assert_eq!(std::fs::read(&ogg).unwrap(), b"OggS-fake-ogg-payload");
+
+    // OGG-family writes are not implemented; fail clearly and preserve the
+    // original bytes instead of claiming a successful copy-only edit.
+    for (name, bytes) in [
+        ("song.ogg", b"OggS-fake-ogg-payload".as_slice()),
+        ("song.oga", b"OggS-fake-oga-payload".as_slice()),
+        ("song.opus", b"OggS-fake-opus-payload".as_slice()),
+    ] {
+        let file = root.join(name);
+        std::fs::write(&file, bytes).unwrap();
+        let err = editor.save(&file, &edit).unwrap_err().to_string();
+        assert!(
+            err.contains("Tag editing is not available"),
+            "{name}: {err}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name} was changed");
+    }
 
     // DFF, TTA and unknown extensions report TagLib's error.
     for (name, bytes) in [
@@ -1849,9 +2016,8 @@ fn writer_validation_error_strings() {
     std::fs::write(&m4a, b"mdat").unwrap();
     let editor = TagEditor::new(&root.join("backups"));
 
-    let save_err = |file: &std::path::Path, edit: &TagEdit| {
-        editor.save(file, edit).unwrap_err().to_string()
-    };
+    let save_err =
+        |file: &std::path::Path, edit: &TagEdit| editor.save(file, edit).unwrap_err().to_string();
 
     // Additional fields.
     let err = save_err(
@@ -1861,7 +2027,11 @@ fn writer_validation_error_strings() {
             ..Default::default()
         },
     );
-    assert!(err.contains("Unknown standard tag field 'TRACK'."), "{}", err);
+    assert!(
+        err.contains("Unknown standard tag field 'TRACK'."),
+        "{}",
+        err
+    );
 
     let err = save_err(
         &mp3,
@@ -1921,10 +2091,7 @@ fn writer_validation_error_strings() {
     let err = save_err(
         &flac,
         &TagEdit {
-            custom_fields: Some(HashMap::from([(
-                "HAS SPACE".to_string(),
-                "x".to_string(),
-            )])),
+            custom_fields: Some(HashMap::from([("HAS SPACE".to_string(), "x".to_string())])),
             ..Default::default()
         },
     );
@@ -2034,7 +2201,10 @@ fn opening_pre_v11_database_adds_unavailable_column_before_indexes() {
         .unwrap();
     }
     let store = LibraryStore::open(&path).unwrap();
-    assert!(store.get_all_tracks(TrackSort::Title, false).unwrap().is_empty());
+    assert!(store
+        .get_all_tracks(TrackSort::Title, false)
+        .unwrap()
+        .is_empty());
     let conn = rusqlite::Connection::open(&path).unwrap();
     let count: i64 = conn
         .query_row(
@@ -2049,9 +2219,7 @@ fn opening_pre_v11_database_adds_unavailable_column_before_indexes() {
 
 #[test]
 fn test_lofty_metadata_adapter_and_hybrid_engine() {
-    use music_player_core::metadata::{
-        HybridMetadataEngine, LoftyAdapter, MetadataAdapter,
-    };
+    use music_player_core::metadata::{HybridMetadataEngine, LoftyAdapter, MetadataAdapter};
     use std::path::Path;
 
     let lofty = LoftyAdapter::new();
@@ -2075,7 +2243,11 @@ fn test_lofty_metadata_adapter_and_hybrid_engine() {
     if let Ok(entries) = std::fs::read_dir(&music_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("mp3")).unwrap_or(false) {
+            if p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("mp3"))
+                .unwrap_or(false)
+            {
                 let tags_lofty = lofty.read_metadata(&p, None).expect("lofty read failed");
                 let tags_hybrid = hybrid.read_metadata(&p, None).expect("hybrid read failed");
                 assert_eq!(tags_lofty.title, tags_hybrid.title);
@@ -2136,7 +2308,9 @@ fn test_stage1_controller_workflows_and_hybrid_engine() {
     assert!(!inspection.container.is_empty());
 
     // Workflow B: tag reading for modal dialog (open_tags) with artwork cache
-    let tags_modal = hybrid.read_metadata(&test_mp3, Some(&cache_dir)).expect("read_metadata with cache failed");
+    let tags_modal = hybrid
+        .read_metadata(&test_mp3, Some(&cache_dir))
+        .expect("read_metadata with cache failed");
     assert_eq!(tags_modal.title.as_deref(), Some("Stage 1 Parity Track"));
     assert_eq!(tags_modal.artist.as_deref(), Some("Parity Artist"));
     assert_eq!(tags_modal.album.as_deref(), Some("Parity Album"));
@@ -2145,21 +2319,36 @@ fn test_stage1_controller_workflows_and_hybrid_engine() {
     assert_eq!(tags_modal.track_number, 5);
     assert!(tags_modal.artwork_path.is_some());
     let art_path = tags_modal.artwork_path.as_ref().unwrap();
-    assert!(std::path::Path::new(art_path).exists(), "Extracted artwork must exist in cache");
+    assert!(
+        std::path::Path::new(art_path).exists(),
+        "Extracted artwork must exist in cache"
+    );
 
     // Workflow C: lyrics loading without artwork decode overhead (None passed for artwork_dir)
     // as in playback.rs line 86, views.rs line 1806, modals.rs line 619
-    let tags_lyrics = hybrid.read_metadata(&test_mp3, None).expect("read_metadata without artwork failed");
+    let tags_lyrics = hybrid
+        .read_metadata(&test_mp3, None)
+        .expect("read_metadata without artwork failed");
     assert!(tags_lyrics.lyrics.is_some());
-    assert!(tags_lyrics.lyrics.as_ref().unwrap().contains("Stage 1 Embedded Lyrics"));
-    assert!(tags_lyrics.artwork_path.is_none(), "When artwork_dir is None, no artwork should be decoded/saved");
+    assert!(tags_lyrics
+        .lyrics
+        .as_ref()
+        .unwrap()
+        .contains("Stage 1 Embedded Lyrics"));
+    assert!(
+        tags_lyrics.artwork_path.is_none(),
+        "When artwork_dir is None, no artwork should be decoded/saved"
+    );
 
     // Workflow D: legacy entrypoint compatibility (read_tags, read_tags_in_cache)
     let legacy_tags = read_tags(&test_mp3);
     assert_eq!(legacy_tags.title.as_deref(), Some("Stage 1 Parity Track"));
     assert_eq!(legacy_tags.artist.as_deref(), Some("Parity Artist"));
     let legacy_cached_tags = read_tags_in_cache(&test_mp3, &cache_dir);
-    assert_eq!(legacy_cached_tags.title.as_deref(), Some("Stage 1 Parity Track"));
+    assert_eq!(
+        legacy_cached_tags.title.as_deref(),
+        Some("Stage 1 Parity Track")
+    );
     assert!(legacy_cached_tags.artwork_path.is_some());
 
     // Workflow E: verification against real library files if present
@@ -2174,18 +2363,31 @@ fn test_stage1_controller_workflows_and_hybrid_engine() {
     if let Ok(entries) = std::fs::read_dir(&music_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("mp3")).unwrap_or(false) {
+            if p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("mp3"))
+                .unwrap_or(false)
+            {
                 // Read via hybrid streaming
-                let tags = hybrid.read_metadata(&p, Some(&cache_dir)).expect("hybrid read failed on real track");
-                assert!(!tags.title.as_deref().unwrap_or("").is_empty() || !tags.artist.as_deref().unwrap_or("").is_empty());
+                let tags = hybrid
+                    .read_metadata(&p, Some(&cache_dir))
+                    .expect("hybrid read failed on real track");
+                assert!(
+                    !tags.title.as_deref().unwrap_or("").is_empty()
+                        || !tags.artist.as_deref().unwrap_or("").is_empty()
+                );
 
                 // Read lyrics only (no artwork decode)
-                let lyrics_only = hybrid.read_metadata(&p, None).expect("lyrics only read failed");
+                let lyrics_only = hybrid
+                    .read_metadata(&p, None)
+                    .expect("lyrics only read failed");
                 assert_eq!(lyrics_only.title, tags.title);
                 assert!(lyrics_only.artwork_path.is_none());
 
                 // Inspect properties
-                let details = hybrid.inspect_file(&p).expect("inspect failed on real track");
+                let details = hybrid
+                    .inspect_file(&p)
+                    .expect("inspect failed on real track");
                 assert!(details.duration_ms > 0);
                 assert!(details.file_size > 0);
                 break;
@@ -2196,17 +2398,23 @@ fn test_stage1_controller_workflows_and_hybrid_engine() {
     // Workflow F: FLAC format coverage with HybridMetadataEngine
     let flac_file = root.join("stage1_track.flac");
     std::fs::write(&flac_file, flac_seed()).unwrap();
-    let flac_tags = hybrid.read_metadata(&flac_file, None).expect("hybrid flac read failed");
+    let flac_tags = hybrid
+        .read_metadata(&flac_file, None)
+        .expect("hybrid flac read failed");
     assert_eq!(flac_tags.title.as_deref(), Some("Old Title"));
     assert_eq!(flac_tags.artist.as_deref(), Some("Old Artist"));
-    let flac_details = hybrid.inspect_file(&flac_file).expect("hybrid flac inspect failed");
+    let flac_details = hybrid
+        .inspect_file(&flac_file)
+        .expect("hybrid flac inspect failed");
     assert_eq!(flac_details.sample_rate_hz, 44100);
 
     // Workflow G: MP4 format coverage with HybridMetadataEngine
     let (mp4_bytes, _) = mp4_seed();
     let mp4_file = root.join("stage1_track.m4a");
     std::fs::write(&mp4_file, &mp4_bytes).unwrap();
-    let mp4_details = hybrid.inspect_file(&mp4_file).expect("hybrid mp4 inspect failed");
+    let mp4_details = hybrid
+        .inspect_file(&mp4_file)
+        .expect("hybrid mp4 inspect failed");
     assert!(mp4_details.file_size > 0);
 }
 
@@ -2237,14 +2445,18 @@ fn test_stage2_startup_discovery_fingerprints_and_threshold_behavior() {
 
     // Helper closure to run coordinator scan synchronously
     let run_scan = |store: &LibraryStore, roots: &[PathBuf], cache: &Path| -> IndexResult {
-        let mut coordinator = LibraryScanCoordinator::new(store).with_artwork_cache(cache.to_path_buf());
+        let mut coordinator =
+            LibraryScanCoordinator::new(store).with_artwork_cache(cache.to_path_buf());
         assert!(coordinator.start(roots, &[], false, None, None));
         let deadline = Instant::now() + Duration::from_secs(15);
         while coordinator.is_running() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!coordinator.is_running(), "scan timed out");
-        coordinator.poll_result().expect("poll_result missing").expect("scan failed")
+        coordinator
+            .poll_result()
+            .expect("poll_result missing")
+            .expect("scan failed")
     };
 
     // 1. Initial State: Track 1 exists
@@ -2275,7 +2487,10 @@ fn test_stage2_startup_discovery_fingerprints_and_threshold_behavior() {
     let result2 = run_scan(&store, &[music_folder.clone()], &artwork_cache);
     assert_eq!(result2.files_found, 2);
     // Song 1 must be skipped via fingerprint (is_unchanged = true), only Song 2 is indexed:
-    assert_eq!(result2.indexed, 1, "Only newly added Song 2 should be indexed");
+    assert_eq!(
+        result2.indexed, 1,
+        "Only newly added Song 2 should be indexed"
+    );
     assert_eq!(result2.removed, 0);
     assert_eq!(store.get_library_stats().unwrap().total_tracks, 2);
 
@@ -2283,7 +2498,10 @@ fn test_stage2_startup_discovery_fingerprints_and_threshold_behavior() {
     // All 2 files must be skipped via fingerprint without re-reading metadata
     let result3 = run_scan(&store, &[music_folder.clone()], &artwork_cache);
     assert_eq!(result3.files_found, 2);
-    assert_eq!(result3.indexed, 0, "No files should be indexed when unchanged");
+    assert_eq!(
+        result3.indexed, 0,
+        "No files should be indexed when unchanged"
+    );
     assert_eq!(result3.removed, 0);
     assert_eq!(store.get_library_stats().unwrap().total_tracks, 2);
 
@@ -2292,7 +2510,10 @@ fn test_stage2_startup_discovery_fingerprints_and_threshold_behavior() {
     let result4 = run_scan(&store, &[music_folder.clone()], &artwork_cache);
     assert_eq!(result4.files_found, 1);
     assert_eq!(result4.indexed, 0);
-    assert_eq!(result4.removed, 1, "Deleted Song 1 must be removed from index");
+    assert_eq!(
+        result4.removed, 1,
+        "Deleted Song 1 must be removed from index"
+    );
     assert_eq!(store.get_library_stats().unwrap().total_tracks, 1);
 
     // Clean up
@@ -2402,7 +2623,10 @@ fn test_stage3_background_query_cancellation_and_epoch_invalidation() {
 
     // Gen 2 was superseded by Gen 3 and epoch invalidation:
     assert_eq!(g2, 2);
-    assert!(sup2, "Gen 2 should be superseded by Gen 3 and epoch invalidation");
+    assert!(
+        sup2,
+        "Gen 2 should be superseded by Gen 3 and epoch invalidation"
+    );
     assert_eq!(count2, 10);
     assert_eq!(total2, 10);
 
@@ -2427,7 +2651,8 @@ fn test_artwork_reliability_lifecycle_and_pruning_guards() {
     std::fs::create_dir_all(&dir).unwrap();
 
     // 1. Valid PNG artwork
-    let fake_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00";
+    let fake_png =
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00";
     let saved_path = save_artwork_to_cache_in(&dir, fake_png).unwrap();
     assert!(saved_path.is_file());
     assert!(saved_path.to_string_lossy().ends_with(".png"));
@@ -2452,7 +2677,11 @@ fn test_artwork_reliability_lifecycle_and_pruning_guards() {
 
 #[test]
 fn test_sqlite_concurrency_single_writer_multi_reader() {
-    let test_dir = std::env::temp_dir().join(format!("mp_concurrency_test_{}_{}", std::process::id(), fastrand()));
+    let test_dir = std::env::temp_dir().join(format!(
+        "mp_concurrency_test_{}_{}",
+        std::process::id(),
+        fastrand()
+    ));
     std::fs::create_dir_all(&test_dir).unwrap();
     let db_path = test_dir.join("concurrency.db");
 
@@ -2460,13 +2689,16 @@ fn test_sqlite_concurrency_single_writer_multi_reader() {
 
     // Spawn 4 reader threads querying concurrently
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let readers_ready = std::sync::Arc::new(std::sync::Barrier::new(5));
     let mut reader_handles = Vec::new();
 
     for _r_id in 0..4 {
         let store_clone = store.clone();
         let stop_clone = std::sync::Arc::clone(&stop);
+        let ready_clone = std::sync::Arc::clone(&readers_ready);
         let handle = std::thread::spawn(move || {
             let mut read_iterations = 0;
+            ready_clone.wait();
             while !stop_clone.load(std::sync::atomic::Ordering::Relaxed) {
                 let _ = store_clone.get_all_tracks(TrackSort::Title, false);
                 let _ = store_clone.get_library_stats();
@@ -2478,6 +2710,7 @@ fn test_sqlite_concurrency_single_writer_multi_reader() {
         });
         reader_handles.push(handle);
     }
+    readers_ready.wait();
 
     // Spawn 1 writer inserting batches
     let mut total_inserted = 0;
@@ -2506,7 +2739,9 @@ fn test_sqlite_concurrency_single_writer_multi_reader() {
         assert!(iterations > 0, "Reader thread did not execute queries");
     }
 
-    let stats = store.get_library_stats().expect("failed to get library stats");
+    let stats = store
+        .get_library_stats()
+        .expect("failed to get library stats");
     assert_eq!(stats.total_tracks, 200);
 
     // Clean up
@@ -2517,7 +2752,11 @@ fn test_sqlite_concurrency_single_writer_multi_reader() {
 
 #[test]
 fn test_metadata_edit_history_indefinite_persistence() {
-    let test_dir = std::env::temp_dir().join(format!("mp_history_test_{}_{}", std::process::id(), fastrand()));
+    let test_dir = std::env::temp_dir().join(format!(
+        "mp_history_test_{}_{}",
+        std::process::id(),
+        fastrand()
+    ));
     std::fs::create_dir_all(&test_dir).unwrap();
     let db_path = test_dir.join("history.db");
 
@@ -2564,7 +2803,10 @@ fn test_metadata_edit_history_indefinite_persistence() {
     assert_eq!(history[1].field_name, "title");
     assert_eq!(history[1].old_value.as_deref(), Some("Original Title"));
     assert_eq!(history[1].new_value.as_deref(), Some("Edited Title 1"));
-    assert_eq!(history[1].backup_file_path.as_deref(), Some("C:/Backups/song-1.bak"));
+    assert_eq!(
+        history[1].backup_file_path.as_deref(),
+        Some("C:/Backups/song-1.bak")
+    );
 
     // Clean up
     drop(store);
@@ -2587,10 +2829,9 @@ fn test_stage5_event_driven_dispatch_and_polling_reduction() {
     let scan_notified = Arc::new(AtomicBool::new(false));
     let scan_notified_clone = scan_notified.clone();
 
-    let mut coordinator = LibraryScanCoordinator::new(&store)
-        .with_completion_notifier(move || {
-            scan_notified_clone.store(true, Ordering::SeqCst);
-        });
+    let mut coordinator = LibraryScanCoordinator::new(&store).with_completion_notifier(move || {
+        scan_notified_clone.store(true, Ordering::SeqCst);
+    });
 
     let scan_root = test_dir.join("music");
     std::fs::create_dir_all(&scan_root).unwrap();
@@ -2698,7 +2939,10 @@ fn test_backup_failure_injection_phases_and_byte_for_byte_restoration() {
     assert!(stray_bak.exists());
     clean_stale_temp_files(&root);
     assert!(!stray_stage.exists(), "stale stage file must be purged");
-    assert!(!stray_bak.exists(), "stale backup stage file must be purged");
+    assert!(
+        !stray_bak.exists(),
+        "stale backup stage file must be purged"
+    );
 
     // 3. Successful Edit and Byte-for-Byte Restoration
     let valid_edit = TagEdit {
@@ -2706,13 +2950,20 @@ fn test_backup_failure_injection_phases_and_byte_for_byte_restoration() {
         artist: Some("Modified Artist".to_string()),
         ..Default::default()
     };
-    let backup_snapshot = editor.save(&song, &valid_edit).expect("Valid save must succeed");
+    let backup_snapshot = editor
+        .save(&song, &valid_edit)
+        .expect("Valid save must succeed");
     let modified_bytes = std::fs::read(&song).unwrap();
-    assert_ne!(modified_bytes, initial_bytes, "Bytes must change after tag save");
+    assert_ne!(
+        modified_bytes, initial_bytes,
+        "Bytes must change after tag save"
+    );
     assert_eq!(editor.list_backups(&song).len(), 1);
 
     // Restore from backup snapshot
-    editor.restore(&backup_snapshot).expect("Restore must succeed");
+    editor
+        .restore(&backup_snapshot)
+        .expect("Restore must succeed");
     let restored_bytes = std::fs::read(&song).unwrap();
     assert_eq!(
         restored_bytes, initial_bytes,
@@ -2861,10 +3112,17 @@ fn test_deduplicate_verbatim_paths_merges_tracks_and_normalizes_state() {
     // Reopen through LibraryStore::open (invokes initialize_schema automatically).
     let reopened = LibraryStore::open(&db_path).expect("reopen db");
     let all = reopened.get_all_tracks(TrackSort::Title, false).unwrap();
-    assert_eq!(all.len(), 2, "duplicate verbatim track should merge cleanly");
+    assert_eq!(
+        all.len(),
+        2,
+        "duplicate verbatim track should merge cleanly"
+    );
     assert!(all.iter().all(|t| !t.path.starts_with(r"\\?\")));
 
-    let merged_a = all.iter().find(|t| t.path == CLEAN_A).expect("CLEAN_A present");
+    let merged_a = all
+        .iter()
+        .find(|t| t.path == CLEAN_A)
+        .expect("CLEAN_A present");
     assert!(merged_a.favorite);
     assert_eq!(merged_a.rating, 5);
     assert_eq!(merged_a.play_count, 7);
@@ -2875,17 +3133,26 @@ fn test_deduplicate_verbatim_paths_merges_tracks_and_normalizes_state() {
     );
 
     let playlist_paths = reopened.get_playlist_paths("pl-1").unwrap();
-    assert_eq!(playlist_paths, vec![CLEAN_A.to_string(), CLEAN_B.to_string()]);
+    assert_eq!(
+        playlist_paths,
+        vec![CLEAN_A.to_string(), CLEAN_B.to_string()]
+    );
 
     let queue_paths = reopened.load_queue().unwrap();
     assert_eq!(queue_paths, vec![CLEAN_A.to_string(), CLEAN_B.to_string()]);
 
     let session = reopened.load_session().unwrap().expect("session preserved");
     assert_eq!(session.track_path.as_deref(), Some(CLEAN_A));
-    assert_eq!(session.queue, vec![CLEAN_A.to_string(), CLEAN_B.to_string()]);
+    assert_eq!(
+        session.queue,
+        vec![CLEAN_A.to_string(), CLEAN_B.to_string()]
+    );
 
     let reopened_settings = music_player_core::PlayerSettings::new(reopened.clone());
-    assert_eq!(reopened_settings.library_roots(), vec![r"C:\Music".to_string()]);
+    assert_eq!(
+        reopened_settings.library_roots(),
+        vec![r"C:\Music".to_string()]
+    );
     assert_eq!(
         reopened_settings.ignored_directories(),
         vec![r"C:\Music\Skipped".to_string()]
@@ -2938,7 +3205,10 @@ fn test_backup_directory_byte_cap_and_clear() {
     assert!(dir.join("notes.txt").exists());
 
     // Even under a tiny byte budget, the single newest backup file stays retained.
-    assert_eq!(music_player_core::prune_backup_directory_to_bytes(&dir, 10), 1);
+    assert_eq!(
+        music_player_core::prune_backup_directory_to_bytes(&dir, 10),
+        1
+    );
     assert_eq!(music_player_core::backup_directory_stats(&dir), (1, 40));
     assert!(dir.join("20260104-100000000-d.bak").exists());
 
@@ -2964,7 +3234,12 @@ fn test_artwork_isolation_and_root_track_counts() {
             artist: "Artist A".into(),
             album: "Unknown Album".into(),
             artwork_path: Some(art_str.clone()),
-            ..sample_track(r"C:\RootA\direct.mp3", "Direct", "Artist A", "Unknown Album")
+            ..sample_track(
+                r"C:\RootA\direct.mp3",
+                "Direct",
+                "Artist A",
+                "Unknown Album",
+            )
         },
         Track {
             path: r"C:\RootA\Sub\nested1.mp3".into(),
@@ -2972,7 +3247,12 @@ fn test_artwork_isolation_and_root_track_counts() {
             artist: "Artist B".into(),
             album: "Unknown Album".into(),
             artwork_path: None,
-            ..sample_track(r"C:\RootA\Sub\nested1.mp3", "Nested 1", "Artist B", "Unknown Album")
+            ..sample_track(
+                r"C:\RootA\Sub\nested1.mp3",
+                "Nested 1",
+                "Artist B",
+                "Unknown Album",
+            )
         },
         Track {
             path: r"C:\RootA\Sub\Deep\nested2.mp3".into(),
@@ -2980,7 +3260,12 @@ fn test_artwork_isolation_and_root_track_counts() {
             artist: "Artist C".into(),
             album: "Album X".into(),
             artwork_path: None,
-            ..sample_track(r"C:\RootA\Sub\Deep\nested2.mp3", "Nested 2", "Artist C", "Album X")
+            ..sample_track(
+                r"C:\RootA\Sub\Deep\nested2.mp3",
+                "Nested 2",
+                "Artist C",
+                "Album X",
+            )
         },
         Track {
             path: r"C:\RootA\unavailable.mp3".into(),
@@ -2988,7 +3273,12 @@ fn test_artwork_isolation_and_root_track_counts() {
             artist: "Artist D".into(),
             album: "Offline".into(),
             unavailable: true,
-            ..sample_track(r"C:\RootA\unavailable.mp3", "Offline", "Artist D", "Offline")
+            ..sample_track(
+                r"C:\RootA\unavailable.mp3",
+                "Offline",
+                "Artist D",
+                "Offline",
+            )
         },
         Track {
             path: r"C:\RootA2\sibling.mp3".into(),
@@ -3004,7 +3294,9 @@ fn test_artwork_isolation_and_root_track_counts() {
     assert_eq!(store.find_album_artwork("Unknown Album").unwrap(), None);
     assert_eq!(store.find_album_artwork("").unwrap(), None);
     assert_eq!(
-        store.find_folder_artwork(r"C:\RootA\other_no_art.mp3").unwrap(),
+        store
+            .find_folder_artwork(r"C:\RootA\other_no_art.mp3")
+            .unwrap(),
         None
     );
 
@@ -3026,4 +3318,269 @@ fn test_artwork_isolation_and_root_track_counts() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn conversion_produces_requested_formats_without_overwriting() {
+    use music_player_core::audio::{convert_audio, ConversionFormat};
+    use std::io::Write;
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
 
+    let Some(ffmpeg) = std::env::var_os("MUSIC_PLAYER_TEST_FFMPEG") else {
+        return;
+    };
+    let ffmpeg = std::path::PathBuf::from(ffmpeg);
+    let dir = std::env::temp_dir().join(format!(
+        "music-player-conversion-test-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("source.wav");
+    let samples: Vec<u8> = (0..88_200u32)
+        .flat_map(|n| ((n as i16).wrapping_mul(37)).to_le_bytes())
+        .collect();
+    let mut file = std::fs::File::create(&source).unwrap();
+    file.write_all(b"RIFF").unwrap();
+    file.write_all(&(36u32 + samples.len() as u32).to_le_bytes())
+        .unwrap();
+    file.write_all(b"WAVEfmt ").unwrap();
+    file.write_all(&16u32.to_le_bytes()).unwrap();
+    file.write_all(&1u16.to_le_bytes()).unwrap();
+    file.write_all(&1u16.to_le_bytes()).unwrap();
+    file.write_all(&44_100u32.to_le_bytes()).unwrap();
+    file.write_all(&88_200u32.to_le_bytes()).unwrap();
+    file.write_all(&2u16.to_le_bytes()).unwrap();
+    file.write_all(&16u16.to_le_bytes()).unwrap();
+    file.write_all(b"data").unwrap();
+    file.write_all(&(samples.len() as u32).to_le_bytes())
+        .unwrap();
+    file.write_all(&samples).unwrap();
+    drop(file);
+    let original = std::fs::read(&source).unwrap();
+    for format in [
+        ConversionFormat::Flac,
+        ConversionFormat::Mp3,
+        ConversionFormat::Wav,
+        ConversionFormat::Opus,
+    ] {
+        let output = dir.join(format!("result.{}", format.extension()));
+        convert_audio(&ffmpeg, &source, &output, format).unwrap();
+        assert!(output.metadata().unwrap().len() > 100);
+        let mut decode = Command::new(&ffmpeg);
+        decode
+            .args(["-v", "error", "-i"])
+            .arg(&output)
+            .args([
+                "-f",
+                "s16le",
+                "-acodec",
+                "pcm_s16le",
+                "-ar",
+                "44100",
+                "-ac",
+                "1",
+                "-",
+            ])
+            .stdin(Stdio::null());
+        #[cfg(windows)]
+        decode.creation_flags(0x0800_0000);
+        let decoded = decode.output().unwrap();
+        assert!(decoded.status.success());
+        if matches!(format, ConversionFormat::Flac | ConversionFormat::Wav) {
+            assert_eq!(
+                decoded.stdout, samples,
+                "lossless conversion changed audio samples"
+            );
+        } else {
+            assert!((decoded.stdout.len() as i64 - samples.len() as i64).abs() < 5000);
+        }
+        let before = std::fs::read(&output).unwrap();
+        assert!(convert_audio(&ffmpeg, &source, &output, format).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), before);
+    }
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    std::fs::remove_file(source).unwrap();
+    for extension in ["flac", "mp3", "wav", "opus"] {
+        std::fs::remove_file(dir.join(format!("result.{extension}"))).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn auto_dj_respects_exclusions_even_beyond_the_first_candidate_page() {
+    let dir = std::env::temp_dir().join(format!("music-player-dj-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let store = LibraryStore::in_memory().unwrap();
+    let mut excluded = Vec::new();
+    let mut tracks = Vec::new();
+    for index in 0..165 {
+        let path = dir.join(format!("track-{index:03}.mp3"));
+        std::fs::write(&path, b"test").unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let mut track = sample_track(&path, "Track", "Same Artist", "Album");
+        if index < 160 {
+            excluded.push(path);
+        } else {
+            track.genre = "Jazz".into();
+            track.artist = format!("Artist {index}");
+        }
+        if index == 164 {
+            track.unavailable = true;
+        }
+        tracks.push(track);
+    }
+    store.upsert_tracks(&tracks).unwrap();
+    let selected = store
+        .smart_autoplay_tracks(&tracks[0].path, "Rock", "Same Artist", &excluded, 10)
+        .unwrap();
+    assert_eq!(selected.len(), 4);
+    assert!(selected
+        .iter()
+        .all(|path| !excluded.iter().any(|p| p.eq_ignore_ascii_case(path))));
+    assert!(!selected
+        .iter()
+        .any(|path| path.eq_ignore_ascii_case(&tracks[164].path)));
+    let all = tracks.iter().map(|t| t.path.clone()).collect::<Vec<_>>();
+    assert!(store
+        .smart_autoplay_tracks(&tracks[0].path, "Rock", "Same Artist", &all, 10)
+        .unwrap()
+        .is_empty());
+    for track in tracks {
+        std::fs::remove_file(track.path).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn lyrics_cache_survives_reopen_and_preserves_user_choices() {
+    use music_player_core::db::lyrics::CachedLyrics;
+    let dir = std::env::temp_dir().join(format!(
+        "music-player-lyrics-cache-{}-{}",
+        std::process::id(),
+        fastrand()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("library.db");
+    let track = "C:\\Music\\Song.flac";
+    let synced = CachedLyrics {
+        raw: "[00:01.00]Hello".into(),
+        source: "lrclib".into(),
+        timed: true,
+        pinned: false,
+    };
+    {
+        let store = LibraryStore::open(&path).unwrap();
+        store.cache_lyrics(track, &synced).unwrap();
+    }
+    {
+        let store = LibraryStore::open(&path).unwrap();
+        assert_eq!(
+            store.cached_lyrics(&track.to_lowercase()).unwrap(),
+            Some(synced.clone())
+        );
+        let plain = CachedLyrics {
+            raw: "Plain".into(),
+            source: "other".into(),
+            timed: false,
+            pinned: false,
+        };
+        store.cache_lyrics(track, &plain).unwrap();
+        assert_eq!(store.cached_lyrics(track).unwrap(), Some(synced));
+        let chosen = CachedLyrics {
+            raw: "Chosen version".into(),
+            source: "user".into(),
+            timed: false,
+            pinned: true,
+        };
+        store.cache_lyrics(track, &chosen).unwrap();
+        store.cache_lyrics(track, &plain).unwrap();
+        assert_eq!(store.cached_lyrics(track).unwrap(), Some(chosen));
+        let removed = CachedLyrics {
+            raw: String::new(),
+            source: "user".into(),
+            timed: false,
+            pinned: true,
+        };
+        store.cache_lyrics(track, &removed).unwrap();
+        store.cache_lyrics(track, &plain).unwrap();
+        assert_eq!(store.cached_lyrics(track).unwrap(), Some(removed));
+        store.clear_cached_lyrics(track).unwrap();
+        assert!(store.cached_lyrics(track).unwrap().is_none());
+    }
+    let mut removed = false;
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() {
+            removed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(removed, "temporary lyrics database handles did not close");
+}
+
+#[test]
+fn smart_playlists_listening_stats_and_recording_review_stay_local() {
+    use music_player_core::db::smart::{SmartPlaylist, SmartRule};
+
+    let store = LibraryStore::in_memory().unwrap();
+    let mut favorite = sample_track(
+        "C:/Music/favorite.flac",
+        "Same Recording",
+        "Local Artist",
+        "Local Album",
+    );
+    favorite.favorite = true;
+    favorite.rating = 5;
+    let mut alternate = sample_track(
+        "C:/Music/alternate.mp3",
+        "Same Recording",
+        "Local Artist",
+        "Local Album",
+    );
+    alternate.duration_ms = favorite.duration_ms + 1_000;
+    alternate.genre = "Rock; Alternative".into();
+    let pop = sample_track("C:/Music/pop.mp3", "Different", "Other", "Other");
+    store
+        .upsert_tracks(&[favorite.clone(), alternate.clone(), pop])
+        .unwrap();
+
+    store
+        .save_smart_playlist(
+            "smart-local",
+            "Local favorites",
+            SmartPlaylist {
+                any: false,
+                sort: "Artist".into(),
+                limit: 25,
+                rules: vec![
+                    SmartRule {
+                        field: "Genre".into(),
+                        operator: "Contains".into(),
+                        value: "Rock".into(),
+                    },
+                    SmartRule {
+                        field: "Favorite".into(),
+                        operator: "Yes".into(),
+                        value: String::new(),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    let playlist = store.get_playlist("smart-local").unwrap().unwrap();
+    assert_eq!(playlist.paths, vec![favorite.path.clone()]);
+    assert!(store
+        .add_tracks_to_playlist("smart-local", &[alternate.path.clone()])
+        .is_err());
+
+    store.record_play(&favorite.path).unwrap();
+    store.add_listening_time(90_000).unwrap();
+    let profile = store.listening_profile().unwrap();
+    assert_eq!(profile.total_plays, 1);
+    assert_eq!(profile.heard_ms, 90_000);
+    assert_eq!(profile.recent_plays.len(), 1);
+
+    let groups = store.get_recording_groups().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].copy_count, 2);
+}

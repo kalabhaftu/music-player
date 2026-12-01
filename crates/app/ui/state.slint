@@ -2,7 +2,7 @@
 // The Actions callbacks mirror the WebUiCommandRouter command allowlist and the
 // State properties mirror the native -> JS event catalog payloads.
 
-import { TrackItem, GroupItem, QueueItem, PlaylistCardItem, HomeCardItem, HomeCardRow, HomeTrackRow, LyricLineItem, TagFieldItem, ContextMenuItem, EqBandItem, DuplicateItem, DetailRowItem, BackupItem, LyricResultItem, GroupRowItem, PlaylistRowItem, FolderRootItem, ExtensionItem, NavEntry, NavSettingItem, AboutComponentItem, ReleaseItem } from "models.slint";
+import { TrackItem, GroupItem, QueueItem, PlaylistCardItem, HomeCardItem, HomeCardRow, HomeTrackRow, LyricLineItem, TagFieldItem, ContextMenuItem, EqBandItem, DuplicateItem, DetailRowItem, BackupItem, LyricResultItem, GroupRowItem, PlaylistRowItem, FolderRootItem, ExtensionItem, NavEntry, NavSettingItem, AboutComponentItem, ReleaseItem, SmartRuleItem, ListeningRankItem, ListeningTrackItem, ListeningHistoryItem, ReviewedCopyItem } from "models.slint";
 
 export global State {
     // ---- Routing ----
@@ -14,6 +14,7 @@ export global State {
     in-out property <string> view-group-value: "";
     in-out property <string> view-group-title: "";
     in-out property <string> view-playlist-id: "";
+    in-out property <float> view-scroll-y: 0.0;
     in-out property <string> view-sort: "Title";
     in-out property <bool> view-descending: false;
     in-out property <int> window-width: 1024;
@@ -27,6 +28,10 @@ export global State {
     // ---- Library models ----
     in property <[TrackItem]> tracks;
     in property <[GroupItem]> groups;
+    in property <[GroupItem]> release-albums;
+    in property <[GroupItem]> release-eps;
+    in property <[GroupItem]> release-singles;
+    in property <[GroupItem]> release-unknown;
     in property <[GroupRowItem]> group-rows;
     in property <int> groups-total: 0;
     in property <[PlaylistCardItem]> playlists;
@@ -93,6 +98,8 @@ export global State {
     in property <color> accent-ink: #101210;
     in property <bool> light-theme: false;
     in property <bool> artwork-palette: false;
+    in property <bool> artwork-palette-v2: false;
+    in property <bool> art-is-light: false;
     in property <color> art-background: #070807;
     in property <color> art-sidebar: #090a09;
     in property <color> art-main: #090a09;
@@ -100,6 +107,9 @@ export global State {
     in property <color> art-raised: #171917;
     in property <color> art-hover: #212421;
     in property <color> art-control: #242724;
+    in property <color> art-text: #f7f6f2;
+    in property <color> art-text-secondary: #e0dfd8;
+    in property <color> art-text-muted: #aaa9a2;
 
     // ---- Detail hero ----
     in property <string> hero-subtitle: "";
@@ -132,9 +142,11 @@ export global State {
     // ---- Lyrics ----
     in property <[LyricLineItem]> lyrics-lines;
     in property <bool> has-lyrics: false;
+    in property <bool> lyrics-removed: false;
     in property <string> lyrics-source: "none";
     in property <bool> lyrics-timed: false;
     in property <int> lyrics-active-line: -1;
+    in property <int> lyrics-word-bytes: 0;
     in property <bool> lyrics-scroll-paused: false;
     in property <int> lyrics-scroll-nonce: 0;
     // Two-way with the lyrics ScrollView. Rust moves it when the active line
@@ -153,6 +165,8 @@ export global State {
     in property <[TrackItem]> duplicate-files;
     in property <string> duplicate-group-title: "";
     in property <[string]> duplicate-locations;
+    in-out property <bool> duplicate-recordings-mode: false;
+    in property <[ReviewedCopyItem]> duplicate-reviewed-copies;
     in property <int> duplicate-locations-total: 0;
 
     // ---- Search ----
@@ -172,7 +186,9 @@ export global State {
     in property <[DetailRowItem]> detail-additional;
     in property <[DetailRowItem]> detail-custom;
     in property <[BackupItem]> detail-backups;
+    in property <bool> details-has-artwork: false;
     in property <string> tags-format-note: "";
+    in property <bool> tags-write-supported: true;
     in property <[TagFieldItem]> tags-additional;
     in property <[TagFieldItem]> tags-custom;
     in property <string> tags-artwork-name: "";
@@ -209,28 +225,55 @@ export global State {
     // ---- Settings extras ----
     in property <string> accent-preset-name: "Lime";
     in property <string> crossfade-label: "Off";
+    in property <string> replay-gain-mode: "Off";
+    in property <bool> gapless-playback: true;
 
     // ---- Playlists ----
     in property <[TrackItem]> playlist-tracks;
     in property <int> playlist-track-total: 0;
+    in property <string> stats-total-plays: "0";
+    in property <string> stats-listening-time: "0 min";
+    in property <string> stats-tracks-played: "0";
+    in property <[ListeningTrackItem]> stats-tracks;
+    in property <[ListeningRankItem]> stats-artists;
+    in property <[ListeningRankItem]> stats-genres;
+    in property <[ListeningHistoryItem]> stats-history;
+    in property <[ListeningHistoryItem]> stats-history-details;
+    in-out property <bool> stats-history-expanded: false;
+    in property <bool> stats-loading: false;
+    in property <string> stats-error: "";
     in property <string> playlist-name: "";
+    in property <bool> playlist-is-smart: false;
+    in property <string> smart-edit-id: "";
+    in-out property <string> smart-name: "";
+    in-out property <string> smart-match: "All rules";
+    in-out property <string> smart-sort: "Title";
+    in-out property <string> smart-limit: "";
+    in property <[SmartRuleItem]> smart-rules;
+    in property <string> smart-error: "";
     in property <string> playlist-empty-message: "";
     in property <[string]> playlist-names;
 
     // ---- Settings (subset bound to switches) ----
     in-out property <string> theme: "Dark";
     in-out property <string> accent-mode: "Artwork";
+    in-out property <string> immersive-v2-style: "Adaptive";
+    in-out property <string> immersive-layout: "Classic";
     in-out property <color> accent-manual: #b7ff2d;
     in-out property <bool> accent-manual-enabled: false;
     in-out property <bool> tools-menu-open: false;
     in-out property <bool> navigation-collapsed: false;
+    in-out property <bool> navigation-icon-only: false;
     in-out property <bool> scan-details-open: false;
     in-out property <bool> immersive-player-open: false;
     in-out property <bool> immersive-fullscreen: false;
     in-out property <bool> immersive-lyrics-open: false;
+    in-out property <bool> immersive-lyrics-maximized: false;
     in-out property <bool> window-maximized: false;
     in-out property <bool> transparent-window: false;
     in-out property <int> window-transparency: 0;
+    in-out property <bool> mini-player-mode: false;
+    in-out property <bool> mini-player-on-open: false;
     in-out property <string> accent-color: "#b7ff2d";
     in-out property <string> selection-color: "#b7ff2d";
     in-out property <color> selection-color-value: #b7ff2d;
@@ -242,8 +285,14 @@ export global State {
     in-out property <string> motion-style: "Subtle";
     in-out property <bool> hide-exact-duplicates: true;
     in-out property <bool> autoplay-similar: true;
+    in-out property <string> sleep-timer-choice: "Off";
     in-out property <bool> auto-open-side-panel: true;
     in-out property <bool> auto-load-lyrics: true;
+    in-out property <string> lyrics-provider: "LRCLIB";
+    in-out property <string> lyrics-style: "Classic";
+    in-out property <string> lyrics-session-provider: "";
+    in-out property <string> lyrics-session-style: "";
+    in-out property <string> lyrics-search-provider: "LRCLIB";
     in-out property <bool> seek-from-lyrics: true;
     in-out property <bool> lyrics-embed: true;
     in-out property <bool> show-remaining-time: false;
@@ -254,14 +303,24 @@ export global State {
     in-out property <bool> show-list-year: false;
     in-out property <bool> show-list-duration: true;
     in-out property <bool> show-list-favorite: true;
+    in-out property <string> drop-queue-position: "Play next";
+    in-out property <bool> file-drop-visible: false;
+    in-out property <string> file-drop-target: "Play now";
     in-out property <bool> check-updates: true;
     in-out property <bool> minimize-to-tray: true;
     in-out property <int> navigation-width: 232;
+    out property <int> navigation-visible-width: State.navigation-collapsed ? 0 : (State.navigation-icon-only ? 68 : State.navigation-width);
     in-out property <int> browse-width: 280;
     in-out property <int> right-panel-width: 294;
+    // Keep the Now Playing panel open preference, but let it yield space to
+    // the library when the remaining content column would become cramped.
+    out property <bool> right-panel-space-available: State.window-width
+        - State.navigation-visible-width
+        - State.right-panel-width >= 480;
+    out property <bool> effective-right-panel-open: State.right-panel-open && State.right-panel-space-available;
     out property <int> content-width: State.window-width
-        - (State.navigation-collapsed ? 0 : State.navigation-width)
-        - (State.right-panel-open ? State.right-panel-width : 0);
+        - State.navigation-visible-width
+        - (State.effective-right-panel-open ? State.right-panel-width : 0);
     out property <length> card-gap: clamp(State.browse-width * 0.05px, 10px, 20px);
     out property <length> content-avail-width: max(140px, (State.content-width * 1px) - (State.window-width <= 650 ? 40px : 64px));
     out property <int> card-columns: max(1, Math.floor((State.content-avail-width + State.card-gap) / (130px + State.card-gap)));
@@ -275,6 +334,7 @@ export global State {
     // ---- Context menu ----
     in property <[ContextMenuItem]> context-items;
     in property <bool> context-visible: false;
+    in-out property <bool> suppress-row-context: false;
     in property <length> context-x: 0px;
     in property <length> context-y: 0px;
 
@@ -285,6 +345,10 @@ export global State {
     in-out property <bool> reset-playback: false;
     in-out property <bool> reset-library: false;
     in property <[ExtensionItem]> exclusion-extensions;
+    in property <[ExtensionItem]> exclusion-audio-extensions;
+    in property <[ExtensionItem]> exclusion-video-extensions;
+    in property <bool> exclusion-audio-all-enabled: true;
+    in property <bool> exclusion-video-all-enabled: false;
     in-out property <string> exclusion-new-extension: "";
     in-out property <string> exclusion-new-kind: "Audio";
     in property <[string]> ignored-directories;
@@ -303,7 +367,13 @@ export global State {
     in property <int> rate-value: 0;
     in property <string> duplicate-locations-text: "";
     in property <string> update-tag: "";
+    in property <bool> update-available: false;
     in property <bool> update-checking: false;
+    in property <string> update-notes: "";
+    in property <string> update-installer-url: "";
+    in property <string> update-download-status: "";
+    in property <bool> update-downloading: false;
+    in property <bool> update-downloaded: false;
 
     // ---- Toast ----
     in property <string> notice-message: "";
@@ -317,6 +387,7 @@ export global State {
     in-out property <length> tooltip-anchor-y: 0px;
     in-out property <length> tooltip-anchor-width: 0px;
     in-out property <length> tooltip-anchor-height: 0px;
+    in-out property <bool> tooltip-anchor-right: false;
 
     // ---- Tag backups & settings search ----
     in property <string> tag-backup-stats: "";
@@ -413,9 +484,17 @@ export global Actions {
     callback stamp-lyric-position();
     callback seek-to-lyric(int);
     callback lyrics-scroll-changed(bool); // user scrolled away / resumed
+    callback select-lyrics-session-provider(string);
+    callback select-lyrics-session-style(string);
+    callback select-lyrics-search-provider(string);
 
     // ---- Playlists ----
     callback create-playlist(string);
+    callback edit-smart-playlist(string);
+    callback change-smart-rule(int, string, string);
+    callback add-smart-rule();
+    callback remove-smart-rule(int);
+    callback save-smart-playlist();
     callback rename-playlist(string, string);
     callback delete-playlist(string);
     callback add-track-to-playlist(string, string);
@@ -435,12 +514,15 @@ export global Actions {
 
     // ---- Settings ----
     callback set-setting(string, string);
+    callback set-sleep-timer(string);
     callback set-accent-preset(string);
     callback set-crossfade-label(string);
     callback move-navigation(string, int);
     callback toggle-navigation(string);
     callback rebuild-library-index();
     callback export-logs();
+    callback export-library-backup();
+    callback restore-library-backup();
     callback open-default-apps();
     callback open-url(string);
     callback check-updates();
@@ -471,11 +553,18 @@ export global Actions {
     callback pick-library-root();
     callback pick-ignored-directory();
     callback set-extension-enabled(string, bool);
+    callback set-extension-kind-all(string, bool);
+    callback remove-extension(string);
     callback add-extension();
     callback remove-ignored-directory(string);
+    callback edit-tags-from-details();
+    callback save-track-artwork(string);
     callback rate-track(int);
     callback open-file-location-at(string);
     callback open-release();
+    callback open-update-download();
+    callback download-update();
+    callback install-update();
     callback tags-field-changed(int, string);
     callback tags-custom-key-changed(int, string);
     callback tags-custom-value-changed(int, string);
@@ -484,6 +573,7 @@ export global Actions {
 
     // ---- Window ----
     callback close-window();
+    callback toggle-mini-player();
     callback minimize-window();
     callback toggle-maximize-window();
     callback drag-window();
@@ -506,5 +596,6 @@ export global Actions {
     callback save-lyrics-modal();
     callback window-resized(int, int);
     callback cleanup-tag-backups();
+    callback restart-app();
     pure callback setting-matches(string, string) -> bool;
 }

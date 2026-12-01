@@ -2,6 +2,9 @@ use crate::*;
 
 impl App {
     pub(crate) fn set_view(&mut self, view: &str, search: &str, group: &str, playlist_id: &str) {
+        if self.ui.global::<State>().get_view() == "Lyrics" && view != "Lyrics" {
+            self.clear_lyrics_session_overrides();
+        }
         let (resolved_search, resolved_group) =
             if matches!(view, "Album" | "Artist" | "Genre" | "Folder") {
                 if group.is_empty() && !search.is_empty() {
@@ -17,13 +20,15 @@ impl App {
             } else {
                 (search, group)
             };
-        let state = self.ui.global::<State>();
+        let ui = self.ui.clone_strong();
+        let state = ui.global::<State>();
         let current = NavContext::snapshot(&state);
         if current.view != view
             || current.search != resolved_search
             || current.group_value != resolved_group
             || current.playlist_id != playlist_id
         {
+            self.clear_track_rows();
             self.history.truncate(self.history_pos + 1);
             self.history.push(current);
             if self.history.len() > 50 {
@@ -33,12 +38,8 @@ impl App {
         }
         self.tracks_offset = 0;
         self.groups_offset = 0;
-        self.query_generation = self.query_generation.wrapping_add(1);
-        self.query_dispatcher.cancel_below(self.query_generation);
         crate::native_io::bump_artwork_generation();
-        if view != "Search" {
-            self.search_debounce = None;
-        }
+        self.search_debounce = None;
         state.set_view(ss(view));
         state.set_tooltip_visible(false);
         state.set_view_search(ss(resolved_search));
@@ -67,6 +68,7 @@ impl App {
         };
         state.set_view_group_title(ss(group_title));
         state.set_view_playlist_id(ss(playlist_id));
+        state.set_view_scroll_y(0.0);
         let (sort, desc) = if matches!(view, "Album" | "Artist" | "Genre" | "Folder") {
             detail_sort_for_column(match view {
                 "Album" => "album",
@@ -97,10 +99,13 @@ impl App {
             return;
         }
         self.history_pos -= 1;
-        self.query_generation = self.query_generation.wrapping_add(1);
-        self.query_dispatcher.cancel_below(self.query_generation);
+        self.search_debounce = None;
+        self.clear_track_rows();
         crate::native_io::bump_artwork_generation();
         let ctx = self.history[self.history_pos].clone();
+        if self.ui.global::<State>().get_view() == "Lyrics" && ctx.view != "Lyrics" {
+            self.clear_lyrics_session_overrides();
+        }
         {
             let state = self.ui.global::<State>();
             ctx.restore(&state);
@@ -120,10 +125,13 @@ impl App {
             return;
         }
         self.history_pos += 1;
-        self.query_generation = self.query_generation.wrapping_add(1);
-        self.query_dispatcher.cancel_below(self.query_generation);
+        self.search_debounce = None;
+        self.clear_track_rows();
         crate::native_io::bump_artwork_generation();
         let ctx = self.history[self.history_pos].clone();
+        if self.ui.global::<State>().get_view() == "Lyrics" && ctx.view != "Lyrics" {
+            self.clear_lyrics_session_overrides();
+        }
         {
             let state = self.ui.global::<State>();
             ctx.restore(&state);

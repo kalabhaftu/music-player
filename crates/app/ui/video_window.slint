@@ -36,11 +36,13 @@ export component VideoWindow inherits Window {
 
     title: root.video-title;
     icon: @image-url("../assets/MusicPlayer-dark.png");
-    preferred-width: 960px;
-    preferred-height: 620px;
+    preferred-width: 800px;
+    preferred-height: 500px;
     min-width: 560px;
     min-height: 380px;
-    full-screen: root.is-fullscreen;
+    // The native window is embedded inside AppWindow; video fullscreen is
+    // controlled by the main player window, not by a second top-level window.
+    full-screen: false;
     background: #000000;
 
     changed width => { root.surface-resized(round(self.width / 1px), round(max(0px, self.height - root.transport-height) / 1px)); }

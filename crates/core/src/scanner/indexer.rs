@@ -2,7 +2,9 @@
 //! roots, reads tags in bounded batches, tracks seen paths for pruning, and
 //! refreshes previously indexed files.
 
-use super::scan::{is_within_root, normalize_path, scan_paths, ScanCallbacks, ScanExcludedPathKind};
+use super::scan::{
+    is_within_root, normalize_path, scan_paths, ScanCallbacks, ScanExcludedPathKind,
+};
 use super::session::LibraryScanSession;
 use super::walker::ScannerControl;
 use crate::db::tracks::TrackQuery;
@@ -64,7 +66,13 @@ impl MemoryScanSession {
         }
     }
 
-    fn is_unchanged(&self, _path: &Path, _len: u64, _modified: DateTime<Utc>, _cache: &Path) -> bool {
+    fn is_unchanged(
+        &self,
+        _path: &Path,
+        _len: u64,
+        _modified: DateTime<Utc>,
+        _cache: &Path,
+    ) -> bool {
         // The memory store has no cached prior state; re-read everything.
         false
     }
@@ -78,7 +86,8 @@ impl MemoryScanSession {
     }
 
     fn mark_path_incomplete(&mut self, path: &Path) {
-        self.incomplete.push(normalize_path(path).to_string_lossy().to_string());
+        self.incomplete
+            .push(normalize_path(path).to_string_lossy().to_string());
     }
 
     fn mark_excluded_path(&mut self, path: &Path, kind: ScanExcludedPathKind) {
@@ -102,10 +111,13 @@ impl MemoryScanSession {
             let prefix = root.to_string_lossy().to_lowercase();
             for path in self.initial_paths.iter() {
                 let lower = path.to_lowercase();
-                let is_under = lower.starts_with(&prefix) || lower == prefix.trim_end_matches(['\\', '/']);
+                let is_under =
+                    lower.starts_with(&prefix) || lower == prefix.trim_end_matches(['\\', '/']);
                 if !is_under
                     || self.seen.contains(&lower)
-                    || protected.iter().any(|p| lower.starts_with(&p.to_lowercase()))
+                    || protected
+                        .iter()
+                        .any(|p| lower.starts_with(&p.to_lowercase()))
                 {
                     continue;
                 }
@@ -128,7 +140,13 @@ enum SessionMode {
 }
 
 impl SessionMode {
-    fn is_unchanged(&mut self, path: &Path, len: u64, modified: DateTime<Utc>, cache: &Path) -> bool {
+    fn is_unchanged(
+        &mut self,
+        path: &Path,
+        len: u64,
+        modified: DateTime<Utc>,
+        cache: &Path,
+    ) -> bool {
         match self {
             SessionMode::Database(db) => db.is_unchanged(path, len, modified, cache),
             SessionMode::Memory(mem) => mem.is_unchanged(path, len, modified, cache),
@@ -290,12 +308,42 @@ impl<'a> LibraryIndexer<'a> {
         {
             let run_for_files = run.clone();
             let file_sender_clone = file_sender.clone();
+            let allowed_cue_sources = supported_extensions.cloned();
+            let cue_ignored = ignored_directories.to_vec();
             let mut on_audio_file = move |path: &Path| {
                 let mut run = run_for_files.borrow_mut();
                 if run.control.is_cancelled() {
                     return;
                 }
                 run.result.files_found += 1;
+                if crate::cue::is_sheet(path) {
+                    let tracks = crate::cue::catalog_tracks(path, &run.artwork_cache, |source| {
+                        if !crate::scanner::is_supported_audio(source)
+                            || cue_ignored
+                                .iter()
+                                .any(|ignored| is_within_root(&source.to_string_lossy(), ignored))
+                        {
+                            return false;
+                        }
+                        allowed_cue_sources.as_ref().is_none_or(|allowed| {
+                            let ext = source
+                                .extension()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_ascii_lowercase();
+                            allowed.contains(&ext) || allowed.contains(&format!(".{ext}"))
+                        })
+                    });
+                    if let Ok(tracks) = tracks {
+                        for track in tracks {
+                            run.session.borrow_mut().mark_seen(Path::new(&track.path));
+                            run.pending.push(track);
+                        }
+                    } else {
+                        run.result.skipped += 1;
+                    }
+                    return;
+                }
                 match std::fs::metadata(path) {
                     Err(_) => {
                         run.session.borrow_mut().mark_seen(path);
@@ -307,10 +355,12 @@ impl<'a> LibraryIndexer<'a> {
                             .map(DateTime::from)
                             .unwrap_or_else(|_| Utc::now());
                         let cache = run.artwork_cache.clone();
-                        let unchanged =
-                            run.session
-                                .borrow_mut()
-                                .is_unchanged(path, info.len(), modified, &cache);
+                        let unchanged = run.session.borrow_mut().is_unchanged(
+                            path,
+                            info.len(),
+                            modified,
+                            &cache,
+                        );
                         if !run.force_refresh && unchanged {
                             run.session.borrow_mut().mark_seen(path);
                             return;
@@ -330,7 +380,9 @@ impl<'a> LibraryIndexer<'a> {
                 let mut run = run_for_dirs.borrow_mut();
                 // Make a small newly discovered library usable immediately, then
                 // bound tail writes to once per second.
-                if run.result.indexed == 0 || run.since_flush.elapsed() >= std::time::Duration::from_secs(1) {
+                if run.result.indexed == 0
+                    || run.since_flush.elapsed() >= std::time::Duration::from_secs(1)
+                {
                     run.flush();
                 }
             };
@@ -355,7 +407,9 @@ impl<'a> LibraryIndexer<'a> {
             let mut path_incomplete = move |path: &Path| {
                 let mut run = run_for_incomplete.borrow_mut();
                 run.session.borrow_mut().mark_path_incomplete(path);
-                run.result.incomplete_paths.push(path.to_string_lossy().to_string());
+                run.result
+                    .incomplete_paths
+                    .push(path.to_string_lossy().to_string());
             };
 
             let run_for_excluded = run.clone();
@@ -429,7 +483,8 @@ impl<'a> LibraryIndexer<'a> {
         {
             let mut run = run.borrow_mut();
             if run.result.indexed > 0 || removed > 0 || force_refresh {
-                let _ = crate::metadata::prune_unreferenced_artwork(&self.artwork_cache, self.store);
+                let _ =
+                    crate::metadata::prune_unreferenced_artwork(&self.artwork_cache, self.store);
             }
             let mut result = std::mem::take(&mut run.result);
             result.unavailable_roots.dedup();
@@ -472,10 +527,16 @@ impl<'a> LibraryIndexer<'a> {
                         return changed;
                     }
                     wait_if_paused(&control);
-                    if ignored_directories.iter().any(|ign| is_within_root(&track.path, ign)) {
+                    if ignored_directories
+                        .iter()
+                        .any(|ign| is_within_root(&track.path, ign))
+                    {
                         continue;
                     }
-                    if scan_roots.iter().any(|root| is_within_root(&track.path, root)) {
+                    if scan_roots
+                        .iter()
+                        .any(|root| is_within_root(&track.path, root))
+                    {
                         continue;
                     }
                     if !Path::new(&track.path).exists() {
@@ -518,10 +579,16 @@ impl<'a> LibraryIndexer<'a> {
                             }
                             wait_if_paused(&control);
                             let p = Path::new(&track_path);
-                            if !scan_roots.iter().any(|root| is_within_root(&track_path, root)) {
+                            if !scan_roots
+                                .iter()
+                                .any(|root| is_within_root(&track_path, root))
+                            {
                                 continue;
                             }
-                            if ignored_directories.iter().any(|ign| is_within_root(&track_path, ign)) {
+                            if ignored_directories
+                                .iter()
+                                .any(|ign| is_within_root(&track_path, ign))
+                            {
                                 continue;
                             }
                             if !p.exists() {
@@ -564,7 +631,12 @@ impl<'a> LibraryIndexer<'a> {
             .and_then(|m| m.modified().ok())
             .map(DateTime::from)
             .unwrap_or_else(Utc::now);
-        build_track(Path::new(&track.path), track.file_size, modified, &self.artwork_cache)
+        build_track(
+            Path::new(&track.path),
+            track.file_size,
+            modified,
+            &self.artwork_cache,
+        )
     }
 }
 
@@ -576,7 +648,12 @@ fn wait_if_paused(control: &ScannerControl) {
 
 /// Reads tags for one file into a Track row (TrackReader.Read port with the
 /// filename fallbacks used by the indexer).
-fn build_track(path: &Path, file_size: u64, modified_utc: DateTime<Utc>, artwork_cache: &Path) -> Track {
+fn build_track(
+    path: &Path,
+    file_size: u64,
+    modified_utc: DateTime<Utc>,
+    artwork_cache: &Path,
+) -> Track {
     let full_path = path.to_string_lossy().to_string();
     let file_stem = path
         .file_stem()

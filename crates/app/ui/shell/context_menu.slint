@@ -4,6 +4,7 @@ import { Palette } from "../widgets.slint";
 
 component ContextMenuItemRow inherits Rectangle {
     in property <string> label;
+    in property <image> icon;
     in property <bool> enabled: true;
     in property <bool> danger: false;
     in property <bool> separator: false;
@@ -26,12 +27,20 @@ component ContextMenuItemRow inherits Rectangle {
         y: 3px;
         background: Palette.border;
     }
+    if !root.separator : Image {
+        source: root.icon;
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        colorize: root.enabled ? Palette.icon-muted : Palette.disabled;
+    }
     if !root.separator : Text {
         text: root.label;
         color: root.danger ? #ff5b74 : (root.enabled ? Palette.text-strong : Palette.disabled);
         font-size: 11px;
-        x: 12px;
-        width: parent.width - 24px;
+        x: 38px;
+        width: parent.width - 50px;
         height: parent.height;
         vertical-alignment: center;
         overflow: elide;
@@ -41,6 +50,13 @@ component ContextMenuItemRow inherits Rectangle {
 // ---- Context menu ----------------------------------------------------------------
 export component ContextMenuOverlay inherits Rectangle {
     background: #00000000;
+    property <bool> entrance-complete: State.motion-style == "Off";
+
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
 
     // Dismiss on outside click; Escape closes first.
     TouchArea {
@@ -61,9 +77,12 @@ export component ContextMenuOverlay inherits Rectangle {
 
     Rectangle {
         x: root.anchor-x;
-        y: root.anchor-y;
+        y: root.anchor-y + (root.entrance-complete ? 0px : 5px);
         width: root.menu-width;
         height: root.menu-height;
+        opacity: root.entrance-complete ? 1.0 : 0.0;
+        animate y { duration: Palette.motion-fast; easing: ease-out; }
+        animate opacity { duration: Palette.motion-fast; easing: ease-out; }
         border-radius: 8px;
         background: Palette.panel-3;
         border-width: 1px;
@@ -87,6 +106,21 @@ export component ContextMenuOverlay inherits Rectangle {
                 spacing: 0px;
                 for item[index] in State.context-items : ContextMenuItemRow {
                     label: item.label;
+                    icon: index == 0 ? @image-url("../../assets/icons/play.svg")
+                        : index == 1 ? @image-url("../../assets/icons/skip-forward.svg")
+                        : index == 2 ? @image-url("../../assets/icons/queue.svg")
+                        : (index == 3 || index == 4) ? @image-url("../../assets/icons/list.svg")
+                        : index == 5 ? @image-url("../../assets/icons/heart.svg")
+                        : index == 6 ? @image-url("../../assets/icons/spark.svg")
+                        : (index == 8 || index == 10) ? @image-url("../../assets/icons/lyrics.svg")
+                        : index == 9 ? @image-url("../../assets/icons/search.svg")
+                        : index == 11 ? @image-url("../../assets/icons/tag.svg")
+                        : index == 12 ? @image-url("../../assets/icons/refresh.svg")
+                        : index == 14 ? @image-url("../../assets/icons/folder.svg")
+                        : index == 15 ? @image-url("../../assets/icons/download.svg")
+                        : index >= 17 && index <= 20 ? @image-url("../../assets/icons/sync.svg")
+                        : index == 21 ? @image-url("../../assets/icons/settings.svg")
+                        : @image-url("../../assets/icons/music.svg");
                     enabled: item.enabled;
                     danger: item.danger;
                     separator: item.separator;

@@ -1,4 +1,5 @@
 pub mod adapter;
+pub mod adaptive_theme;
 pub mod artwork;
 pub mod composite;
 pub mod dff;
@@ -10,15 +11,19 @@ pub mod tag_reader;
 use std::path::PathBuf;
 
 pub use adapter::MetadataAdapter;
-pub use composite::HybridMetadataEngine;
-pub use lofty_adapter::LoftyAdapter;
+pub use adaptive_theme::{
+    contrast_ratio, extract_adaptive_theme, relative_luminance, AdaptiveTheme, Cluster, Rgb,
+    ThemeConfig,
+};
 pub use artwork::{
     artwork_cache_dir, hash_artwork, prune_unreferenced_artwork, resolve_cached_artwork,
     save_artwork_to_cache, save_artwork_to_cache_in, ArtworkOperationGuard,
     ARTWORK_OPERATIONS_IN_FLIGHT,
 };
+pub use composite::HybridMetadataEngine;
 pub use dff::{dff_id3_payload, read_dff_duration_ms};
-pub use palette::{extract_palette, ArtworkPalette, RgbColor};
+pub use lofty_adapter::LoftyAdapter;
+pub use palette::{extract_palette, extract_palette_v2, ArtworkPalette, RgbColor};
 pub use tag_editor::{
     backup_directory_stats, clean_stale_temp_files, clear_backup_directory,
     prune_backup_directory_to_bytes, TagEditor,
@@ -42,3 +47,7 @@ pub fn tag_backups_dir() -> PathBuf {
     std::fs::create_dir_all(&dir).ok();
     dir
 }
+
+pub use lofty_adapter::{read_release_category, release_category};
+
+pub(crate) use lofty_adapter::read_track_isrc;

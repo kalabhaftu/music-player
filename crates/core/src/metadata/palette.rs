@@ -1,3 +1,4 @@
+use super::adaptive_theme::{extract_adaptive_theme, shift_surface_lightness, Rgb, ThemeConfig};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -6,6 +7,16 @@ pub struct RgbColor {
     pub r: u8,
     pub g: u8,
     pub b: u8,
+}
+
+impl From<Rgb> for RgbColor {
+    fn from(c: Rgb) -> Self {
+        Self {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+        }
+    }
 }
 
 impl RgbColor {
@@ -43,6 +54,10 @@ pub struct ArtworkPalette {
     pub hover: RgbColor,
     pub control: RgbColor,
     pub accent: RgbColor,
+    pub text_primary: RgbColor,
+    pub text_secondary: RgbColor,
+    pub text_muted: RgbColor,
+    pub is_light: bool,
 }
 
 impl ArtworkPalette {
@@ -56,6 +71,10 @@ impl ArtworkPalette {
             hover: RgbColor { r: 33, g: 36, b: 33 },
             control: RgbColor { r: 36, g: 39, b: 36 },
             accent: RgbColor { r: 183, g: 255, b: 45 },
+            text_primary: RgbColor { r: 0xF7, g: 0xF6, b: 0xF2 },
+            text_secondary: RgbColor { r: 0xE0, g: 0xDF, b: 0xD8 },
+            text_muted: RgbColor { r: 0xAA, g: 0xA9, b: 0xA2 },
+            is_light: false,
         }
     }
 }
@@ -176,5 +195,55 @@ pub fn extract_palette(image_path: &Path) -> ArtworkPalette {
         hover,
         control,
         accent,
+        text_primary: RgbColor { r: 0xF7, g: 0xF6, b: 0xF2 },
+        text_secondary: RgbColor { r: 0xE0, g: 0xDF, b: 0xD8 },
+        text_muted: RgbColor { r: 0xAA, g: 0xA9, b: 0xA2 },
+        is_light: false,
+    }
+}
+
+/// Extracts an adaptive v2 palette from `image_path` matching the HTML adaptive
+/// sampler (64x64 center-cropped downsample, CIE Lab K-Means++, light/dark
+/// surface normalization, and WCAG contrast-solved primary/secondary/muted tokens).
+pub fn extract_palette_v2(image_path: &Path) -> ArtworkPalette {
+    let img = match image::open(image_path) {
+        Ok(i) => i.to_rgba8(),
+        Err(_) => return ArtworkPalette::default_dark(),
+    };
+    let (w, h) = img.dimensions();
+    let theme = extract_adaptive_theme(img.as_raw(), w, h, &ThemeConfig::default());
+    let bg = theme.background;
+
+    let (sidebar, panel, raised, hover, control) = if theme.is_light {
+        (
+            shift_surface_lightness(bg, -0.045),
+            shift_surface_lightness(bg, 0.045),
+            shift_surface_lightness(bg, -0.06),
+            shift_surface_lightness(bg, -0.105),
+            shift_surface_lightness(bg, -0.08),
+        )
+    } else {
+        (
+            shift_surface_lightness(bg, -0.03),
+            shift_surface_lightness(bg, 0.035),
+            shift_surface_lightness(bg, 0.06),
+            shift_surface_lightness(bg, 0.10),
+            shift_surface_lightness(bg, 0.085),
+        )
+    };
+
+    ArtworkPalette {
+        background: bg.into(),
+        sidebar: sidebar.into(),
+        main: bg.into(),
+        panel: panel.into(),
+        raised: raised.into(),
+        hover: hover.into(),
+        control: control.into(),
+        accent: theme.primary.into(),
+        text_primary: theme.primary.into(),
+        text_secondary: theme.secondary.into(),
+        text_muted: theme.muted.into(),
+        is_light: theme.is_light,
     }
 }

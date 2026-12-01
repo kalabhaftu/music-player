@@ -37,11 +37,16 @@ impl App {
     pub(crate) fn extension_set(&self) -> HashSet<String> {
         let mut set: HashSet<String> = music_player_core::AUDIO_EXTENSIONS
             .iter()
-            .map(|e| e.to_string())
+            .map(|e| format!(".{e}"))
             .collect();
         let kinds = self.settings.extension_types();
         for (ext, enabled) in self.settings.extension_enabled() {
             let lower = ext.to_lowercase();
+            let lower = if lower.starts_with('.') {
+                lower
+            } else {
+                format!(".{lower}")
+            };
             if enabled {
                 set.insert(lower);
             } else {
@@ -107,8 +112,7 @@ impl App {
             std::thread::Builder::new()
                 .name("startup-reconcile".to_string())
                 .spawn(move || {
-                    let reconciliation =
-                        availability.reconcile_indexed_tracks(&[], &[], None);
+                    let reconciliation = availability.reconcile_indexed_tracks(&[], &[], None);
                     let _ = availability.clear_unavailable_tracks_that_exist();
                     if reconciliation.unavailable_count > 0 || reconciliation.recovered_count > 0 {
                         LocalAppLog::shared().info(
@@ -133,6 +137,13 @@ impl App {
     }
 
     pub(crate) fn start_scan(&mut self, roots: &[String], force: bool) {
+        if self.library_restore_in_progress {
+            self.show_notice(
+                "Wait for the library restore to finish before starting a scan.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
         let paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
         let ignored: Vec<PathBuf> = self
             .settings
@@ -146,6 +157,16 @@ impl App {
             .scan
             .start(&paths, &ignored, force, Some(&extensions), Some(tx));
         if started {
+            LocalAppLog::shared().info(
+                "library-scan",
+                &format!(
+                    "Started {} scan for {} root(s), {} ignored folder(s), and {} enabled extension(s).",
+                    if force { "forced" } else { "incremental" },
+                    paths.len(),
+                    ignored.len(),
+                    extensions.len()
+                ),
+            );
             self.scan_progress_rx = Some(rx);
             self.settings.set_raw(
                 music_player_core::settings::keys::LIBRARY_LAST_SCAN_UTC,
@@ -153,6 +174,10 @@ impl App {
             );
             self.ui.global::<State>().set_scan_outcome(ss(""));
         } else {
+            LocalAppLog::shared().info(
+                "library-scan",
+                "Ignored scan request because a scan is already running.",
+            );
             self.show_notice("Scan is already running.", NoticeSeverity::Informational);
         }
         self.publish_scan();
@@ -172,16 +197,40 @@ impl App {
         for item in &progress {
             self.apply_scan_progress(item);
         }
-        if let Some(result) = self.scan.poll_result() {
+        let scan_finished = if let Some(result) = self.scan.poll_result() {
             self.scan_progress_rx = None;
             match result {
                 Ok(index) => self.finish_scan(&index),
                 Err(message) => {
+                    LocalAppLog::shared().error(
+                        "library-scan",
+                        "Library scan failed.",
+                        Some(&message),
+                    );
                     self.ui
                         .global::<State>()
                         .set_scan_outcome(ss(format!("Scan failed: {}", message)));
                     self.show_notice(message, NoticeSeverity::Error);
                 }
+            }
+            true
+        } else {
+            false
+        };
+        if scan_finished && self.pending_extension_rescan {
+            self.pending_extension_rescan = false;
+            let roots = self.settings.library_roots();
+            if roots.is_empty() {
+                LocalAppLog::shared().warning(
+                    "library-scan",
+                    "Skipped the queued extension rescan because no library roots remain configured.",
+                );
+            } else {
+                LocalAppLog::shared().info(
+                    "library-scan",
+                    "Starting a follow-up scan to apply media extensions enabled during the previous scan.",
+                );
+                self.start_scan(&roots, false);
             }
         }
         self.publish_scan();
@@ -197,6 +246,18 @@ impl App {
     }
 
     pub(crate) fn finish_scan(&mut self, index: &IndexResult) {
+        LocalAppLog::shared().info(
+            "library-scan",
+            &format!(
+                "Scan completed: {} file(s) found, {} indexed, {} skipped, {} removed, {} unavailable root(s), {} incomplete path(s).",
+                index.files_found,
+                index.indexed,
+                index.skipped,
+                index.removed,
+                index.unavailable_roots.len(),
+                index.incomplete_paths.len()
+            ),
+        );
         let message = if index.removed > 0 {
             format!(
                 "Library scan complete: {} added, {} removed",
@@ -214,10 +275,39 @@ impl App {
         if index.indexed > 0 || index.removed > 0 {
             self.track_cache.clear();
             self.invalidate_view_caches();
+            if index.removed > 0 {
+                self.prune_removed_media_caches();
+            }
             self.load_roots();
             self.refresh_playlists();
             self.refresh_view();
+            self.publish_about();
+        } else {
+            // Extension changes can make already-indexed media visible without
+            // changing its metadata. Requery the smart cards and the active
+            // media/lyrics list after every completed scan so the UI does not
+            // need a restart to pick up the new filter state.
+            self.refresh_playlists();
+            if matches!(
+                self.ui.global::<State>().get_view().as_str(),
+                "Videos" | "Playlists" | "With Lyrics"
+            ) {
+                self.refresh_view();
+            }
         }
+        if index.indexed > 0 && self.artwork_repair_rx.is_none() {
+            self.clear_stale_artwork();
+        }
+    }
+
+    pub(crate) fn prune_removed_media_caches(&mut self) {
+        let _ = music_player_core::metadata::prune_unreferenced_artwork(
+            &artwork_cache_dir(),
+            &self.store,
+        );
+        self.track_cache.clear();
+        self.lyrics_cache.clear();
+        native_io::clear_memory_artwork_caches();
     }
 
     pub(crate) fn on_paths_removed(&mut self, paths: &[PathBuf]) {
@@ -225,12 +315,34 @@ impl App {
             .iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect();
-        let _ = self.store.purge_deleted_tracks(&strings);
-        self.invalidate_view_caches();
-        self.coordinator.queue_mut().remove_paths(&strings);
-        self.save_session();
-        self.publish_queue(true);
-        self.refresh_view();
+        let availability = self.availability.clone();
+        std::thread::spawn(
+            move || match availability.reconcile_removed_paths(&strings) {
+                Ok(removed) if !removed.is_empty() => {
+                    LocalAppLog::shared().info(
+                        "library-watch",
+                        &format!("Removed {} confirmed missing library paths.", removed.len()),
+                    );
+                    let _ = slint::invoke_from_event_loop(move || {
+                        crate::with_app(|app| {
+                            app.track_cache.clear();
+                            app.invalidate_view_caches();
+                            app.coordinator.queue_mut().remove_paths(&removed);
+                            app.save_session();
+                            app.publish_queue(true);
+                            app.refresh_playlists();
+                            app.refresh_view();
+                            app.publish_about();
+                        });
+                    });
+                }
+                Ok(_) => {}
+                Err(error) => LocalAppLog::shared().warning(
+                    "library-watch",
+                    &format!("Could not reconcile removed library files ({error})."),
+                ),
+            },
+        );
     }
 
     pub(crate) fn on_paths_rescan(&mut self, paths: &[PathBuf], _full: bool) {

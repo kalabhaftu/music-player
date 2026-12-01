@@ -1,6 +1,6 @@
 [package]
 name = "music-player-app"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 
 [dependencies]
@@ -11,6 +11,7 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 directories = "=6.0.0"
 chrono = { version = "=0.4.45", features = ["serde"] }
 serde_json = "=1.0.154"
+serde = { version = "=1.0.229", features = ["derive"] }
 crossbeam-channel = "=0.5.17"
 windows = { version = "0.62.2", features = [
     "Foundation",

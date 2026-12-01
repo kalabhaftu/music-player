@@ -8,41 +8,43 @@ use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::ptr;
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, SetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
-    ERROR_ALREADY_EXISTS,
+    CloseHandle, GetLastError, SetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT,
+    WPARAM,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryA};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, HHOOK, HICON, HWND_MESSAGE,
-    IDI_APPLICATION, LoadIconW, LoadImageW, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, SM_CXSMICON, SM_CYSMICON,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SendMessageTimeoutW,
-    SetForegroundWindow, SetTimer, SetWindowsHookExW, TrackPopupMenu, TranslateMessage,
-    UnhookWindowsHookEx, HC_ACTION, HWND_BROADCAST,
-    MF_SEPARATOR, MF_STRING, SMTO_ABORTIFHUNG, TPM_LEFTALIGN, TPM_RETURNCMD,
-    WH_KEYBOARD_LL, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_CREATE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER,
-    WNDCLASSEXW,
+    AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, LoadIconW,
+    LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowsHookExW, TrackPopupMenu,
+    TranslateMessage, UnhookWindowsHookEx, HC_ACTION, HHOOK, HICON, HWND_BROADCAST, HWND_MESSAGE,
+    IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, MF_SEPARATOR, MF_STRING,
+    SMTO_ABORTIFHUNG, SM_CXSMICON, SM_CYSMICON, TPM_LEFTALIGN, TPM_RETURNCMD, WH_KEYBOARD_LL,
+    WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaCommand {
     Open,
+    UpdateAvailable,
     Previous,
     Play,
     Pause,
     PlayPause,
     Next,
+    Favorite,
+    CycleRepeat,
     Quit,
 }
 
@@ -51,6 +53,12 @@ pub struct TrayStatus {
     pub title: String,
     pub artist: String,
     pub playing: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TrayNotification {
+    pub title: String,
+    pub message: String,
 }
 
 const VK_MEDIA_NEXT_TRACK: u32 = 0xB0;
@@ -77,6 +85,7 @@ struct TrayState {
     icon: HICON,
     commands: Option<Sender<MediaCommand>>,
     status_rx: Option<Receiver<TrayStatus>>,
+    notification_rx: Option<Receiver<TrayNotification>>,
     status: TrayStatus,
     show_message: u32,
     taskbar_created_msg: u32,
@@ -123,7 +132,11 @@ pub fn write_activation_handoff(args: &[String]) {
         return;
     }
     let base = directories::BaseDirs::new()
-        .map(|dirs| dirs.data_local_dir().join("MusicPlayer").join("Activations"))
+        .map(|dirs| {
+            dirs.data_local_dir()
+                .join("MusicPlayer")
+                .join("Activations")
+        })
         .unwrap_or_else(|| std::path::PathBuf::from("activations"));
     let _ = std::fs::create_dir_all(&base);
     let id = format!(
@@ -157,7 +170,11 @@ pub fn write_activation_handoff(args: &[String]) {
 
 pub fn poll_activations() -> Vec<ActivationPayload> {
     let base = directories::BaseDirs::new()
-        .map(|dirs| dirs.data_local_dir().join("MusicPlayer").join("Activations"))
+        .map(|dirs| {
+            dirs.data_local_dir()
+                .join("MusicPlayer")
+                .join("Activations")
+        })
         .unwrap_or_else(|| std::path::PathBuf::from("activations"));
     if !base.is_dir() {
         return Vec::new();
@@ -169,7 +186,11 @@ pub fn poll_activations() -> Vec<ActivationPayload> {
             if path.extension().and_then(|e| e.to_str()) == Some("json") {
                 if let Ok(content) = std::fs::read_to_string(&path) {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                        let verb = val.get("verb").and_then(|v| v.as_str()).unwrap_or("play").to_string();
+                        let verb = val
+                            .get("verb")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("play")
+                            .to_string();
                         let mut paths = Vec::new();
                         if let Some(arr) = val.get("paths").and_then(|p| p.as_array()) {
                             for item in arr {
@@ -190,12 +211,17 @@ pub fn poll_activations() -> Vec<ActivationPayload> {
     collected
 }
 
+static SINGLE_INSTANCE_MUTEX: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
+
 /// Returns `false` when another instance owns the named mutex. In that case a
 /// "show window" broadcast is sent so the running instance is restored, and any
 /// command-line files are handed off via `%LOCALAPPDATA%\MusicPlayer\Activations`.
 pub fn acquire_single_instance(args: &[String]) -> bool {
     unsafe {
-        let name: Vec<u16> = "Local\\MusicPlayer.SingleInstance\0".encode_utf16().collect();
+        let name: Vec<u16> = "Local\\MusicPlayer.SingleInstance\0"
+            .encode_utf16()
+            .collect();
         SetLastError(0);
         let mutex = CreateMutexW(ptr::null(), 1, name.as_ptr());
         if mutex.is_null() {
@@ -223,8 +249,19 @@ pub fn acquire_single_instance(args: &[String]) -> bool {
             CloseHandle(mutex);
             return false;
         }
-        // The mutex and its handle deliberately live for the process lifetime.
+        SINGLE_INSTANCE_MUTEX.store(mutex as isize, std::sync::atomic::Ordering::SeqCst);
         true
+    }
+}
+
+/// Releases the single-instance mutex so a freshly spawned restart process can
+/// acquire ownership immediately before the current process exits.
+pub fn release_single_instance() {
+    let raw = SINGLE_INSTANCE_MUTEX.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if raw != 0 {
+        unsafe {
+            CloseHandle(raw as windows_sys::Win32::Foundation::HANDLE);
+        }
     }
 }
 
@@ -232,7 +269,11 @@ pub struct OsIntegration {
     commands: Receiver<MediaCommand>,
     command_tx: Sender<MediaCommand>,
     status_tx: Sender<TrayStatus>,
+    notification_tx: Sender<TrayNotification>,
     tray_hwnd: std::sync::Arc<AtomicIsize>,
+    shutting_down: std::sync::Arc<AtomicBool>,
+    close_posted: std::sync::Arc<AtomicBool>,
+    tray_icon_ready: std::sync::Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -243,22 +284,42 @@ impl OsIntegration {
         }
         let (command_tx, commands) = mpsc::channel();
         let (status_tx, status_rx) = mpsc::channel();
+        let (notification_tx, notification_rx) = mpsc::channel();
         let show_name: Vec<u16> = "MusicPlayer.ShowMainWindow\0".encode_utf16().collect();
         let show_message = unsafe { RegisterWindowMessageW(show_name.as_ptr()) };
         let tray_hwnd = std::sync::Arc::new(AtomicIsize::new(0));
         let thread_hwnd = tray_hwnd.clone();
+        let shutting_down = std::sync::Arc::new(AtomicBool::new(false));
+        let close_posted = std::sync::Arc::new(AtomicBool::new(false));
+        let tray_icon_ready = std::sync::Arc::new(AtomicBool::new(false));
+        let thread_shutting_down = shutting_down.clone();
+        let thread_close_posted = close_posted.clone();
+        let thread_tray_icon_ready = tray_icon_ready.clone();
         let thread_commands = command_tx.clone();
         let thread = std::thread::Builder::new()
             .name("music-player-tray".into())
             .spawn(move || unsafe {
-                run_tray_thread(thread_commands, status_rx, show_message, thread_hwnd);
+                run_tray_thread(
+                    thread_commands,
+                    status_rx,
+                    notification_rx,
+                    show_message,
+                    thread_hwnd,
+                    thread_shutting_down,
+                    thread_close_posted,
+                    thread_tray_icon_ready,
+                );
             })
             .ok()?;
         Some(Self {
             commands,
             command_tx,
             status_tx,
+            notification_tx,
             tray_hwnd,
+            shutting_down,
+            close_posted,
+            tray_icon_ready,
             thread: Some(thread),
         })
     }
@@ -285,12 +346,20 @@ impl OsIntegration {
     pub fn set_status(&self, status: TrayStatus) {
         let _ = self.status_tx.send(status);
     }
+
+    /// Queue a native notification through the system tray's Shell_NotifyIcon
+    /// notification channel. The tray thread owns the icon and pumps requests.
+    pub fn notify(&self, notification: TrayNotification) -> bool {
+        self.tray_icon_ready.load(Ordering::SeqCst)
+            && self.notification_tx.send(notification).is_ok()
+    }
 }
 
 impl Drop for OsIntegration {
     fn drop(&mut self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         let hwnd = self.tray_hwnd.load(Ordering::SeqCst);
-        if hwnd != 0 {
+        if hwnd != 0 && !self.close_posted.swap(true, Ordering::SeqCst) {
             unsafe {
                 PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0);
             }
@@ -304,8 +373,12 @@ impl Drop for OsIntegration {
 unsafe fn run_tray_thread(
     commands: Sender<MediaCommand>,
     status_rx: Receiver<TrayStatus>,
+    notification_rx: Receiver<TrayNotification>,
     show_message: u32,
     hwnd_slot: std::sync::Arc<AtomicIsize>,
+    shutting_down: std::sync::Arc<AtomicBool>,
+    close_posted: std::sync::Arc<AtomicBool>,
+    tray_icon_ready: std::sync::Arc<AtomicBool>,
 ) {
     let class_name: Vec<u16> = "MusicPlayerTrayClass\0".encode_utf16().collect();
     let window_name: Vec<u16> = "Music Player Tray\0".encode_utf16().collect();
@@ -345,6 +418,11 @@ unsafe fn run_tray_thread(
         return;
     }
     hwnd_slot.store(hwnd as isize, Ordering::SeqCst);
+    // Drop may have run before this thread published its HWND. In that case
+    // it could not post WM_CLOSE, so the startup thread completes shutdown.
+    if shutting_down.load(Ordering::SeqCst) && !close_posted.swap(true, Ordering::SeqCst) {
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
 
     let hinstance = GetModuleHandleW(std::ptr::null());
     let mut icon = LoadImageW(
@@ -359,7 +437,9 @@ unsafe fn run_tray_thread(
         icon = LoadIconW(hinstance, 1 as *const u16);
     }
     if icon.is_null() {
-        if let Ok(exe_dir) = std::env::current_exe().map(|p| p.parent().unwrap_or(std::path::Path::new("")).to_path_buf()) {
+        if let Ok(exe_dir) = std::env::current_exe()
+            .map(|p| p.parent().unwrap_or(std::path::Path::new("")).to_path_buf())
+        {
             let candidates = [
                 exe_dir.join("assets/MusicPlayer.ico"),
                 exe_dir.join("../../crates/app/assets/MusicPlayer.ico"),
@@ -397,12 +477,14 @@ unsafe fn run_tray_thread(
         state.icon = icon;
         state.commands = Some(commands);
         state.status_rx = Some(status_rx);
+        state.notification_rx = Some(notification_rx);
         state.show_message = show_message;
         state.taskbar_created_msg = taskbar_created_msg;
     });
 
     let data = notify_data(hwnd, icon, "Music Player");
     let added = Shell_NotifyIconW(NIM_ADD, &data);
+    tray_icon_ready.store(added != 0, Ordering::SeqCst);
     if added != 0 {
         SetTimer(hwnd, WM_TRAY_TIMER, 500, None);
     }
@@ -410,7 +492,8 @@ unsafe fn run_tray_thread(
     // Global media-key hook. The hook owner must pump messages on this thread.
     TRAY.with(|cell| {
         let mut state = cell.borrow_mut();
-        state.hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0);
+        state.hook =
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0);
     });
 
     let mut message = std::mem::zeroed::<windows_sys::Win32::UI::WindowsAndMessaging::MSG>();
@@ -422,6 +505,7 @@ unsafe fn run_tray_thread(
     if added != 0 {
         Shell_NotifyIconW(NIM_DELETE, &data);
     }
+    tray_icon_ready.store(false, Ordering::SeqCst);
     TRAY.with(|cell| {
         let mut state = cell.borrow_mut();
         if !state.hook.is_null() {
@@ -448,7 +532,35 @@ fn notify_data(hwnd: HWND, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
     data
 }
 
-unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+fn show_balloon_notification(title: &str, message: &str) -> bool {
+    TRAY.with(|cell| {
+        let state = cell.borrow();
+        if state.hwnd.is_null() || state.icon.is_null() {
+            return false;
+        }
+        let mut data = notify_data(state.hwnd, state.icon, "Music Player");
+        data.uFlags |= NIF_INFO;
+        data.dwInfoFlags = NIIF_INFO;
+        for (slot, ch) in data
+            .szInfoTitle
+            .iter_mut()
+            .zip(title.encode_utf16().take(63))
+        {
+            *slot = ch;
+        }
+        for (slot, ch) in data.szInfo.iter_mut().zip(message.encode_utf16().take(255)) {
+            *slot = ch;
+        }
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
+    })
+}
+
+unsafe extern "system" fn tray_wnd_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match message {
         WM_CREATE => 0,
         WM_DESTROY => {
@@ -456,19 +568,27 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM
             0
         }
         WM_TIMER if wparam == WM_TRAY_TIMER => {
-            let pending: Vec<TrayStatus> = TRAY.with(|cell| {
-                let mut state = cell.borrow_mut();
-                let mut items = Vec::new();
-                // The receiver is moved into the WM_TIMER handler via a channel
-                // stored on the thread state below.
-                if let Some(rx) = state.status_rx.take() {
-                    while let Ok(status) = rx.try_recv() {
-                        items.push(status);
+            let (pending, notifications): (Vec<TrayStatus>, Vec<TrayNotification>) =
+                TRAY.with(|cell| {
+                    let mut state = cell.borrow_mut();
+                    let mut items = Vec::new();
+                    // The receiver is moved into the WM_TIMER handler via a channel
+                    // stored on the thread state below.
+                    if let Some(rx) = state.status_rx.take() {
+                        while let Ok(status) = rx.try_recv() {
+                            items.push(status);
+                        }
+                        state.status_rx = Some(rx);
                     }
-                    state.status_rx = Some(rx);
-                }
-                items
-            });
+                    let mut notifications = Vec::new();
+                    if let Some(rx) = state.notification_rx.take() {
+                        while let Ok(notification) = rx.try_recv() {
+                            notifications.push(notification);
+                        }
+                        state.notification_rx = Some(rx);
+                    }
+                    (items, notifications)
+                });
             if let Some(status) = pending.last() {
                 TRAY.with(|cell| {
                     let mut state = cell.borrow_mut();
@@ -477,9 +597,16 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM
                     Shell_NotifyIconW(NIM_MODIFY, &data);
                 });
             }
+            for notification in notifications {
+                let _ = show_balloon_notification(&notification.title, &notification.message);
+            }
             0
         }
         WM_TRAY => match lparam as u32 {
+            NIN_BALLOONUSERCLICK => {
+                send(MediaCommand::UpdateAvailable);
+                0
+            }
             WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
                 send(MediaCommand::Open);
                 0
@@ -613,7 +740,11 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         menu,
         MF_STRING,
         TM_PLAY_PAUSE,
-        if playing { pause.as_ptr() } else { play.as_ptr() },
+        if playing {
+            pause.as_ptr()
+        } else {
+            play.as_ptr()
+        },
     );
     AppendMenuW(menu, MF_STRING, TM_NEXT, next.as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
@@ -645,7 +776,9 @@ unsafe fn show_tray_menu(hwnd: HWND) {
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
-        let key = (*(lparam as *const windows_sys::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT)).vkCode;
+        let key = (*(lparam
+            as *const windows_sys::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT))
+            .vkCode;
         let command = match key {
             VK_MEDIA_PLAY_PAUSE => Some(MediaCommand::PlayPause),
             VK_MEDIA_NEXT_TRACK => Some(MediaCommand::Next),

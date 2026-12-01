@@ -7,16 +7,20 @@ import { ScrollView, ListView } from "std-widgets.slint";
 
 component SmartPlaylistTile inherits Rectangle {
     in property <PlaylistCardItem> card;
+    property <bool> custom-rules: root.card.id != "Most Played" && root.card.id != "With Lyrics" && root.card.id != "Recently Played" && root.card.id != "Videos";
 
     vertical-stretch: 0;
     horizontal-stretch: 0;
     width: State.card-width;
     border-radius: 8px;
     background: area.has-hover ? Palette.hover : Palette.raised;
-    animate background { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
 
     area := TouchArea {
-        clicked => { Actions.set-view(root.card.id, "", "", ""); }
+        clicked => {
+            if (root.custom-rules) { Actions.set-view("Playlist", "", "", root.card.id); }
+            else { Actions.set-view(root.card.id, "", "", ""); }
+        }
     }
 
     VerticalLayout {
@@ -65,7 +69,7 @@ component SmartPlaylistTile inherits Rectangle {
                 border-radius: 19px;
                 background: State.accent;
                 opacity: area.has-hover ? 1.0 : 0.0;
-                animate opacity { duration: 150ms; }
+                animate opacity { duration: Palette.motion-fast; }
 
                 Image {
                     source: @image-url("../../assets/icons/play.svg");
@@ -82,7 +86,10 @@ component SmartPlaylistTile inherits Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     mouse-cursor: pointer;
-                    clicked => { Actions.play-view(root.card.id); }
+                    clicked => {
+                        if (root.custom-rules) { Actions.play-playlist(root.card.id); }
+                        else { Actions.play-view(root.card.id); }
+                    }
                 }
             }
         }
@@ -121,7 +128,7 @@ component PlaylistTile inherits Rectangle {
     width: State.card-width;
     border-radius: 8px;
     background: tile-area.has-hover ? Palette.hover : Palette.raised;
-    animate background { duration: 140ms; }
+    animate background { duration: Palette.motion-fast; }
 
     tile-area := TouchArea {
         clicked => {
@@ -187,7 +194,7 @@ component PlaylistTile inherits Rectangle {
                 border-radius: 19px;
                 background: State.accent;
                 opacity: tile-area.has-hover ? 1.0 : 0.0;
-                animate opacity { duration: 150ms; }
+                animate opacity { duration: Palette.motion-fast; }
 
                 Image {
                     source: @image-url("../../assets/icons/play.svg");
@@ -294,10 +301,14 @@ export component PlaylistsView inherits Rectangle {
 
         VerticalLayout {
                 spacing: 24px;
-                if State.smart-playlists.length > 0 : VerticalLayout {
+                VerticalLayout {
                     spacing: 13px;
-                    SectionTitle { text: "Smart playlists"; }
-                    GridLayout {
+                    HorizontalLayout {
+                        SectionTitle { text: "Smart playlists"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        ActionBtn { label: "New smart playlist"; clicked => { Actions.edit-smart-playlist(""); } }
+                    }
+                    if State.smart-playlists.length > 0 : GridLayout {
                         width: 100%;
                         spacing: Palette.card-gap(State.browse-width);
                         for card[index] in State.smart-playlists : SmartPlaylistTile {
@@ -377,8 +388,11 @@ export component PlaylistView inherits Rectangle {
                     clicked => { Actions.play-playlist-shuffle(State.view-playlist-id); }
                 }
                 ActionBtn {
-                    label: "Rename";
-                    clicked => { Actions.open-modal("rename-playlist"); }
+                    label: State.playlist-is-smart ? "Edit rules" : "Rename";
+                    clicked => {
+                        if (State.playlist-is-smart) { Actions.edit-smart-playlist(State.view-playlist-id); }
+                        else { Actions.open-modal("rename-playlist"); }
+                    }
                 }
                 ActionBtn {
                     label: "Export";
@@ -396,14 +410,14 @@ export component PlaylistView inherits Rectangle {
 
         if State.tracks.length == 0 && !State.page-loading : EmptyState {
             text: State.view-search == "" ? "This playlist is empty" : "No tracks match this search";
-            subtitle: State.view-search == "" ? "Add tracks from your library to get started." : "Try another title, artist, or album.";
+            subtitle: State.view-search != "" ? "Try another title, artist, or album." : State.playlist-is-smart ? "No tracks match these rules." : "Add tracks from your library to get started.";
         }
         if State.tracks.length > 0 || State.page-loading : TrackTable {
             scrollable: false;
             show-added: false;
             show-year: false;
             first-column: "TITLE";
-            show-remove: true;
+            show-remove: !State.playlist-is-smart;
             sort(column) => { Actions.sort-view(column); }
             empty-text: "";
         }

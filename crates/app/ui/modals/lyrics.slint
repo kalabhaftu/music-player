@@ -17,7 +17,9 @@ export component FindLyricsModal inherits Rectangle {
             spacing: 12px;
 
             // `.lyric-search-form`
-            VerticalLayout {
+            lyric-search-form := VerticalLayout {
+                height: self.preferred-height;
+                vertical-stretch: 0;
                 spacing: 10px;
                 HorizontalLayout {
                     spacing: 10px;
@@ -37,6 +39,33 @@ export component FindLyricsModal inherits Rectangle {
                     }
                 }
 
+                provider-section := VerticalLayout {
+                    height: provider-label.preferred-height + provider-select.height + provider-hint.preferred-height + 12px;
+                    vertical-stretch: 0;
+                    spacing: 6px;
+                    provider-label := Text {
+                        text: "Provider";
+                        color: Palette.text;
+                        font-size: 11px;
+                        font-weight: 650;
+                    }
+                    provider-select := CustomSelect {
+                        width: 100%;
+                        height: 32px;
+                        enabled: !State.lyrics-searching;
+                        max-popup-height: 290px;
+                        options: ["LRCLIB", "LRCLIB + lyrics.ovh", "Lokal providers", "BiniLyrics", "BetterLyrics", "BetterLyrics Portato", "LyricsPlus", "Unison", "KuGou", "Spicy Lyrics", "lyrics.ovh"];
+                        current-value: State.lyrics-search-provider;
+                        selected(value) => { Actions.select-lyrics-search-provider(value); }
+                    }
+                    provider-hint := Text {
+                        text: "Word highlighting needs per-word timestamps; standard synced LRC only follows lines.";
+                        color: Palette.muted-2;
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+                }
+
                 HorizontalLayout {
                     spacing: 12px;
                     alignment: start;
@@ -47,7 +76,7 @@ export component FindLyricsModal inherits Rectangle {
                         clicked => { Actions.find-lyrics(); }
                     }
                     if State.lyrics-searching : Text {
-                        text: "Querying LRCLIB catalog…";
+                        text: "Querying " + State.lyrics-search-provider + " catalog…";
                         color: Palette.muted;
                         font-size: 11px;
                         vertical-alignment: center;
@@ -77,7 +106,7 @@ export component FindLyricsModal inherits Rectangle {
                         padding-top: 32px;
                         padding-bottom: 32px;
                         Text {
-                            text: "Searching LRCLIB…";
+                            text: "Searching " + State.lyrics-search-provider + "…";
                             color: Palette.text;
                             font-size: 13px;
                             font-weight: 650;
@@ -119,8 +148,8 @@ export component FindLyricsModal inherits Rectangle {
                         border-width: 1px;
                         border-color: result-area.has-hover ? State.accent : Palette.border;
                         background: result-area.has-hover ? Palette.hover : Palette.raised;
-                        animate background { duration: 120ms; }
-                        animate border-color { duration: 120ms; }
+                        animate background { duration: Palette.motion-fast; }
+                        animate border-color { duration: Palette.motion-fast; }
 
                         result-area := TouchArea {
                             mouse-cursor: pointer;
@@ -164,14 +193,14 @@ export component FindLyricsModal inherits Rectangle {
                                     height: 22px;
                                     border-radius: 999px;
                                     border-width: 1px;
-                                    border-color: result.timed ? State.accent.with-alpha(0.3) : Palette.border-hover;
-                                    background: result.timed ? State.accent.with-alpha(0.16) : #ffffff14;
+                                    border-color: result.timed ? State.accent.with-alpha(0.35) : Palette.border-hover;
+                                    background: result.timed ? State.accent.with-alpha(0.16) : Palette.overlay;
                                     HorizontalLayout {
                                         padding-left: 8px;
                                         padding-right: 8px;
                                         alignment: center;
                                         Text {
-                                            text: result.timed ? "TIMED" : "PLAIN";
+                                            text: result.word-timed ? "WORD SYNC" : (result.timed ? "LINE SYNC" : "PLAIN");
                                             color: result.timed ? State.accent : Palette.muted;
                                             font-size: 10px;
                                             font-weight: 700;

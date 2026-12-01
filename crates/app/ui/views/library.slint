@@ -2,11 +2,24 @@ import { State, Actions } from "../state.slint";
 import { GroupItem } from "../models.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 import {
-    Palette, ActionBtn, TrackTable, GroupGrid, HeroDetail, CardTile, EmptyState, SectionTitle, CustomSelect,
+    Palette, ActionBtn, TrackTable, GroupGrid, HeroDetail, CardTile, EmptyState, SectionTitle, CustomSelect, CustomToggle,
 } from "../widgets.slint";
+
+component ColumnChoice inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled(bool);
+    height: 36px;
+    HorizontalLayout {
+        spacing: 12px;
+        Text { text: root.label; color: Palette.text; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; }
+        VerticalLayout { alignment: center; CustomToggle { checked: root.checked; toggled(value) => { root.toggled(value); } } }
+    }
+}
 
 // ---- Songs-like table views ------------------------------------------------
 export component SongsView inherits Rectangle {
+    property <bool> columns-open: false;
     VerticalLayout {
         padding-left: 24px;
         padding-right: 24px;
@@ -36,6 +49,7 @@ export component SongsView inherits Rectangle {
             height: 34px;
             spacing: 8px;
             alignment: end;
+            ActionBtn { label: "Columns"; clicked => { root.columns-open = !root.columns-open; } }
             Text { text: "Sort"; color: Palette.muted; font-size: 11px; vertical-alignment: center; }
             CustomSelect {
                 width: 140px;
@@ -52,6 +66,24 @@ export component SongsView inherits Rectangle {
         }
 
         Rectangle { height: 12px; }
+        if root.columns-open : Rectangle {
+            height: choices.preferred-height;
+            border-radius: 8px;
+            background: Palette.panel;
+            border-width: 1px;
+            border-color: Palette.border;
+            choices := GridLayout {
+                padding: 12px;
+                spacing: 12px;
+                ColumnChoice { col: 0; row: 0; label: "Artwork"; checked: State.show-list-artwork; toggled(value) => { Actions.set-setting("show-list-artwork", value ? "true" : "false"); } }
+                ColumnChoice { col: 1; row: 0; label: "Artist"; checked: State.show-list-artist; toggled(value) => { Actions.set-setting("show-list-artist", value ? "true" : "false"); } }
+                ColumnChoice { col: 0; row: 1; label: "Album"; checked: State.show-list-album; toggled(value) => { Actions.set-setting("show-list-album", value ? "true" : "false"); } }
+                ColumnChoice { col: 1; row: 1; label: "Date added"; checked: State.show-list-added; toggled(value) => { Actions.set-setting("show-list-added", value ? "true" : "false"); } }
+                ColumnChoice { col: 0; row: 2; label: "Year"; checked: State.show-list-year; toggled(value) => { Actions.set-setting("show-list-year", value ? "true" : "false"); } }
+                ColumnChoice { col: 1; row: 2; label: "Duration"; checked: State.show-list-duration; toggled(value) => { Actions.set-setting("show-list-duration", value ? "true" : "false"); } }
+                ColumnChoice { col: 0; row: 3; label: "Favorite"; checked: State.show-list-favorite; toggled(value) => { Actions.set-setting("show-list-favorite", value ? "true" : "false"); } }
+            }
+        }
 
         Rectangle {
             vertical-stretch: 1;
@@ -76,6 +108,23 @@ export component GridView inherits Rectangle {
 
     grid-sv := ScrollView {
         content-width: self.visible-width;
+        property <length> tracked-y: self.content-y;
+        property <bool> loading: State.page-loading;
+        changed tracked-y => {
+            if (!State.page-loading) {
+                State.view-scroll-y = max(0.0, -self.tracked-y / 1px);
+            }
+        }
+        changed loading => {
+            if (!self.loading && State.view-scroll-y > 0.0) {
+                self.content-y = -(State.view-scroll-y * 1px);
+            }
+        }
+        init => {
+            if (!State.page-loading && State.view-scroll-y > 0.0) {
+                self.content-y = -(State.view-scroll-y * 1px);
+            }
+        }
         VerticalLayout {
             width: grid-sv.visible-width;
             padding-left: State.window-width <= 650 ? 14px : 24px;
@@ -92,11 +141,35 @@ export component GridView inherits Rectangle {
 
         Rectangle { height: 22px; }
 
-        GroupGrid {
+        if root.title != "Albums" || State.groups.length == 0 : GroupGrid {
             scrollable: false;
             round: root.round;
             kind: root.title == "Albums" ? "album" : (root.title == "Artists" ? "artist" : (root.title == "Genres" ? "genre" : "folder"));
             empty-text: root.empty-text;
+        }
+        if root.title == "Albums" && State.release-albums.length > 0 : VerticalLayout {
+            spacing: 12px;
+            Text { text: "Albums"; color: Palette.text; font-size: 18px; font-weight: 700; }
+            GroupGrid { scrollable: false; kind: "album"; items: State.release-albums; }
+            Rectangle { height: 12px; }
+        }
+        if root.title == "Albums" && State.release-eps.length > 0 : VerticalLayout {
+            spacing: 12px;
+            Text { text: "EPs"; color: Palette.text; font-size: 18px; font-weight: 700; }
+            GroupGrid { scrollable: false; kind: "album"; items: State.release-eps; }
+            Rectangle { height: 12px; }
+        }
+        if root.title == "Albums" && State.release-singles.length > 0 : VerticalLayout {
+            spacing: 12px;
+            Text { text: "Singles"; color: Palette.text; font-size: 18px; font-weight: 700; }
+            GroupGrid { scrollable: false; kind: "album"; items: State.release-singles; }
+            Rectangle { height: 12px; }
+        }
+        if root.title == "Albums" && State.release-unknown.length > 0 : VerticalLayout {
+            spacing: 12px;
+            Text { text: "Unknown"; color: Palette.text; font-size: 18px; font-weight: 700; }
+            GroupGrid { scrollable: false; kind: "album"; items: State.release-unknown; }
+            Rectangle { height: 12px; }
         }
         if State.groups.length > 0 && State.groups-total > State.groups.length : VerticalLayout {
             spacing: 0px;
@@ -120,6 +193,23 @@ export component ArtistsView inherits GridView {
 export component FoldersView inherits Rectangle {
     folders-sv := ScrollView {
         content-width: self.visible-width;
+        property <length> tracked-y: self.content-y;
+        property <bool> loading: State.page-loading;
+        changed tracked-y => {
+            if (!State.page-loading) {
+                State.view-scroll-y = max(0.0, -self.tracked-y / 1px);
+            }
+        }
+        changed loading => {
+            if (!self.loading && State.view-scroll-y > 0.0) {
+                self.content-y = -(State.view-scroll-y * 1px);
+            }
+        }
+        init => {
+            if (!State.page-loading && State.view-scroll-y > 0.0) {
+                self.content-y = -(State.view-scroll-y * 1px);
+            }
+        }
         VerticalLayout {
             width: folders-sv.visible-width;
             padding-left: folders-sv.visible-width <= 460px ? 14px : 24px;
@@ -398,6 +488,23 @@ export component DetailView inherits Rectangle {
     detail-sv := ScrollView {
         vertical-stretch: 1;
         content-width: self.visible-width;
+        property <length> tracked-y: self.content-y;
+        property <bool> loading: State.page-loading;
+        changed tracked-y => {
+            if (!State.page-loading) {
+                State.view-scroll-y = max(0.0, -self.tracked-y / 1px);
+            }
+        }
+        changed loading => {
+            if (!self.loading && State.view-scroll-y > 0.0) {
+                self.content-y = -(State.view-scroll-y * 1px);
+            }
+        }
+        init => {
+            if (!State.page-loading && State.view-scroll-y > 0.0) {
+                self.content-y = -(State.view-scroll-y * 1px);
+            }
+        }
 
         VerticalLayout {
             width: detail-sv.visible-width;

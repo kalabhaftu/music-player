@@ -7,46 +7,51 @@ export component TagsModal inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        ScrollView {
+        tags-sv := ScrollView {
             vertical-stretch: 1;
+            content-width: self.visible-width;
             VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 14px;
-                padding-bottom: 14px;
+                width: tags-sv.visible-width;
+                padding: 18px;
                 spacing: 12px;
 
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: 12px;
                     ModalField { horizontal-stretch: 1; label: "Title"; text: State.tags-title; changed(v) => { State.tags-title = v; } }
                     ModalField { horizontal-stretch: 1; label: "Artist"; text: State.tags-artist; changed(v) => { State.tags-artist = v; } }
                 }
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: 12px;
                     ModalField { horizontal-stretch: 1; label: "Album"; text: State.tags-album; changed(v) => { State.tags-album = v; } }
                     ModalField { horizontal-stretch: 1; label: "Album artist"; text: State.tags-album-artist; changed(v) => { State.tags-album-artist = v; } }
                 }
                 HorizontalLayout {
-                    spacing: 10px;
-                    ModalField { horizontal-stretch: 1; label: "Genre"; text: State.tags-genre; changed(v) => { State.tags-genre = v; } }
+                    spacing: 12px;
+                    ModalField { horizontal-stretch: 2; label: "Genre"; text: State.tags-genre; changed(v) => { State.tags-genre = v; } }
                     ModalField { horizontal-stretch: 1; label: "Year"; text: State.tags-year; changed(v) => { State.tags-year = v; } }
-                    ModalField { horizontal-stretch: 1; label: "Track number"; text: State.tags-track; changed(v) => { State.tags-track = v; } }
+                    ModalField { horizontal-stretch: 1; label: "Track #"; text: State.tags-track; changed(v) => { State.tags-track = v; } }
                 }
 
-                // Artwork picker row (`.toolbar`)
+                // Artwork picker & export row
                 HorizontalLayout {
                     spacing: 10px;
                     alignment: start;
                     ActionBtn {
-                        label: State.tags-has-artwork ? "Choose artwork…" : "Choose artwork…";
+                        label: "Choose artwork…";
                         clicked => { Actions.pick-artwork(); }
                     }
+                    ActionBtn {
+                        label: "Save artwork…";
+                        enabled: State.tags-has-artwork;
+                        clicked => { Actions.save-track-artwork(""); }
+                    }
                     Text {
-                        text: State.tags-artwork-name;
+                        text: State.tags-has-artwork ? State.tags-artwork-name : "No cover art";
                         color: Palette.muted;
                         font-size: 11px;
                         vertical-alignment: center;
                         overflow: elide;
+                        min-width: 0px;
                         horizontal-stretch: 1;
                     }
                 }
@@ -71,18 +76,16 @@ export component TagsModal inherits Rectangle {
                         }
                     }
                     for field[index] in State.tags-custom : HorizontalLayout {
+                        horizontal-stretch: 1;
                         spacing: 8px;
-                        alignment: center;
                         ModalInput {
                             width: 150px;
-                            height: 32px;
                             text: field.key;
                             placeholder: "Field name";
                             edited(v) => { Actions.tags-custom-key-changed(index, v); }
                         }
                         ModalInput {
                             horizontal-stretch: 1;
-                            height: 32px;
                             text: field.value;
                             placeholder: "Value";
                             edited(v) => { Actions.tags-custom-value-changed(index, v); }
@@ -90,8 +93,8 @@ export component TagsModal inherits Rectangle {
                         IcBtn {
                             icon: @image-url("../../assets/icons/close.svg");
                             icon-size: 11px;
-                            width: 28px;
-                            height: 28px;
+                            width: 32px;
+                            height: 32px;
                             tint: Palette.muted-2;
                             hover-tint: #ff5b74;
                             clicked => { Actions.tags-remove-custom(index); }
@@ -110,8 +113,8 @@ export component TagsModal inherits Rectangle {
                         font-weight: 700;
                     }
                     for field[index] in State.tags-additional : HorizontalLayout {
+                        horizontal-stretch: 1;
                         spacing: 10px;
-                        alignment: center;
                         Text {
                             text: field.key;
                             color: Palette.muted;
@@ -122,7 +125,6 @@ export component TagsModal inherits Rectangle {
                         }
                         ModalInput {
                             horizontal-stretch: 1;
-                            height: 32px;
                             text: field.value;
                             edited(v) => { Actions.tags-field-changed(index, v); }
                         }
@@ -149,6 +151,7 @@ export component TagsModal inherits Rectangle {
             ActionBtn {
                 label: "Save tags";
                 primary: true;
+                enabled: State.tags-write-supported;
                 clicked => { Actions.save-tags(); }
             }
         }
@@ -159,13 +162,12 @@ export component DetailsModal inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        ScrollView {
+        det-sv := ScrollView {
             vertical-stretch: 1;
+            content-width: self.visible-width;
             VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 10px;
-                padding-bottom: 14px;
+                width: det-sv.visible-width;
+                padding: 18px;
                 spacing: 0px;
 
                 // Primary `<dl class="details">` rows
@@ -315,9 +317,19 @@ export component DetailsModal inherits Rectangle {
         }
 
         ModalFooterBar {
+            ActionBtn {
+                label: "Save artwork…";
+                enabled: State.details-has-artwork;
+                clicked => { Actions.save-track-artwork(""); }
+            }
             Rectangle { horizontal-stretch: 1; }
             ActionBtn {
+                label: "Edit tags";
+                clicked => { Actions.edit-tags-from-details(); }
+            }
+            ActionBtn {
                 label: "Close";
+                primary: true;
                 clicked => { Actions.close-modal(); }
             }
         }

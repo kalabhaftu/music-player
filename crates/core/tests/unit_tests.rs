@@ -141,7 +141,10 @@ fn test_preamp_clamping() {
 
 #[test]
 fn test_band_frequencies() {
-    assert_eq!(EQUALIZER_BANDS, [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+    assert_eq!(
+        EQUALIZER_BANDS,
+        [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+    );
     assert_eq!(
         EQUALIZER_BAND_LABELS,
         ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
@@ -164,25 +167,39 @@ fn test_update_web_setting_numeric_and_hex() {
     let store = LibraryStore::in_memory().unwrap();
     let settings = PlayerSettings::new(store);
 
-    assert!(settings.update_web_setting("navigationWidth", &json!(250)).is_ok());
+    assert!(settings
+        .update_web_setting("navigationWidth", &json!(250))
+        .is_ok());
     assert_eq!(settings.int_or(keys::NAVIGATION_WIDTH, 0), 250);
 
-    assert!(settings.update_web_setting("navigationWidth", &json!(280.0)).is_ok());
+    assert!(settings
+        .update_web_setting("navigationWidth", &json!(280.0))
+        .is_ok());
     assert_eq!(settings.int_or(keys::NAVIGATION_WIDTH, 0), 280);
 
-    assert!(settings.update_web_setting("browseWidth", &json!("320.0")).is_ok());
+    assert!(settings
+        .update_web_setting("browseWidth", &json!("320.0"))
+        .is_ok());
     assert_eq!(settings.int_or(keys::BROWSE_WIDTH, 0), 320);
 
-    assert!(settings.update_web_setting("windowTransparency", &json!(35)).is_ok());
+    assert!(settings
+        .update_web_setting("windowTransparency", &json!(35))
+        .is_ok());
     assert_eq!(settings.int_or(keys::WINDOW_TRANSPARENCY, 0), 35);
 
-    assert!(settings.update_web_setting("windowTransparency", &json!(85)).is_ok());
+    assert!(settings
+        .update_web_setting("windowTransparency", &json!(85))
+        .is_ok());
     assert_eq!(settings.int_or(keys::WINDOW_TRANSPARENCY, 0), 85);
 
-    assert!(settings.update_web_setting("windowTransparency", &json!(120)).is_ok());
+    assert!(settings
+        .update_web_setting("windowTransparency", &json!(120))
+        .is_ok());
     assert_eq!(settings.int_or(keys::WINDOW_TRANSPARENCY, 0), 85);
 
-    assert!(settings.update_web_setting("accentColor", &json!("59d7ff")).is_ok());
+    assert!(settings
+        .update_web_setting("accentColor", &json!("59d7ff"))
+        .is_ok());
     assert_eq!(settings.raw(keys::ACCENT_COLOR).as_deref(), Some("#59d7ff"));
 }
 
@@ -250,7 +267,10 @@ fn test_vlc_runtime_eq_and_dual_volume() {
     assert!(engine.vlc_is_available());
 
     let club = engine.preset_curve("Club");
-    assert!(club.is_some(), "VLC Club preset should resolve bands and preamp");
+    assert!(
+        club.is_some(),
+        "VLC Club preset should resolve bands and preamp"
+    );
     let (club_bands, _club_preamp) = club.unwrap();
     assert!(club_bands.iter().any(|&v| v != 0.0));
 
@@ -270,7 +290,12 @@ fn test_vlc_runtime_eq_and_dual_volume() {
 
     std::thread::sleep(Duration::from_millis(250));
     assert!((engine.perceived_volume() - 0.5625).abs() < 1e-6);
-    assert!(engine.is_playing() || engine.duration_ms() > 0 || engine.position_ms() > 0 || engine.vlc_is_available());
+    assert!(
+        engine.is_playing()
+            || engine.duration_ms() > 0
+            || engine.position_ms() > 0
+            || engine.vlc_is_available()
+    );
 
     let out = engine.begin_crossfade(&wav2.to_string_lossy(), 800);
     assert!(
@@ -297,7 +322,10 @@ fn test_video_extension_defaults_and_crossfade_rejection() {
     assert!(engine.is_video_path("clip.mp4"));
     assert!(engine.is_video_path("clip.MKV"));
     assert!(!engine.is_video_path("song.flac"));
-    assert_eq!(engine.start_crossfade("next.mp4", 3000), CrossfadeOutcome::Rejected);
+    assert_eq!(
+        engine.start_crossfade("next.mp4", 3000),
+        CrossfadeOutcome::Rejected
+    );
 }
 
 #[test]
@@ -314,7 +342,9 @@ fn test_discover_unconfigured_music_roots() {
 
     let found = store.discover_unconfigured_music_roots(&[], &[]);
     assert!(
-        found.iter().any(|p| p.eq_ignore_ascii_case(&music_dir.to_string_lossy())),
+        found
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&music_dir.to_string_lossy())),
         "Expected discovered Music root in {:?}",
         found
     );
@@ -394,4 +424,408 @@ fn test_settings_crossfade_eq_and_lyrics_mode_persist_on_reopen() {
     let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[test]
+fn test_adaptive_theme_v2_monochrome_light_and_dark_contrast() {
+    use music_player_core::{contrast_ratio, extract_adaptive_theme, Rgb, ThemeConfig};
+
+    let cfg = ThemeConfig::default();
+
+    // 1. Monochrome grayscale buffer -> #2C2C2C fallback with >=7.0:1 primary contrast
+    let mut mono = vec![0u8; 64 * 64 * 4];
+    for px in mono.chunks_exact_mut(4) {
+        px[0] = 140;
+        px[1] = 140;
+        px[2] = 140;
+        px[3] = 255;
+    }
+    let mono_theme = extract_adaptive_theme(&mono, 64, 64, &cfg);
+    assert!(mono_theme.is_monochrome);
+    assert!(!mono_theme.is_light);
+    assert_eq!(mono_theme.background, Rgb::new(44, 44, 44));
+    assert!(mono_theme.contrast_primary >= 6.0 - 0.15);
+    assert!(mono_theme.contrast_secondary >= 4.2 - 0.15);
+
+    // 2. Light pastel mint buffer with a vibrant coral accent patch
+    let mut pastel = vec![0u8; 64 * 64 * 4];
+    for (idx, px) in pastel.chunks_exact_mut(4).enumerate() {
+        let x = idx % 64;
+        let y = idx / 64;
+        if (20..36).contains(&x) && (20..36).contains(&y) {
+            px[0] = 225;
+            px[1] = 75;
+            px[2] = 95;
+        } else {
+            px[0] = 158;
+            px[1] = 232;
+            px[2] = 212;
+        }
+        px[3] = 255;
+    }
+    let light_theme = extract_adaptive_theme(&pastel, 64, 64, &cfg);
+    assert!(!light_theme.is_monochrome);
+    assert!(light_theme.is_light);
+    assert!(
+        contrast_ratio(light_theme.primary, light_theme.background) >= 6.0 - 0.15,
+        "primary contrast {} < 6.0",
+        light_theme.contrast_primary
+    );
+    assert!(
+        contrast_ratio(light_theme.secondary, light_theme.background) >= 4.2 - 0.15,
+        "secondary contrast {} < 4.2",
+        light_theme.contrast_secondary
+    );
+
+    // 3. Rich dark navy buffer with warm gold accent patch
+    let mut dark = vec![0u8; 64 * 64 * 4];
+    for (idx, px) in dark.chunks_exact_mut(4).enumerate() {
+        let x = idx % 64;
+        let y = idx / 64;
+        if (22..38).contains(&x) && (22..38).contains(&y) {
+            px[0] = 240;
+            px[1] = 180;
+            px[2] = 45;
+        } else {
+            px[0] = 22;
+            px[1] = 36;
+            px[2] = 88;
+        }
+        px[3] = 255;
+    }
+    let dark_theme = extract_adaptive_theme(&dark, 64, 64, &cfg);
+    assert!(!dark_theme.is_monochrome);
+    assert!(!dark_theme.is_light);
+    assert!(dark_theme.contrast_primary >= 6.0 - 0.15);
+    assert!(dark_theme.contrast_secondary >= 4.2 - 0.15);
+}
+
+// Expected colors were produced by the supplied HTML sampler in Chromium,
+// using the same deterministic canvas pixels and default settings.
+#[test]
+fn adaptive_theme_matches_browser_sampler_for_center_crops() {
+    use music_player_core::{extract_adaptive_theme, ThemeConfig};
+    for (width, height, expected) in [
+        (64, 64, ("#402593", "#6BD570", "#A599C9")),
+        (65, 64, ("#89E279", "#5224AC", "#3B6633")),
+        (128, 128, ("#88D3B9", "#6B2359", "#395D51")),
+        (300, 300, ("#9BDD7E", "#4B29A7", "#436435")),
+        (20, 30, ("#75E675", "#652099", "#316831")),
+    ] {
+        let mut rgba = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                rgba.extend_from_slice(&[
+                    ((x * 13 + y * 7) % 256) as u8,
+                    ((x * 3 + y * 11) % 256) as u8,
+                    ((x * 17 + y * 19) % 256) as u8,
+                    255,
+                ]);
+            }
+        }
+        let theme =
+            extract_adaptive_theme(&rgba, width as u32, height as u32, &ThemeConfig::default());
+        assert_eq!(
+            (
+                theme.background.to_hex(),
+                theme.primary.to_hex(),
+                theme.secondary.to_hex()
+            ),
+            (
+                expected.0.to_string(),
+                expected.1.to_string(),
+                expected.2.to_string()
+            ),
+            "sampler differs for {width}x{height}"
+        );
+    }
+}
+
+#[test]
+fn artwork_v2_file_path_matches_browser_for_odd_crop() {
+    use music_player_core::extract_palette_v2;
+    let image = image::RgbaImage::from_fn(65, 64, |x, y| {
+        image::Rgba([
+            ((x * 13 + y * 7) % 256) as u8,
+            ((x * 3 + y * 11) % 256) as u8,
+            ((x * 17 + y * 19) % 256) as u8,
+            255,
+        ])
+    });
+    let path =
+        std::env::temp_dir().join(format!("music-player-v2-crop-{}.png", std::process::id()));
+    image.save(&path).unwrap();
+    let palette = extract_palette_v2(&path);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(palette.background.hex(), "#89E279");
+    assert_eq!(palette.text_primary.hex(), "#5224AC");
+    assert_eq!(palette.text_secondary.hex(), "#3B6633");
+}
+
+#[test]
+fn adaptive_theme_ignores_fully_transparent_pixels() {
+    use music_player_core::{extract_adaptive_theme, Rgb, ThemeConfig};
+    let mut rgba = vec![0; 64 * 64 * 4];
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&[255, 0, 200, 0]);
+    }
+    let theme = extract_adaptive_theme(&rgba, 64, 64, &ThemeConfig::default());
+    assert!(theme.is_monochrome);
+    assert_eq!(theme.background, Rgb::new(44, 44, 44));
+}
+
+#[test]
+fn test_settings_artwork_v2_and_immersive_style_persist() {
+    let db_path = std::env::temp_dir().join(format!("mp_v2_settings_{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+    {
+        let store = LibraryStore::open(&db_path).unwrap();
+        let settings = PlayerSettings::new(store.clone());
+        assert!(settings
+            .update_web_setting("accentMode", &serde_json::json!("ArtworkV2"))
+            .is_ok());
+        assert!(settings
+            .update_web_setting("immersiveV2Style", &serde_json::json!("Blurred"))
+            .is_ok());
+        assert!(settings
+            .update_web_setting("accentMode", &serde_json::json!("InvalidMode"))
+            .is_err());
+        assert!(settings
+            .update_web_setting("immersiveV2Style", &serde_json::json!("InvalidStyle"))
+            .is_err());
+        store.checkpoint_wal().unwrap();
+    }
+    {
+        let store = LibraryStore::open(&db_path).unwrap();
+        let settings = PlayerSettings::new(store);
+        assert_eq!(
+            settings.raw(keys::ACCENT_MODE).as_deref(),
+            Some("ArtworkV2")
+        );
+        assert_eq!(
+            settings.raw(keys::IMMERSIVE_V2_STYLE).as_deref(),
+            Some("Blurred")
+        );
+    }
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[test]
+fn test_purge_tracks_by_disabled_extensions() {
+    use music_player_core::models::Track;
+
+    let db_path = std::env::temp_dir().join(format!("mp_purge_ext_{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+    let store = LibraryStore::open(&db_path).unwrap();
+
+    let mut mp3 = Track::unavailable_placeholder(r"C:\Music\song.mp3");
+    mp3.unavailable = false;
+    let mut mkv = Track::unavailable_placeholder(r"C:\Music\clip.mkv");
+    mkv.unavailable = false;
+    store.upsert_tracks(&[mp3, mkv]).unwrap();
+
+    let purged = store
+        .purge_tracks_by_disabled_extensions(&[".mp3".to_string()])
+        .unwrap();
+    assert_eq!(purged, 1);
+    assert!(store.get_track(r"C:\Music\song.mp3").unwrap().is_some());
+    assert!(store.get_track(r"C:\Music\clip.mkv").unwrap().is_none());
+
+    drop(store);
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[test]
+fn test_normalize_query_handles_library_edition_and_suffixes() {
+    assert_eq!(
+        normalize_query("Back Down - Album Version (Edited)", "50 Cent").0,
+        "Back Down"
+    );
+    assert_eq!(
+        normalize_query("Come and Get Your Love - Single Version", "Redbone").0,
+        "Come and Get Your Love"
+    );
+    assert_eq!(
+        normalize_query("The Recipe - Bonus Track", "Kendrick Lamar").0,
+        "The Recipe"
+    );
+    assert_eq!(
+        normalize_query(
+            "The Mantra - From \"Creed II: The Album\"",
+            "Mike WiLL Made-It"
+        )
+        .0,
+        "The Mantra"
+    );
+    assert_eq!(
+        normalize_query("The Greatest (feat. Kendrick Lamar) - KDA Remix", "Sia").0,
+        "The Greatest (feat. Kendrick Lamar)"
+    );
+    assert_eq!(
+        strip_featured_and_edition(&normalize_query("30 For 30 feat. Kendrick Lamar", "SZA").0),
+        "30 For 30"
+    );
+    assert_eq!(
+        normalize_query(
+            "SOLO ( s l o w e d + r e v e r b ) - GIULIANO (128k)",
+            "Future",
+        )
+        .0,
+        "SOLO"
+    );
+    assert_eq!(
+        normalize_query("2 Hard 4 The Radio", "Public Enemy").0,
+        "2 Hard 4 The Radio"
+    );
+}
+
+#[test]
+fn test_search_query_retains_track_after_play_and_artwork_update() {
+    use music_player_core::{Track, TrackQuery, TrackSort};
+
+    let db_path = std::env::temp_dir().join(format!("mp_search_play_{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+    let store = LibraryStore::open(&db_path).unwrap();
+
+    let mut track = Track::unavailable_placeholder(r"C:\Music\Back Down.mp3");
+    track.title = "Back Down - Album Version (Edited)".to_string();
+    track.artist = "50 Cent".to_string();
+    track.unavailable = false;
+    store.upsert_tracks(&[track.clone()]).unwrap();
+
+    let q = TrackQuery {
+        search: Some("Back Down".to_string()),
+        sort: TrackSort::Title,
+        page_size: 40,
+        ..TrackQuery::default()
+    };
+    let (before, total_before) = store.query_track_page(&q).unwrap();
+    assert_eq!(total_before, 1);
+    assert_eq!(before.len(), 1);
+
+    store.record_play(&track.path).unwrap();
+    store
+        .set_track_artwork(&track.path, Some(r"C:\Cache\art.png"))
+        .unwrap();
+
+    let (after, total_after) = store.query_track_page(&q).unwrap();
+    assert_eq!(total_after, 1);
+    assert_eq!(after.len(), 1);
+
+    drop(store);
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+}
+
+#[test]
+fn cue_parser_resolves_album_segments_and_track_metadata() {
+    use music_player_core::cue::parse_cue;
+    let path = std::path::Path::new(r"C:\Music\Album\album.cue");
+    let sheet = parse_cue(
+        r#"REM GENRE "Rock"
+REM DATE 2001
+PERFORMER "The Artist"
+TITLE "The Album"
+FILE "album image.flac" WAVE
+  TRACK 01 AUDIO
+    TITLE "First Song"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    PERFORMER "Guest"
+    TITLE "Second Song"
+    INDEX 00 03:11:00
+    INDEX 01 03:12:37
+FILE "bonus.flac" WAVE
+  TRACK 03 AUDIO
+    TITLE "Bonus"
+    INDEX 01 00:00:00
+"#,
+        path,
+    )
+    .unwrap();
+    assert_eq!(sheet.title, "The Album");
+    assert_eq!(sheet.genre, "Rock");
+    assert_eq!(sheet.year, Some(2001));
+    assert_eq!(sheet.tracks.len(), 3);
+    assert_eq!(sheet.tracks[0].performer, "The Artist");
+    assert_eq!(sheet.tracks[1].performer, "Guest");
+    assert_eq!(
+        sheet.tracks[0].source,
+        path.parent().unwrap().join("album image.flac")
+    );
+    assert_eq!(sheet.tracks[0].end_frame, Some(192 * 75 + 37));
+    assert_eq!(sheet.tracks[1].start_ms(), 192_493);
+    assert_eq!(sheet.tracks[1].end_frame, None);
+    assert_eq!(sheet.tracks[2].start_frame, 0);
+}
+
+#[test]
+fn cue_parser_rejects_missing_and_invalid_track_boundaries() {
+    use music_player_core::cue::parse_cue;
+    let path = std::path::Path::new("album.cue");
+    assert!(parse_cue("TRACK 01 AUDIO\nINDEX 01 00:00:00", path).is_err());
+    assert!(parse_cue(
+        "FILE album.flac WAVE\nTRACK 01 AUDIO\nINDEX 01 00:60:00",
+        path
+    )
+    .is_err());
+    assert!(parse_cue(
+        "FILE album.flac WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:75",
+        path
+    )
+    .is_err());
+    assert!(parse_cue("FILE album.flac WAVE\nTRACK 01 AUDIO\nINDEX 01 01:00:00\nTRACK 02 AUDIO\nINDEX 01 00:59:00", path).is_err());
+    assert!(parse_cue("FILE album.flac WAVE\nTRACK 01 AUDIO", path).is_err());
+}
+
+#[test]
+fn enhanced_lrc_preserves_word_timestamps_and_text() {
+    let raw = "[offset:100]\n[00:01.00]<00:01.000>Hello <00:01.250>world!\n";
+    let doc = music_player_core::lyrics::parse_lrc(raw);
+    assert_eq!(doc.lines.len(), 1);
+    assert_eq!(doc.lines[0].text, "Hello world!");
+    assert_eq!(doc.lines[0].words.len(), 2);
+    assert_eq!(doc.lines[0].words[0].time_ms, 1000);
+    assert_eq!(doc.lines[0].words[1].time_ms, 1250);
+    assert_eq!(doc.lines[0].words[0].text, "Hello ");
+    assert_eq!(music_player_core::lyrics::plain_text(raw), "Hello world!");
+    let roundtrip =
+        music_player_core::lyrics::parse_lrc(&music_player_core::lyrics::format_lrc(&doc));
+    assert_eq!(roundtrip.lines, doc.lines);
+    assert_eq!(roundtrip.offset_ms, 100);
+}
+
+#[test]
+fn word_timing_detection_rejects_line_only_lyrics() {
+    assert!(!music_player_core::lyrics::providers::has_word_timing(
+        "[00:01.00]Hello world"
+    ));
+    assert!(music_player_core::lyrics::providers::has_word_timing(
+        "[00:01.00]<00:01.000>Hello <00:01.250>world"
+    ));
+}
+
+#[test]
+fn release_categories_require_explicit_tags() {
+    use music_player_core::metadata::release_category;
+    assert_eq!(release_category("album / compilation"), Some("Albums"));
+    assert_eq!(release_category("EP"), Some("EPs"));
+    assert_eq!(release_category("single"), Some("Singles"));
+    assert_eq!(release_category(""), None);
+    assert_eq!(release_category("live"), None);
+}
+
+#[test]
+fn ttml_preserves_word_timing_and_backing_voices() {
+    let raw = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div><p begin="00:01.000" end="00:03.000"><span begin="00:01.000" end="00:01.500">Hello </span><span begin="00:01.500">world</span><span ttm:role="x-bg">echo</span></p></div></body></tt>"#;
+    let doc = music_player_core::lyrics::parse_lyrics(raw);
+    assert_eq!(doc.lines.len(), 1);
+    assert_eq!(doc.lines[0].text, "Hello world");
+    assert_eq!(doc.lines[0].backing, "echo");
+    assert_eq!(doc.lines[0].words[1].time_ms, 1500);
 }

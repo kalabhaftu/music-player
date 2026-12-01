@@ -35,6 +35,8 @@ export struct GroupItem {
     // Gradient class c1..c10 derived from the FNV-style hash.
     gradient: int,
     track-count: int,
+    genre-icon: int,
+    release-category: string,
     has-cover: bool,
     cover: image,
 }
@@ -93,9 +95,10 @@ export struct HomeTrackRow {
 
 export struct LyricLineItem {
     text: string,
-    is-active: bool,
-    is-past: bool,
-    is-upcoming: bool,
+    has-words: bool,
+    backing: string,
+    translation: string,
+    romanization: string,
 }
 
 export struct TagFieldItem {
@@ -137,6 +140,7 @@ export struct LyricResultItem {
     artist: string,
     badge: string,
     timed: bool,
+    word-timed: bool,
     synced-id: string,
     plain-id: string,
 }
@@ -207,3 +211,42 @@ export struct VideoSubtitleItem {
 
 
 
+
+export struct SmartRuleItem {
+    field: string,
+    operator: string,
+    value: string,
+}
+
+export struct ListeningRankItem {
+    label: string,
+    plays: string,
+    share: float,
+}
+export struct ListeningTrackItem {
+    id: string,
+    title: string,
+    artist: string,
+    album: string,
+    plays: string,
+    initials: string,
+    gradient: int,
+    has-cover: bool,
+    cover: image,
+}
+export struct ListeningHistoryItem {
+    id: string,
+    title: string,
+    artist: string,
+    timestamp: string,
+    plays: string,
+    initials: string,
+    gradient: int,
+    has-cover: bool,
+    cover: image,
+}
+
+export struct ReviewedCopyItem {
+    path: string,
+    details: string,
+}

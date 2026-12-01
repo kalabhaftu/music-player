@@ -1,0 +1,564 @@
+import { State, Actions } from "../state.slint";
+import { ListeningRankItem, ListeningTrackItem, ListeningHistoryItem } from "../models.slint";
+import { ActionBtn, EmptyState, Palette, SectionTitle } from "../widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+
+component ListeningTrackRow inherits Rectangle {
+    in property <ListeningTrackItem> item;
+    in property <int> rank;
+
+    height: 58px;
+    border-radius: 8px;
+    background: hit.has-hover ? Palette.hover : transparent;
+    animate background { duration: Palette.motion-fast; }
+
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Actions.play-track(root.item.id); }
+    }
+
+    HorizontalLayout {
+        padding: 5px;
+        spacing: 9px;
+        Text {
+            text: "\{root.rank}.";
+            width: 19px;
+            color: Palette.muted-2;
+            font-size: 10px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 46px;
+            height: 46px;
+            border-radius: 5px;
+            clip: true;
+            background: @linear-gradient(145deg, Palette.ga(root.item.gradient) 0%, Palette.gb(root.item.gradient) 100%);
+            if root.item.has-cover : Image {
+                source: root.item.cover;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+            }
+            if !root.item.has-cover : Text {
+                text: root.item.initials;
+                color: Palette.text;
+                font-size: 11px;
+                font-weight: 750;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: root.item.title;
+                color: Palette.text;
+                font-size: 11px;
+                font-weight: 650;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.artist != "" ? root.item.artist : root.item.album;
+                color: Palette.muted;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.item.plays;
+            color: Palette.text-subtle;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            Image {
+                source: @image-url("../../assets/icons/play.svg");
+                width: 14px;
+                height: 14px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: hit.has-hover ? State.accent : Palette.muted-2;
+            }
+        }
+    }
+}
+
+component ListeningRankPanel inherits Rectangle {
+    in property <string> title;
+    in property <string> group-column;
+    in property <[ListeningRankItem]> entries;
+
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Palette.border;
+    background: Palette.panel;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 9px;
+        SectionTitle { text: root.title; }
+        if root.entries.length == 0 : Text {
+            text: "No plays yet";
+            color: Palette.muted;
+            font-size: 11px;
+        }
+        for entry[index] in root.entries : VerticalLayout {
+            spacing: 3px;
+            Rectangle {
+                height: 22px;
+                border-radius: 4px;
+                background: rank-hit.has-hover ? Palette.hover : transparent;
+                rank-hit := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Actions.play-group(root.group-column, entry.label); }
+                }
+                HorizontalLayout {
+                    padding-left: 3px;
+                    padding-right: 3px;
+                    spacing: 8px;
+                    Text {
+                        text: "\{index + 1}";
+                        width: 16px;
+                        color: Palette.muted-2;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: entry.label;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        color: rank-hit.has-hover ? Palette.text : Palette.text-subtle;
+                        font-size: 10px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: entry.plays;
+                        color: Palette.muted;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle {
+                width: 100%;
+                height: 3px;
+                border-radius: 2px;
+                background: Palette.raised;
+                Rectangle {
+                    width: parent.width * entry.share;
+                    height: 100%;
+                    border-radius: 2px;
+                    background: State.accent;
+                }
+            }
+        }
+    }
+}
+
+component ListeningHistoryRow inherits Rectangle {
+    in property <ListeningHistoryItem> item;
+    in property <bool> show-count: false;
+
+    height: 54px;
+    border-radius: 8px;
+    background: hit.has-hover ? Palette.hover : transparent;
+    animate background { duration: Palette.motion-fast; }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Actions.play-track(root.item.id); }
+    }
+    HorizontalLayout {
+        padding: 5px;
+        spacing: 10px;
+        Rectangle {
+            width: 42px;
+            height: 42px;
+            border-radius: 5px;
+            clip: true;
+            background: @linear-gradient(145deg, Palette.ga(root.item.gradient) 0%, Palette.gb(root.item.gradient) 100%);
+            if root.item.has-cover : Image {
+                source: root.item.cover;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+            }
+            if !root.item.has-cover : Text {
+                text: root.item.initials;
+                color: Palette.text;
+                font-size: 10px;
+                font-weight: 750;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                color: Palette.text;
+                font-size: 11px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.artist;
+                color: Palette.muted;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            if root.show-count && root.item.plays != "1" : Text {
+                text: root.item.plays + " recent plays";
+                color: Palette.text-subtle;
+                font-size: 9px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.item.timestamp;
+                color: Palette.muted;
+                font-size: 10px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component ListeningMetric inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <image> icon;
+
+    height: 68px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Palette.border;
+    background: Palette.panel;
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 10px;
+        Rectangle {
+            width: 34px;
+            height: 34px;
+            border-radius: 8px;
+            background: State.accent.with-alpha(0.12);
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: State.accent;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.value;
+                color: Palette.text;
+                font-size: 16px;
+                font-weight: 750;
+                overflow: elide;
+            }
+            Text {
+                text: root.label;
+                color: Palette.muted;
+                font-size: 9px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component ListeningSpotlight inherits Rectangle {
+    in property <ListeningTrackItem> item;
+
+    height: 158px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Palette.border;
+    clip: true;
+    background: Palette.panel;
+
+    if root.item.has-cover : Image {
+        source: root.item.cover;
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.cover;
+        opacity: Palette.is-light ? 0.09 : 0.15;
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(90deg, Palette.panel.with-alpha(0.96) 0%, Palette.panel.with-alpha(0.88) 58%, Palette.panel.with-alpha(0.72) 100%);
+    }
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        Rectangle {
+            width: 126px;
+            height: 126px;
+            border-radius: 8px;
+            clip: true;
+            background: @linear-gradient(145deg, Palette.ga(root.item.gradient) 0%, Palette.gb(root.item.gradient) 100%);
+            if root.item.has-cover : Image {
+                source: root.item.cover;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+            }
+            if !root.item.has-cover : Text {
+                text: root.item.initials;
+                color: Palette.text;
+                font-size: 22px;
+                font-weight: 800;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: "YOUR MOST PLAYED";
+                color: Palette.muted;
+                font-size: 9px;
+                font-weight: 750;
+                letter-spacing: 1px;
+            }
+            Text {
+                text: root.item.title;
+                color: Palette.text;
+                font-size: 21px;
+                font-weight: 750;
+                letter-spacing: -0.5px;
+                overflow: elide;
+            }
+            Text {
+                text: (root.item.artist != "" ? root.item.artist : root.item.album) + " · " + root.item.plays + " plays";
+                color: Palette.muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+            Rectangle { height: 5px; }
+            ActionBtn {
+                label: "Play track";
+                primary: true;
+                clicked => { Actions.play-track(root.item.id); }
+            }
+        }
+    }
+}
+
+export component ListeningStatsView inherits Rectangle {
+    scroll := ScrollView {
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 22px;
+            padding-bottom: 32px;
+            spacing: 18px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 4px;
+                    Text {
+                        text: "Your listening";
+                        color: Palette.text;
+                        font-size: 30px;
+                        font-weight: 700;
+                        letter-spacing: -0.65px;
+                    }
+                    Text {
+                        text: "A local snapshot of the music you come back to.";
+                        color: Palette.muted;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+                ActionBtn {
+                    label: "Recently played";
+                    clicked => { Actions.set-view("Recently Played", "", "", ""); }
+                }
+            }
+
+            if State.stats-loading : EmptyState { text: "Loading listening stats"; }
+            if State.stats-error != "" : EmptyState { text: State.stats-error; }
+            if !State.stats-loading && State.stats-error == "" : VerticalLayout {
+                spacing: 16px;
+
+                if State.stats-tracks.length > 0 : ListeningSpotlight {
+                    item: State.stats-tracks[0];
+                }
+                if State.stats-tracks.length == 0 : EmptyState {
+                    text: "Your listening story starts here";
+                    subtitle: "Play a few tracks and your most played music will appear here.";
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    ListeningMetric {
+                        horizontal-stretch: 1;
+                        label: "Library plays";
+                        value: State.stats-total-plays;
+                        icon: @image-url("../../assets/icons/play.svg");
+                    }
+                    ListeningMetric {
+                        horizontal-stretch: 1;
+                        label: "Listening time";
+                        value: State.stats-listening-time;
+                        icon: @image-url("../../assets/icons/clock.svg");
+                    }
+                    ListeningMetric {
+                        horizontal-stretch: 1;
+                        label: "Tracks played";
+                        value: State.stats-tracks-played;
+                        icon: @image-url("../../assets/icons/music.svg");
+                    }
+                }
+
+                if State.content-avail-width > 680px : HorizontalLayout {
+                    spacing: 14px;
+                    Rectangle {
+                        horizontal-stretch: 3;
+                        min-width: 0px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        background: Palette.panel;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+                            SectionTitle { text: "Top tracks"; }
+                            for entry[index] in State.stats-tracks : ListeningTrackRow {
+                                item: entry;
+                                rank: index + 1;
+                            }
+                            if State.stats-tracks.length == 0 : Text {
+                                text: "No plays yet";
+                                color: Palette.muted;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 2;
+                        min-width: 0px;
+                        spacing: 12px;
+                        ListeningRankPanel {
+                            title: "Top artists";
+                            group-column: "artist";
+                            entries: State.stats-artists;
+                        }
+                        ListeningRankPanel {
+                            title: "Top genres";
+                            group-column: "genre";
+                            entries: State.stats-genres;
+                        }
+                    }
+                }
+                if State.content-avail-width <= 680px : VerticalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        background: Palette.panel;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+                            SectionTitle { text: "Top tracks"; }
+                            for entry[index] in State.stats-tracks : ListeningTrackRow {
+                                item: entry;
+                                rank: index + 1;
+                            }
+                            if State.stats-tracks.length == 0 : Text {
+                                text: "No plays yet";
+                                color: Palette.muted;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+                    ListeningRankPanel {
+                        title: "Top artists";
+                        group-column: "artist";
+                        entries: State.stats-artists;
+                    }
+                    ListeningRankPanel {
+                        title: "Top genres";
+                        group-column: "genre";
+                        entries: State.stats-genres;
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    background: Palette.panel;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            SectionTitle { text: "Recent listening"; horizontal-stretch: 1; }
+                            if State.stats-history-details.length > 0 : ActionBtn {
+                                label: State.stats-history-expanded
+                                    ? "Show grouped tracks"
+                                    : "Show play log (\{State.stats-history-details.length})";
+                                clicked => { State.stats-history-expanded = !State.stats-history-expanded; }
+                            }
+                        }
+                        if State.stats-history-details.length == 0 : Text {
+                            text: "New plays appear here after you listen to at least half a track.";
+                            color: Palette.muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        if !State.stats-history-expanded : Text {
+                            text: "Repeated tracks are grouped. Open the play log to see each listen.";
+                            color: Palette.muted-2;
+                            font-size: 10px;
+                        }
+                        if State.stats-history-expanded : VerticalLayout {
+                            spacing: 0px;
+                            for item in State.stats-history-details : ListeningHistoryRow {
+                                item: item;
+                            }
+                        }
+                        if !State.stats-history-expanded : VerticalLayout {
+                            spacing: 0px;
+                            for item in State.stats-history : ListeningHistoryRow {
+                                item: item;
+                                show-count: true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

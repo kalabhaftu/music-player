@@ -155,6 +155,21 @@ pub fn group_to_ui(group: &music_player_core::LibraryGroup) -> GroupItem {
             if group.track_count == 1 { "" } else { "s" },
             group.year
         )
+    } else if group.video_count > 0 && group.video_count >= group.track_count {
+        format!(
+            "{} video{}",
+            group.track_count,
+            if group.track_count == 1 { "" } else { "s" }
+        )
+    } else if group.video_count > 0 {
+        let audio_count = group.track_count.saturating_sub(group.video_count);
+        format!(
+            "{} song{} · {} video{}",
+            audio_count,
+            if audio_count == 1 { "" } else { "s" },
+            group.video_count,
+            if group.video_count == 1 { "" } else { "s" }
+        )
     } else {
         format!(
             "{} song{}",
@@ -175,6 +190,36 @@ pub fn group_to_ui(group: &music_player_core::LibraryGroup) -> GroupItem {
     } else {
         (false, Image::default())
     };
+    let genre = group.name.to_lowercase();
+    let genre_icon = if genre.contains("jazz") || genre.contains("classical") {
+        1
+    } else if genre.contains("rock") || genre.contains("metal") {
+        2
+    } else if genre.contains("hip") || genre.contains("rap") || genre.contains("afro") {
+        3
+    } else if genre.contains("electronic") || genre.contains("dance") {
+        4
+    } else if genre.contains("soul") || genre.contains("r&b") {
+        5
+    } else if genre.contains("reggae") || genre.contains("country") {
+        6
+    } else if genre.contains("indie") || genre.contains("alternative") {
+        7
+    } else if genre.contains("folk") || genre.contains("world") || genre.contains("latin") {
+        8
+    } else if genre.contains("soundtrack") || genre.contains("score") {
+        9
+    } else if genre.contains("punk") || genre.contains("grunge") {
+        10
+    } else if genre.contains("gospel") || genre.contains("worship") {
+        11
+    } else if genre.contains("pop") {
+        12
+    } else {
+        // Give uncommon genres a stable icon instead of collapsing them all
+        // into one generic badge.
+        1 + (gradient_slot(&group.name) % 12)
+    };
     GroupItem {
         name: ss(&group.name),
         display_name: ss(&display_name),
@@ -182,6 +227,8 @@ pub fn group_to_ui(group: &music_player_core::LibraryGroup) -> GroupItem {
         initials: ss(initials(monogram_name)),
         gradient: slot,
         track_count: group.track_count as i32,
+        genre_icon,
+        release_category: ss("Unknown"),
         has_cover,
         cover,
     }
@@ -205,6 +252,8 @@ pub fn chunk_groups(groups: Vec<GroupItem>) -> Vec<GroupRowItem> {
             initials: ss(""),
             gradient: 1,
             track_count: 0,
+            genre_icon: 0,
+            release_category: ss("Unknown"),
             has_cover: false,
             cover: Image::default(),
         };

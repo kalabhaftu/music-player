@@ -1,3 +1,4 @@
+pub mod conversion;
 pub mod coordinator;
 pub mod engine;
 pub mod equalizer;
@@ -5,6 +6,7 @@ pub mod listening;
 pub mod queue;
 pub mod volume;
 
+pub use conversion::{convert_audio, ConversionFormat};
 pub use coordinator::{
     Notice, NoticeSeverity, PlaybackCommandKind, PlaybackCommandResult, PlaybackCoordinator,
     PlaybackCrossfadeRequest,

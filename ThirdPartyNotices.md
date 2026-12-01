@@ -15,4 +15,6 @@ Music Player (Rust + Slint edition) includes or dynamically loads the following 
 
 The end-user app includes this notice, the [LGPL 2.1 license text](third-party-licenses/LGPL-2.1.txt), and the MIT project license (`LICENSE`). Before a stable release, verify the module-specific notices in the exact bundled LibVLC runtime and include them with the release. GPL-only LibVLC packages are excluded. See the official [GNU LGPL 2.1 text](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) and [VLC third-party licenses](https://www.videolan.org/legal.html).
 
+The lyrics provider integrations were adapted from [Lokal Desktop](https://github.com/lokal-music/desktop), copyright 2026 sipbuu, [MIT license](third-party-licenses/Lokal-MIT.txt).
+
 Trademark and product names belong to their respective owners. No endorsement is implied.

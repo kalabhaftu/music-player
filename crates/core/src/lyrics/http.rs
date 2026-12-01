@@ -7,6 +7,7 @@
 
 use std::ffi::c_void;
 use std::time::Duration;
+use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Networking::WinHttp as wh;
 
 pub struct HttpResponse {
@@ -43,7 +44,11 @@ fn split_https_url(url: &str) -> Result<(&str, &str), String> {
         .ok_or_else(|| "The request URL is missing a path.".to_string())?;
     let host = &rest[..split];
     let path = &rest[split..];
-    if host.is_empty() {
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
         return Err("The request URL is missing a host.".to_string());
     }
     Ok((host, path))
@@ -65,6 +70,10 @@ fn query_u32(handle: *mut c_void, info: u32) -> Option<u32> {
     (ok != 0).then_some(value)
 }
 
+fn winhttp_failure(message: &str) -> String {
+    format!("{message} (Windows error {}).", unsafe { GetLastError() })
+}
+
 fn read_body(request: *mut c_void, timeout: Duration) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     let deadline = std::time::Instant::now() + timeout;
@@ -74,10 +83,14 @@ fn read_body(request: *mut c_void, timeout: Duration) -> Result<Vec<u8>, String>
         }
         let mut available = 0u32;
         if unsafe { wh::WinHttpQueryDataAvailable(request, &mut available) } == 0 {
-            return Err("Could not read the lyrics response.".to_string());
+            return Err(winhttp_failure("Could not query lyrics response bytes"));
         }
         if available == 0 {
             break;
+        }
+        const MAX_LYRICS_RESPONSE: usize = 2 * 1024 * 1024;
+        if available as usize > MAX_LYRICS_RESPONSE.saturating_sub(body.len()) {
+            return Err("The lyrics response was too large.".to_string());
         }
         let mut chunk = vec![0u8; available as usize];
         let mut read = 0u32;
@@ -90,7 +103,7 @@ fn read_body(request: *mut c_void, timeout: Duration) -> Result<Vec<u8>, String>
             )
         } == 0
         {
-            return Err("Could not read the lyrics response.".to_string());
+            return Err(winhttp_failure("Could not read lyrics response bytes"));
         }
         if read == 0 {
             break;
@@ -102,10 +115,137 @@ fn read_body(request: *mut c_void, timeout: Duration) -> Result<Vec<u8>, String>
 
 /// Performs a blocking HTTPS GET using WinHTTP.
 pub fn get(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpResponse, String> {
-    get_once(url, user_agent, timeout)
+    get_with_headers(url, user_agent, timeout, "application/json", None)
 }
 
-fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpResponse, String> {
+pub fn get_with_headers(
+    url: &str,
+    user_agent: &str,
+    timeout: Duration,
+    accept: &str,
+    bearer: Option<&str>,
+) -> Result<HttpResponse, String> {
+    let (host, _) = split_https_url(url)?;
+    // Keep provider requests on the same bounded recovery policy. LRCLIB is
+    // often used for the first lookup, so giving it fewer attempts made weak
+    // connections look like an immediate no-match while fallbacks kept going.
+    let max_retries = 2;
+    if bearer.is_some_and(|token| token.bytes().any(|byte| !byte.is_ascii_graphic())) {
+        return Err("Invalid lyrics service token.".to_string());
+    }
+
+    for attempt in 0..=max_retries {
+        match get_once(url, user_agent, timeout, accept, bearer) {
+            Ok(response) if retryable_status(response.status) && attempt < max_retries => {
+                let delay = retry_delay(attempt);
+                crate::log::LocalAppLog::shared().warning(
+                    "lyrics-network",
+                    &format!(
+                        "HTTP {} from {host}; retry {}/{} in {:.1}s.",
+                        response.status,
+                        attempt + 1,
+                        max_retries,
+                        delay.as_secs_f32()
+                    ),
+                );
+                std::thread::sleep(delay);
+            }
+            Ok(response) => {
+                if response.status == 429 {
+                    crate::log::LocalAppLog::shared().warning(
+                        "lyrics-network",
+                        &format!(
+                            "{host} rate-limited a lyrics request; automatic retry was skipped."
+                        ),
+                    );
+                } else if retryable_status(response.status) {
+                    crate::log::LocalAppLog::shared().error(
+                        "lyrics-network",
+                        &format!(
+                            "{host} returned HTTP {} after {} attempt(s).",
+                            response.status,
+                            attempt + 1
+                        ),
+                        None,
+                    );
+                } else if matches!(response.status, 204 | 404) {
+                    crate::log::LocalAppLog::shared().info(
+                        "lyrics-network",
+                        &format!(
+                            "{host} had no lyrics result for this request (HTTP {}).",
+                            response.status
+                        ),
+                    );
+                } else if response.status >= 400 {
+                    crate::log::LocalAppLog::shared().warning(
+                        "lyrics-network",
+                        &format!(
+                            "{host} returned HTTP {} for a lyrics request.",
+                            response.status
+                        ),
+                    );
+                } else if attempt > 0 {
+                    crate::log::LocalAppLog::shared().info(
+                        "lyrics-network",
+                        &format!(
+                            "Recovered connection to {host} after {} attempt(s).",
+                            attempt + 1
+                        ),
+                    );
+                }
+                return Ok(response);
+            }
+            Err(error)
+                if attempt < max_retries && error != "The lyrics response was too large." =>
+            {
+                let delay = retry_delay(attempt);
+                crate::log::LocalAppLog::shared().warning(
+                    "lyrics-network",
+                    &format!(
+                        "Transient request failure at {host}; retry {}/{} in {:.1}s: {error}",
+                        attempt + 1,
+                        max_retries,
+                        delay.as_secs_f32()
+                    ),
+                );
+                std::thread::sleep(delay);
+            }
+            Err(error) => {
+                crate::log::LocalAppLog::shared().error(
+                    "lyrics-network",
+                    &format!(
+                        "Lyrics request to {host} failed after {} attempt(s).",
+                        attempt + 1
+                    ),
+                    Some(&error),
+                );
+                return Err(error);
+            }
+        }
+    }
+
+    unreachable!("the retry loop always returns or performs a retry")
+}
+
+fn retryable_status(status: u32) -> bool {
+    matches!(status, 408 | 425 | 500 | 502 | 503 | 504)
+}
+
+fn retry_delay(attempt: usize) -> Duration {
+    match attempt {
+        0 => Duration::from_millis(350),
+        1 => Duration::from_millis(900),
+        _ => Duration::from_millis(1_800),
+    }
+}
+
+fn get_once(
+    url: &str,
+    user_agent: &str,
+    timeout: Duration,
+    accept: &str,
+    bearer: Option<&str>,
+) -> Result<HttpResponse, String> {
     let (host, path) = split_https_url(url)?;
     let agent = wide(user_agent);
     let mut raw_session = unsafe {
@@ -129,7 +269,7 @@ fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpRespon
         };
     }
     if raw_session.is_null() {
-        return Err("Could not open an HTTPS session.".to_string());
+        return Err(winhttp_failure("Could not open an HTTPS session"));
     }
     let session = Handle(raw_session);
     let millis = timeout.as_millis().min(i32::MAX as u128) as i32;
@@ -140,7 +280,7 @@ fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpRespon
     let host = wide(host);
     let connect = Handle(unsafe { wh::WinHttpConnect(session.0, host.as_ptr(), 443, 0) });
     if connect.0.is_null() {
-        return Err("Could not connect to the lyrics service.".to_string());
+        return Err(winhttp_failure("Could not connect to the lyrics service"));
     }
 
     let verb = wide("GET");
@@ -157,10 +297,14 @@ fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpRespon
         )
     });
     if request.0.is_null() {
-        return Err("Could not create the lyrics request.".to_string());
+        return Err(winhttp_failure("Could not create the lyrics request"));
     }
 
-    let policy = wh::WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    let policy = if bearer.is_some() {
+        wh::WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+    } else {
+        wh::WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+    };
     unsafe {
         wh::WinHttpSetOption(
             request.0,
@@ -170,7 +314,11 @@ fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpRespon
         );
     }
 
-    let headers = wide("Accept: application/json\r\n");
+    let mut headers = format!("Accept: {accept}\r\n");
+    if let Some(token) = bearer {
+        headers.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    let headers = wide(&headers);
     if unsafe {
         wh::WinHttpSendRequest(
             request.0,
@@ -183,17 +331,17 @@ fn get_once(url: &str, user_agent: &str, timeout: Duration) -> Result<HttpRespon
         )
     } == 0
     {
-        return Err("Could not send the lyrics request.".to_string());
+        return Err(winhttp_failure("Could not send the lyrics request"));
     }
     if unsafe { wh::WinHttpReceiveResponse(request.0, std::ptr::null_mut()) } == 0 {
-        return Err("The lyrics service did not respond.".to_string());
+        return Err(winhttp_failure("The lyrics service did not respond"));
     }
 
     let status = query_u32(
         request.0,
         wh::WINHTTP_QUERY_STATUS_CODE | wh::WINHTTP_QUERY_FLAG_NUMBER,
     )
-    .unwrap_or(0);
+    .ok_or_else(|| winhttp_failure("Could not read the lyrics HTTP status"))?;
     let body = read_body(request.0, timeout)?;
     Ok(HttpResponse { status, body })
 }

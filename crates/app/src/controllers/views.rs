@@ -1,7 +1,69 @@
-use crate::*;
 use super::query_dispatcher::*;
+use crate::*;
+
+const LYRICS_CACHE_MAX_ENTRIES: usize = 4096;
+const LYRICS_RETRY_MAX_ENTRIES: usize = 16384;
 
 impl App {
+    fn cache_lyrics_match(
+        &mut self,
+        path: &str,
+        matched: Option<music_player_core::lyrics::LyricsMatch>,
+        already_persisted: bool,
+    ) {
+        if self.lyrics_cache.len() >= LYRICS_CACHE_MAX_ENTRIES {
+            self.lyrics_cache.clear();
+        }
+        self.lyrics_cache.insert(
+            path.to_string(),
+            (Instant::now(), matched, already_persisted),
+        );
+    }
+
+    pub(crate) fn update_persisted_lyrics_status(&mut self, path: &str, has_lyrics: bool) {
+        let current_status = self
+            .store
+            .get_track(path)
+            .ok()
+            .flatten()
+            .map(|track| track.has_lyrics);
+        if current_status == Some(has_lyrics) {
+            return;
+        }
+        if let Err(error) = self.store.update_track_lyrics_status(path, has_lyrics) {
+            music_player_core::LocalAppLog::shared().warning(
+                "lyrics-library",
+                &format!("Could not update the lyrics status for {path}: {error}"),
+            );
+            return;
+        }
+
+        for (cached_path, track) in &mut self.track_cache {
+            if cached_path.eq_ignore_ascii_case(path) {
+                track.has_lyrics = has_lyrics;
+            }
+        }
+        if let Some(track) = self
+            .current
+            .as_mut()
+            .filter(|track| track.path.eq_ignore_ascii_case(path))
+        {
+            track.has_lyrics = has_lyrics;
+        }
+
+        self.invalidate_view_caches();
+        self.refresh_playlists();
+        if self.ui.global::<State>().get_view() == "With Lyrics" {
+            self.refresh_view();
+        }
+    }
+
+    fn trim_lyrics_retry_schedule(&mut self) {
+        if self.lyrics_retry_schedule.len() >= LYRICS_RETRY_MAX_ENTRIES {
+            self.lyrics_retry_schedule.clear();
+        }
+    }
+
     pub(crate) fn publish_appearance(&self) {
         use music_player_core::settings::keys as k;
         let theme = self
@@ -17,16 +79,31 @@ impl App {
             .settings
             .raw(k::ACCENT_MODE)
             .unwrap_or_else(|| "Artwork".into());
-        let manual = self.settings.bool_or(k::ACCENT_MANUAL, false);
+        let is_v2 = accent_mode == "ArtworkV2";
+        let transparent = self.settings.bool_or(k::TRANSPARENT_WINDOW, false);
+        let immersive_v2_style = self
+            .settings
+            .raw(k::IMMERSIVE_V2_STYLE)
+            .unwrap_or_else(|| "Adaptive".into());
+        let manual = (!is_v2 || transparent) && self.settings.bool_or(k::ACCENT_MANUAL, false);
         let manual_hex = self
             .settings
             .raw(k::ACCENT_COLOR)
             .unwrap_or_else(|| "#b7ff2d".into());
-        let artwork_palette = if accent_mode == "Artwork" {
+        // Keep sampling the current cover while acrylic transparency is on so
+        // artwork modes still provide a matching accent. Only apply the full
+        // artwork palette to window surfaces when transparency is off.
+        let artwork_palette = if accent_mode == "Artwork" || is_v2 {
             self.current
                 .as_ref()
                 .and_then(|track| track.artwork_path.as_deref())
-                .and_then(|path| crate::native_io::extract_artwork_palette(Path::new(path)))
+                .and_then(|path| {
+                    if is_v2 {
+                        crate::native_io::extract_artwork_palette_v2(Path::new(path))
+                    } else {
+                        crate::native_io::extract_artwork_palette(Path::new(path))
+                    }
+                })
         } else {
             None
         };
@@ -43,6 +120,11 @@ impl App {
         state.set_theme(ss(theme));
         state.set_light_theme(light);
         state.set_accent_mode(ss(&accent_mode));
+        state.set_immersive_v2_style(ss(&immersive_v2_style));
+        state.set_immersive_layout(ss(self
+            .settings
+            .raw(k::IMMERSIVE_LAYOUT)
+            .unwrap_or_else(|| "Classic".into())));
         state.set_accent_manual_enabled(manual);
         state.set_accent_manual(parse_hex_color(
             &self
@@ -50,8 +132,10 @@ impl App {
                 .raw(k::ACCENT_COLOR)
                 .unwrap_or_else(|| "#b7ff2d".into()),
         ));
-        state.set_artwork_palette(artwork_palette.is_some());
-        if let Some(palette) = &artwork_palette {
+        let apply_artwork_palette = !transparent && artwork_palette.is_some();
+        state.set_artwork_palette(apply_artwork_palette);
+        state.set_artwork_palette_v2(is_v2 && apply_artwork_palette);
+        if let Some(palette) = artwork_palette.as_ref().filter(|_| apply_artwork_palette) {
             state.set_art_background(parse_hex_color(&palette.background.hex()));
             state.set_art_sidebar(parse_hex_color(&palette.sidebar.hex()));
             state.set_art_main(parse_hex_color(&palette.main.hex()));
@@ -59,6 +143,12 @@ impl App {
             state.set_art_raised(parse_hex_color(&palette.raised.hex()));
             state.set_art_hover(parse_hex_color(&palette.hover.hex()));
             state.set_art_control(parse_hex_color(&palette.control.hex()));
+            state.set_art_text(parse_hex_color(&palette.text_primary.hex()));
+            state.set_art_text_secondary(parse_hex_color(&palette.text_secondary.hex()));
+            state.set_art_text_muted(parse_hex_color(&palette.text_muted.hex()));
+            state.set_art_is_light(is_v2 && palette.is_light);
+        } else {
+            state.set_art_is_light(false);
         }
         state.set_accent(parse_hex_color(&accent_hex));
         state.set_accent_ink(contrasting_ink(&accent_hex));
@@ -71,14 +161,30 @@ impl App {
         };
         state.set_accent_preset_name(ss(accent_preset));
 
-        let custom_caption = if self.ui.global::<State>().get_immersive_player_open() {
-            Some((0x10, 0x11, 0x0f))
-        } else if accent_mode == "Artwork" {
+        let immersive_open = self.ui.global::<State>().get_immersive_player_open();
+        let custom_caption = if immersive_open {
+            if !transparent && is_v2 && immersive_v2_style == "Adaptive" {
+                artwork_palette
+                    .as_ref()
+                    .map(|p| (p.background.r, p.background.g, p.background.b))
+                    .or(Some((0x10, 0x11, 0x0f)))
+            } else {
+                Some((0x10, 0x11, 0x0f))
+            }
+        } else if accent_mode == "Artwork" || is_v2 {
             artwork_palette
                 .as_ref()
                 .map(|p| (p.sidebar.r, p.sidebar.g, p.sidebar.b))
         } else {
             None
+        };
+        let effective_light = if is_v2 {
+            artwork_palette
+                .as_ref()
+                .map(|p| p.is_light)
+                .unwrap_or(light)
+        } else {
+            light
         };
         let hwnd = self
             .ui
@@ -91,12 +197,12 @@ impl App {
                 _ => None,
             });
         if let Some(hwnd) = hwnd {
-            self.sync_titlebar_theme(hwnd, light, custom_caption);
+            self.sync_titlebar_theme(hwnd, effective_light, custom_caption);
         }
     }
 
-    /// Synchronizes window-maximized state and requests a redraw when switching
-    /// between Normal, Windowed Immersive, and Fullscreen Immersive modes.
+    /// Synchronizes window decorations and maximized state across normal,
+    /// mini-player, and immersive modes.
     /// Native decorations are kept aligned with `AppWindow.no-frame`.
     pub(crate) fn sync_window_mode(&self) {
         use slint::winit_030::WinitWindowAccessor;
@@ -106,13 +212,36 @@ impl App {
         let state = self.ui.global::<State>();
         let immersive_open = state.get_immersive_player_open();
         let fullscreen = state.get_immersive_fullscreen();
+        let mini_player = state.get_mini_player_mode();
 
         self.ui.window().with_winit_window(|win| {
             if !fullscreen {
-                win.set_decorations(!immersive_open);
+                win.set_decorations(!immersive_open && !mini_player);
             }
             state.set_window_maximized(win.is_maximized());
         });
+        self.ui.window().request_redraw();
+    }
+
+    /// Reapplies the native frame after the mini-player changes window style.
+    /// Unlike immersive transitions this must not nudge the restored size.
+    pub(crate) fn settle_mini_window_mode(&self) {
+        self.sync_window_mode();
+        if self.ui.global::<State>().get_immersive_fullscreen() {
+            return;
+        }
+        let hwnd = self
+            .ui
+            .window()
+            .window_handle()
+            .window_handle()
+            .ok()
+            .and_then(|handle| match handle.as_raw() {
+                RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        native_io::refresh_window_frame(hwnd, false);
         self.ui.window().request_redraw();
     }
 
@@ -176,12 +305,23 @@ impl App {
                 .as_ref()
                 .and_then(|t| t.artwork_path.as_deref()),
             self.current.is_some() || !self.coordinator.queue().entries().is_empty(),
+            self.current.is_some(),
             playing,
             position,
             duration,
+            self.current.as_ref().is_some_and(|track| track.favorite),
+            self.coordinator.queue().repeat_mode.as_str() != "Off",
         );
-        let track_duration = self.current.as_ref().map(|t| t.duration_ms as u64).unwrap_or(0);
-        let duration = if duration > 0 { duration } else { track_duration };
+        let track_duration = self
+            .current
+            .as_ref()
+            .map(|t| t.duration_ms as u64)
+            .unwrap_or(0);
+        let duration = if duration > 0 {
+            duration
+        } else {
+            track_duration
+        };
         let display_position = self.seek_preview_ms.unwrap_or(position).min(duration);
         let progress = if duration > 0 {
             (display_position as f32 / duration as f32).clamp(0.0, 1.0)
@@ -230,24 +370,38 @@ impl App {
         self.seek_preview_ms = None;
         let mut track = track.clone();
 
-        // Always verify artwork directly against this track's own embedded
-        // audio metadata so tracks without album art never steal another song's
-        // cover and any previously persisted wrong artwork path heals immediately.
+        // Verify artwork directly against this track's own embedded metadata
+        // (and extract Windows video frame thumbnails for video tracks).
+        let is_video = self.is_video_path(&track.path);
         let mut artwork_changed = false;
-        if Path::new(&track.path).is_file() {
-            if let Ok(meta) = self
+        if music_player_core::cue::playable_exists(&track.path) {
+            let mut resolved_art = self
                 .metadata_engine
                 .read_metadata(Path::new(&track.path), Some(&artwork_cache_dir()))
-            {
-                if meta.artwork_path != track.artwork_path {
-                    let _ = self
-                        .store
-                        .set_track_artwork(&track.path, meta.artwork_path.as_deref());
-                    track.artwork_path = meta.artwork_path;
-                    self.track_cache.insert(track.path.clone(), track.clone());
-                    self.invalidate_view_caches();
-                    artwork_changed = true;
+                .ok()
+                .and_then(|m| m.artwork_path);
+            if resolved_art.is_none() && is_video {
+                if let Some(existing) = track
+                    .artwork_path
+                    .as_deref()
+                    .filter(|p| Path::new(p).is_file())
+                {
+                    resolved_art = Some(existing.to_string());
+                } else {
+                    resolved_art = native_io::extract_video_thumbnail(
+                        Path::new(&track.path),
+                        &artwork_cache_dir(),
+                    );
                 }
+            }
+            if resolved_art != track.artwork_path {
+                let _ = self
+                    .store
+                    .set_track_artwork(&track.path, resolved_art.as_deref());
+                track.artwork_path = resolved_art;
+                self.track_cache.insert(track.path.clone(), track.clone());
+                self.invalidate_view_caches();
+                artwork_changed = true;
             }
         }
 
@@ -296,7 +450,10 @@ impl App {
     }
 
     pub(crate) fn publish_info(&mut self, track: &Track) {
-        let details = self.metadata_engine.inspect_file(Path::new(&track.path)).ok();
+        let details = self
+            .metadata_engine
+            .inspect_file(Path::new(&track.path))
+            .ok();
         let state = self.ui.global::<State>();
         state.set_info_album(ss(&track.album));
         state.set_info_album_artist(ss(&track.album_artist));
@@ -591,10 +748,8 @@ impl App {
         if status.active && !status.paused {
             if !self.scan_timer.running() {
                 let ui_weak = self.ui.as_weak();
-                self.scan_timer.start(
-                    TimerMode::Repeated,
-                    Duration::from_millis(40),
-                    move || {
+                self.scan_timer
+                    .start(TimerMode::Repeated, Duration::from_millis(40), move || {
                         if let Some(ui) = ui_weak.upgrade() {
                             let state = ui.global::<State>();
                             if state.get_scan_active() && !state.get_scan_paused() {
@@ -602,8 +757,7 @@ impl App {
                                 state.set_scan_angle(next);
                             }
                         }
-                    },
-                );
+                    });
             }
         } else if !status.active {
             self.scan_timer.stop();
@@ -735,6 +889,45 @@ impl App {
                 description: ss(""),
             });
         }
+        let smart_ids: HashSet<_> = self
+            .playlists
+            .iter()
+            .filter(|playlist| {
+                self.store
+                    .smart_playlist(&playlist.id)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            })
+            .map(|playlist| playlist.id.clone())
+            .collect();
+        smart_cards.extend(
+            self.playlists
+                .iter()
+                .filter(|playlist| smart_ids.contains(&playlist.id))
+                .map(|playlist| {
+                    let total = self
+                        .store
+                        .get_playlist_entries_page(&playlist.id, None, 0, 1)
+                        .map(|(_, total)| total)
+                        .unwrap_or(0);
+                    PlaylistCardItem {
+                        id: ss(&playlist.id),
+                        name: ss(&playlist.name),
+                        track_count: total as i32,
+                        is_smart: true,
+                        gradient: 1,
+                        initials: ss(""),
+                        description: ss("Updates from your rules"),
+                    }
+                }),
+        );
+        let cards: Vec<_> = cards
+            .into_iter()
+            .filter(|card| !smart_ids.contains(card.id.as_str()))
+            .collect();
+        self.playlists
+            .retain(|playlist| !smart_ids.contains(&playlist.id));
         let names: Vec<SharedString> = self.playlists.iter().map(|p| ss(&p.name)).collect();
         let state = self.ui.global::<State>();
         state.set_playlists(ui_model(cards.clone()).into());
@@ -757,6 +950,7 @@ impl App {
         let state = self.ui.global::<State>();
         state.set_transparent_window(s.bool_or(k::TRANSPARENT_WINDOW, false));
         state.set_window_transparency(s.int_or(k::WINDOW_TRANSPARENCY, 0) as i32);
+        state.set_mini_player_on_open(s.bool_or("mini-player-on-open", false));
         let (backup_count, backup_bytes) =
             music_player_core::backup_directory_stats(&tag_backups_dir());
         let backup_stats = if backup_count == 0 {
@@ -799,6 +993,12 @@ impl App {
         state.set_autoplay_similar(s.bool_or(k::AUTOPLAY_SIMILAR, true));
         state.set_auto_open_side_panel(s.bool_or(k::AUTO_OPEN_PANEL, true));
         state.set_auto_load_lyrics(s.bool_or(k::AUTO_LOAD_LYRICS, true));
+        state.set_lyrics_provider(ss(s
+            .raw("lyrics-provider")
+            .unwrap_or_else(|| "LRCLIB".into())));
+        state.set_lyrics_style(ss(s
+            .raw("lyrics-style")
+            .unwrap_or_else(|| "Classic".into())));
         state.set_seek_from_lyrics(s.bool_or(k::SEEK_FROM_LYRICS, true));
         state.set_lyrics_embed(self.should_embed_lyrics());
         state.set_show_remaining_time(s.bool_or(k::SHOW_REMAINING_TIME, false));
@@ -809,10 +1009,34 @@ impl App {
         state.set_show_list_year(s.bool_or(k::SHOW_YEAR, false));
         state.set_show_list_duration(s.bool_or(k::SHOW_DURATION, true));
         state.set_show_list_favorite(s.bool_or(k::SHOW_FAVORITE, true));
+        state.set_drop_queue_position(ss(s
+            .raw(k::DROP_QUEUE_POSITION)
+            .unwrap_or_else(|| "Play next".into())));
         state.set_check_updates(s.bool_or(k::CHECK_UPDATES, true));
+        state.set_update_tag(ss(s.raw(k::UPDATE_RELEASE_TAG).unwrap_or_default()));
+        state.set_update_available(
+            s.raw(k::UPDATE_RELEASE_TAG)
+                .and_then(|tag| updates::ReleaseVersion::parse(&tag))
+                .zip(updates::ReleaseVersion::parse(updates::current_version()))
+                .is_some_and(|(available, installed)| available > installed),
+        );
+        state.set_update_notes(ss(s.raw(k::UPDATE_RELEASE_NOTES).unwrap_or_default()));
+        let cached_installer = s
+            .raw(k::UPDATE_RELEASE_INSTALLER_URL)
+            .filter(|url| updates::is_installer_url(url))
+            .unwrap_or_default();
+        state.set_update_installer_url(ss(cached_installer));
         state.set_minimize_to_tray(s.bool_or(k::MINIMIZE_TO_TRAY, true));
         state.set_navigation_width(s.int_or(k::NAVIGATION_WIDTH, 232) as i32);
-        state.set_navigation_collapsed(s.bool_or(k::SIDEBAR_COLLAPSED, false));
+        let navigation_mode = s.raw(k::NAVIGATION_MODE).unwrap_or_else(|| {
+            if s.bool_or(k::SIDEBAR_COLLAPSED, false) {
+                "Hidden".into()
+            } else {
+                "Expanded".into()
+            }
+        });
+        state.set_navigation_collapsed(navigation_mode == "Hidden");
+        state.set_navigation_icon_only(navigation_mode == "Icons");
         state.set_browse_width(s.int_or(k::BROWSE_WIDTH, 280) as i32);
         state.set_right_panel_width(s.int_or(k::RIGHT_PANEL_WIDTH, 294) as i32);
         state.set_right_panel_open(
@@ -821,6 +1045,10 @@ impl App {
                 .unwrap_or(true),
         );
         state.set_crossfade_label(ss(crossfade_label(s.crossfade_seconds())));
+        state.set_replay_gain_mode(ss(s
+            .raw(k::REPLAY_GAIN_MODE)
+            .unwrap_or_else(|| "Off".into())));
+        state.set_gapless_playback(s.bool_or(k::GAPLESS_PLAYBACK, true));
         state.set_eq_preset(ss(s.eq_current()));
         state.set_recent_searches(
             ui_model(s.recent_searches().into_iter().map(ss).collect::<Vec<_>>()).into(),
@@ -937,12 +1165,18 @@ impl App {
     pub(crate) fn publish_eq_state(&mut self, refresh_devices: bool) {
         let mut presets: Vec<String> = vec!["Off".into(), "Custom".into(), "Normal".into()];
         for p in self.engine.built_in_preset_names() {
-            if !presets.iter().any(|existing| existing.eq_ignore_ascii_case(&p)) {
+            if !presets
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&p))
+            {
                 presets.push(p);
             }
         }
         for p in self.settings.saved_eq_preset_names() {
-            if !presets.iter().any(|existing| existing.eq_ignore_ascii_case(&p)) {
+            if !presets
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&p))
+            {
                 presets.push(p);
             }
         }
@@ -1023,6 +1257,17 @@ impl App {
                 }
             })
             .collect();
+        let mut audio_items = Vec::new();
+        let mut video_items = Vec::new();
+        for item in &items {
+            if item.kind.eq_ignore_ascii_case("Video") {
+                video_items.push(item.clone());
+            } else {
+                audio_items.push(item.clone());
+            }
+        }
+        let audio_all = !audio_items.is_empty() && audio_items.iter().all(|i| i.enabled);
+        let video_all = !video_items.is_empty() && video_items.iter().all(|i| i.enabled);
         let ignored: Vec<SharedString> = self
             .settings
             .ignored_directories()
@@ -1031,7 +1276,31 @@ impl App {
             .collect();
         let state = self.ui.global::<State>();
         state.set_exclusion_extensions(ui_model(items).into());
+        state.set_exclusion_audio_extensions(ui_model(audio_items).into());
+        state.set_exclusion_video_extensions(ui_model(video_items).into());
+        state.set_exclusion_audio_all_enabled(audio_all);
+        state.set_exclusion_video_all_enabled(video_all);
         state.set_ignored_directories(ui_model(ignored).into());
+    }
+
+    pub(crate) fn publish_release_history(&self) {
+        use music_player_core::settings::keys as k;
+        let releases = self
+            .settings
+            .raw(k::UPDATE_RELEASE_HISTORY)
+            .and_then(|json| serde_json::from_str::<Vec<updates::Release>>(&json).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .take(8)
+            .map(|release| ReleaseItem {
+                tag: ss(release.tag),
+                prerelease: release.prerelease,
+                url: ss(release.url),
+            })
+            .collect::<Vec<_>>();
+        self.ui
+            .global::<State>()
+            .set_release_history(ui_model(releases).into());
     }
 
     pub(crate) fn publish_about(&mut self) {
@@ -1071,9 +1340,13 @@ impl App {
             },
             AboutComponentItem {
                 name: ss("LibVLC"),
-                description: ss("Local media playback engine and codecs included by the Windows package"),
+                description: ss(
+                    "Local media playback engine and codecs included by the Windows package",
+                ),
                 version: ss("3.0.24"),
-                license: ss("LGPL-2.1-or-later; bundled modules and plugins may carry additional notices"),
+                license: ss(
+                    "LGPL-2.1-or-later; bundled modules and plugins may carry additional notices",
+                ),
                 source: ss("VideoLAN VLC"),
             },
             AboutComponentItem {
@@ -1105,38 +1378,10 @@ impl App {
                 source: ss("microsoft/windows-rs"),
             },
         ];
-        let mut releases = vec![
-            ReleaseItem {
-                tag: ss("v1.0.4"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.4"),
-            },
-            ReleaseItem {
-                tag: ss("v1.0.3"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.3"),
-            },
-            ReleaseItem {
-                tag: ss("v1.0.2"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.2"),
-            },
-            ReleaseItem {
-                tag: ss("v1.0.1"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.1"),
-            },
-            ReleaseItem {
-                tag: ss("v1.0.0"),
-                prerelease: false,
-                url: ss("https://github.com/kalabhaftu/music-player/releases/tag/v1.0.0"),
-            },
-        ];
-        releases.truncate(8);
         let state = self.ui.global::<State>();
         state.set_about_rows(ui_model(rows).into());
         state.set_about_components(ui_model(components).into());
-        state.set_release_history(ui_model(releases).into());
+        self.publish_release_history();
     }
 
     // ---- View data (port of MainWindow.WebUi.Data.cs query layer) -----------
@@ -1178,7 +1423,11 @@ impl App {
 
         if view == "Playlist" && !playlist_id.trim().is_empty() {
             if let Ok(Some(pl)) = self.store.get_playlist(&playlist_id) {
-                return pl.paths.into_iter().filter(|p| Path::new(p).exists()).collect();
+                return pl
+                    .paths
+                    .into_iter()
+                    .filter(|p| music_player_core::cue::playable_exists(p))
+                    .collect();
             }
             return Vec::new();
         }
@@ -1231,7 +1480,7 @@ impl App {
         };
         tracks
             .into_iter()
-            .filter(|t| Path::new(&t.path).exists())
+            .filter(|t| music_player_core::cue::playable_exists(&t.path))
             .map(|t| t.path)
             .collect()
     }
@@ -1268,8 +1517,7 @@ impl App {
                     ..TrackQuery::default()
                 })
             }
-        } else if view.eq_ignore_ascii_case("Artist")
-            || group_column.eq_ignore_ascii_case("artist")
+        } else if view.eq_ignore_ascii_case("Artist") || group_column.eq_ignore_ascii_case("artist")
         {
             let artist = if !group_value.trim().is_empty() {
                 group_value
@@ -1289,8 +1537,7 @@ impl App {
                     ..TrackQuery::default()
                 })
             }
-        } else if view.eq_ignore_ascii_case("Folder")
-            || group_column.eq_ignore_ascii_case("folder")
+        } else if view.eq_ignore_ascii_case("Folder") || group_column.eq_ignore_ascii_case("folder")
         {
             let folder = if !group_value.trim().is_empty() {
                 group_value
@@ -1317,8 +1564,8 @@ impl App {
             None
         };
 
-        let is_artist_ctx = view.eq_ignore_ascii_case("Artist")
-            || group_column.eq_ignore_ascii_case("artist");
+        let is_artist_ctx =
+            view.eq_ignore_ascii_case("Artist") || group_column.eq_ignore_ascii_case("artist");
         let mut paths = if let Some(q) = query {
             self.store
                 .query_track_page(&q)
@@ -1350,8 +1597,151 @@ impl App {
         paths
     }
 
-    pub(crate) fn refresh_view(&mut self) {
+    pub(crate) fn publish_listening_profile(&mut self) {
+        self.persist_listening_time();
         let state = self.ui.global::<State>();
+        state.set_stats_loading(true);
+        state.set_stats_error(ss(""));
+        let generation = self.query_generation;
+        let store = self.store.clone();
+        std::thread::spawn(move || {
+            let profile = store.listening_profile().map_err(|error| error.to_string());
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| {
+                    let state = app.ui.global::<State>();
+                    if app.query_generation != generation || state.get_view() != "Listening Stats" {
+                        return;
+                    }
+                    state.set_stats_loading(false);
+                    let profile = match profile {
+                        Ok(profile) => profile,
+                        Err(_) => {
+                            state.set_stats_error(ss("Could not load listening statistics."));
+                            return;
+                        }
+                    };
+                    let minutes = profile.heard_ms / 60_000;
+                    let duration = if minutes >= 60 {
+                        format!("{} hr {} min", minutes / 60, minutes % 60)
+                    } else {
+                        format!("{minutes} min")
+                    };
+                    let ranks = |rows: Vec<(String, u64)>| {
+                        let max_plays = rows
+                            .iter()
+                            .map(|(_, plays)| *plays)
+                            .max()
+                            .unwrap_or(1)
+                            .max(1) as f32;
+                        ui_model(
+                            rows.into_iter()
+                                .map(|(label, plays)| ListeningRankItem {
+                                    label: ss(label),
+                                    plays: ss(plays.to_string()),
+                                    share: plays as f32 / max_plays,
+                                })
+                                .collect(),
+                        )
+                    };
+                    let top_tracks = ui_model(
+                        profile
+                            .top_tracks
+                            .into_iter()
+                            .map(|track| {
+                                let id = music_player_core::track_id_for_path(&track.path);
+                                app.id_to_path.insert(id.clone(), track.path.clone());
+                                let seed = if !track.album.is_empty() {
+                                    &track.album
+                                } else if !track.artist.is_empty() {
+                                    &track.artist
+                                } else {
+                                    &track.title
+                                };
+                                let (has_cover, cover) = track
+                                    .artwork_path
+                                    .as_deref()
+                                    .and_then(|path| native_io::artwork_preview(Path::new(path)))
+                                    .map(|image| (true, image))
+                                    .unwrap_or((false, Image::default()));
+                                ListeningTrackItem {
+                                    id: ss(id),
+                                    title: ss(&track.title),
+                                    artist: ss(&track.artist),
+                                    album: ss(&track.album),
+                                    plays: ss(track.plays.to_string()),
+                                    initials: ss(initials(&track.title)),
+                                    gradient: gradient_slot(seed) as i32,
+                                    has_cover,
+                                    cover,
+                                }
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    let mut recent = Vec::<ListeningHistoryItem>::new();
+                    let mut recent_details = Vec::<ListeningHistoryItem>::new();
+                    let mut recent_indices = HashMap::<String, usize>::new();
+                    for entry in profile.recent_plays {
+                        let path_key = entry.path.to_lowercase();
+                        let id = music_player_core::track_id_for_path(&entry.path);
+                        app.id_to_path.insert(id.clone(), entry.path.clone());
+                        let timestamp = chrono::DateTime::parse_from_rfc3339(&entry.played_utc)
+                            .map(|date| {
+                                date.with_timezone(&chrono::Local)
+                                    .format("%b %e, %Y · %H:%M")
+                                    .to_string()
+                            })
+                            .unwrap_or(entry.played_utc);
+                        let (has_cover, cover) = entry
+                            .artwork_path
+                            .as_deref()
+                            .and_then(|path| native_io::artwork_preview(Path::new(path)))
+                            .map(|image| (true, image))
+                            .unwrap_or((false, Image::default()));
+                        let item = ListeningHistoryItem {
+                            id: ss(id),
+                            title: ss(&entry.title),
+                            artist: ss(&entry.artist),
+                            timestamp: ss(timestamp),
+                            plays: ss("1"),
+                            initials: ss(initials(&entry.title)),
+                            gradient: gradient_slot(&entry.title) as i32,
+                            has_cover,
+                            cover,
+                        };
+                        recent_details.push(item.clone());
+                        if let Some(index) = recent_indices.get(&path_key).copied() {
+                            let plays = recent[index].plays.parse::<u64>().unwrap_or(1) + 1;
+                            recent[index].plays = ss(plays.to_string());
+                        } else {
+                            recent_indices.insert(path_key, recent.len());
+                            recent.push(item);
+                        }
+                    }
+                    state.set_stats_total_plays(ss(profile.total_plays.to_string()));
+                    state.set_stats_listening_time(ss(duration));
+                    state.set_stats_tracks_played(ss(profile.tracks_played.to_string()));
+                    state.set_stats_tracks(top_tracks.into());
+                    state.set_stats_artists(ranks(profile.top_artists).into());
+                    state.set_stats_genres(ranks(profile.top_genres).into());
+                    state.set_stats_history(ui_model(recent).into());
+                    state.set_stats_history_details(ui_model(recent_details).into());
+                });
+            });
+        });
+    }
+
+    pub(crate) fn clear_track_rows(&mut self) {
+        self.view_paths.clear();
+        let state = self.ui.global::<State>();
+        state.set_tracks(ui_model(Vec::<TrackItem>::new()).into());
+        state.set_tracks_total(0);
+        state.set_can_load_more(false);
+    }
+
+    pub(crate) fn refresh_view(&mut self) {
+        self.advance_query_generation();
+        let ui = self.ui.clone_strong();
+        let state = ui.global::<State>();
         let view = state.get_view().to_string();
         let search = state.get_view_search().to_string();
         let group_column = state.get_view_group_column().to_string();
@@ -1359,9 +1749,16 @@ impl App {
         let playlist_id = state.get_view_playlist_id().to_string();
         let sort_name = state.get_view_sort().to_string();
         let descending = state.get_view_descending();
-        if view == "Search" && search != state.get_search_results_query().to_string() {
+        if view != "Search" {
+            state.set_search_results_query(ss(""));
+        } else if search != state.get_search_results_query().as_str() {
             self.tracks_offset = 0;
             self.groups_offset = 0;
+            self.clear_track_rows();
+            state.set_search_song_count(0);
+            state.set_search_album_count(0);
+            state.set_search_artist_count(0);
+            state.set_search_playlist_count(0);
             state.set_search_results_query(ss(&search));
             state.set_search_song_offset(0);
             state.set_search_album_offset(0);
@@ -1369,6 +1766,10 @@ impl App {
             state.set_search_playlist_offset(0);
         }
         let search_song_offset = state.get_search_song_offset().max(0) as u32;
+        if view == "Search" && search.trim().is_empty() {
+            state.set_page_loading(false);
+            return;
+        }
         drop(state);
 
         let playing = self
@@ -1376,6 +1777,10 @@ impl App {
             .as_ref()
             .map(|t| t.path.clone())
             .unwrap_or_default();
+        if view == "Listening Stats" {
+            self.publish_listening_profile();
+            return;
+        }
         if view == "Playlist" {
             self.publish_playlist(&playlist_id, &playing);
             self.ui
@@ -1438,7 +1843,8 @@ impl App {
                     self.id_to_path = cached_id_map.clone();
                     if let Some(current) = &self.current {
                         self.id_to_path.insert(current.id(), current.path.clone());
-                        self.id_to_path.insert(current.path.clone(), current.path.clone());
+                        self.id_to_path
+                            .insert(current.path.clone(), current.path.clone());
                     }
                     let state = self.ui.global::<State>();
                     state.set_tracks(ui_model(cached_items.clone()).into());
@@ -1740,6 +2146,21 @@ impl App {
         }
     }
 
+    fn publish_release_categories(&self) {
+        let state = self.ui.global::<State>();
+        let matching = |category: &str| {
+            self.group_items
+                .iter()
+                .filter(|item| item.release_category.as_str() == category)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        state.set_release_albums(ui_model(matching("Albums")).into());
+        state.set_release_eps(ui_model(matching("EPs")).into());
+        state.set_release_singles(ui_model(matching("Singles")).into());
+        state.set_release_unknown(ui_model(matching("Unknown")).into());
+    }
+
     pub(crate) fn publish_groups(&mut self, view: &str, search: &str) {
         let hide_dupes = self
             .settings
@@ -1754,7 +2175,8 @@ impl App {
         };
         let cache_key = format!("{}:{}:{}", view, search, hide_dupes);
         if self.groups_offset == 0 && view != "Search" {
-            if let Some((epoch, cached_items, cached_total)) = self.group_view_cache.get(&cache_key) {
+            if let Some((epoch, cached_items, cached_total)) = self.group_view_cache.get(&cache_key)
+            {
                 if *epoch == self.library_epoch {
                     self.group_items = cached_items.clone();
                     self.group_total = *cached_total;
@@ -1763,6 +2185,7 @@ impl App {
                     state.set_groups(ui_model(self.group_items.clone()).into());
                     state.set_group_rows(ui_model(rows).into());
                     state.set_groups_total(*cached_total as i32);
+                    self.publish_release_categories();
                     return;
                 }
             }
@@ -1774,7 +2197,11 @@ impl App {
             epoch: self.library_epoch,
             payload: QueryPayload::GroupPage {
                 column: column.to_string(),
-                search: if view == "Search" { Some(search.to_string()) } else { None },
+                search: if view == "Search" {
+                    Some(search.to_string())
+                } else {
+                    None
+                },
                 offset: self.groups_offset as u32,
                 limit: 60,
                 hide_dupes,
@@ -1853,10 +2280,18 @@ impl App {
     }
 
     pub(crate) fn publish_playlist(&mut self, playlist_id: &str, playing: &str) {
+        let is_smart = self
+            .store
+            .smart_playlist(playlist_id)
+            .ok()
+            .flatten()
+            .is_some();
+        self.ui.global::<State>().set_playlist_is_smart(is_smart);
         self.id_to_path.clear();
         if let Some(current) = &self.current {
             self.id_to_path.insert(current.id(), current.path.clone());
-            self.id_to_path.insert(current.path.clone(), current.path.clone());
+            self.id_to_path
+                .insert(current.path.clone(), current.path.clone());
         }
         let Some(playlist) = self.store.get_playlist(playlist_id).ok().flatten() else {
             let state = self.ui.global::<State>();
@@ -1871,11 +2306,7 @@ impl App {
             state.set_view_subtitle(ss(""));
             return;
         };
-        let search = self
-            .ui
-            .global::<State>()
-            .get_view_search()
-            .to_string();
+        let search = self.ui.global::<State>().get_view_search().to_string();
         let offset = self.tracks_offset.min(u32::MAX as usize) as u32;
         let page_size = TRACK_PAGE_SIZE.min(u32::MAX as usize) as u32;
         let (entries, total) = self
@@ -1914,7 +2345,11 @@ impl App {
         state.set_view_subtitle(ss(format!(
             "{} {}tracks",
             total,
-            if search.trim().is_empty() { "" } else { "matching " }
+            if search.trim().is_empty() {
+                ""
+            } else {
+                "matching "
+            }
         )));
         state.set_page_loading(false);
         self.view_paths = self
@@ -2007,9 +2442,9 @@ impl App {
         let hide_dupes = self
             .settings
             .bool_or(music_player_core::settings::keys::HIDE_DUPLICATES, true);
-        let Ok((groups, total)) = self
-            .store
-            .query_group_page("album", Some(&artist), offset, 30, hide_dupes)
+        let Ok((groups, total)) =
+            self.store
+                .query_group_page("album", Some(&artist), offset, 30, hide_dupes)
         else {
             return;
         };
@@ -2027,9 +2462,23 @@ impl App {
     }
 
     pub(crate) fn save_lyrics_for_path(&self, path: &str, text: &str, embed: bool) -> bool {
-        if embed {
+        let cached = self
+            .store
+            .cache_lyrics(
+                path,
+                &music_player_core::db::lyrics::CachedLyrics {
+                    raw: text.to_string(),
+                    source: "user".into(),
+                    timed: !music_player_core::lyrics::parse_lyrics(text)
+                        .lines
+                        .is_empty(),
+                    pinned: true,
+                },
+            )
+            .is_ok();
+        let stored = if embed {
             let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
-            if TagEditor::new(tag_backups_dir())
+            TagEditor::new(tag_backups_dir())
                 .with_max_total_bytes(max_bytes)
                 .save(
                     path,
@@ -2039,38 +2488,325 @@ impl App {
                     },
                 )
                 .is_ok()
-            {
-                return true;
+        } else {
+            false
+        };
+        let stored = stored || write_sidecar(path, text).is_ok();
+        cached || stored
+    }
+
+    pub(crate) fn active_lyrics_provider(&self) -> String {
+        self.lyrics_session_provider.clone().unwrap_or_else(|| {
+            self.settings
+                .raw(music_player_core::settings::keys::LYRICS_PROVIDER)
+                .unwrap_or_else(|| "LRCLIB".into())
+        })
+    }
+
+    pub(crate) fn active_lyrics_style(&self) -> String {
+        self.lyrics_session_style.clone().unwrap_or_else(|| {
+            self.settings
+                .raw(music_player_core::settings::keys::LYRICS_STYLE)
+                .unwrap_or_else(|| "Classic".into())
+        })
+    }
+
+    pub(crate) fn clear_lyrics_session_overrides(&mut self) {
+        let provider_changed = self.lyrics_session_provider.take().is_some();
+        if provider_changed {
+            self.lyrics_provider_generation = self.lyrics_provider_generation.wrapping_add(1);
+            self.lyrics_cache.clear();
+            self.lyrics_retry_schedule.clear();
+            music_player_core::LocalAppLog::shared().info(
+                "lyrics-provider",
+                "Cleared the session provider override; the configured default is active again.",
+            );
+        }
+        self.lyrics_session_style = None;
+        self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
+        self.auto_lyrics_rx = None;
+        let state = self.ui.global::<State>();
+        state.set_lyrics_session_provider(ss(""));
+        state.set_lyrics_session_style(ss(""));
+        state.set_lyrics_searching(false);
+        if provider_changed {
+            self.prefetch_upcoming_tracks();
+        }
+    }
+
+    pub(crate) fn select_lyrics_session_provider(&mut self, profile: &str) {
+        if !music_player_core::lyrics::providers::PROVIDER_OPTIONS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(profile))
+        {
+            return;
+        }
+        if self.lyrics_session_provider.as_deref() != Some(profile) {
+            self.lyrics_provider_generation = self.lyrics_provider_generation.wrapping_add(1);
+            self.lyrics_cache.clear();
+            self.lyrics_retry_schedule.clear();
+            music_player_core::LocalAppLog::shared().info(
+                "lyrics-provider",
+                &format!(
+                    "Session provider changed to {profile}; current and upcoming tracks will use it."
+                ),
+            );
+        }
+        self.lyrics_session_provider = Some(profile.to_string());
+        self.ui
+            .global::<State>()
+            .set_lyrics_session_provider(ss(profile));
+        if let Some(track) = self.current.clone() {
+            if !self.is_video_path(&track.path) {
+                self.fetch_lyrics_for_provider(&track, profile, true);
             }
         }
-        write_sidecar(path, text).is_ok()
+        // The existing queue jobs were started with the previous provider. Their
+        // generation is now stale, so immediately refill those upcoming entries
+        // with the session-selected provider too.
+        self.prefetch_upcoming_tracks();
+    }
+
+    pub(crate) fn select_lyrics_session_style(&mut self, style: &str) {
+        if !matches!(style, "Classic" | "Word by word") {
+            return;
+        }
+        self.lyrics_session_style = Some(style.to_string());
+        let state = self.ui.global::<State>();
+        state.set_lyrics_session_style(ss(style));
+        let needs_word_timing = style == "Word by word"
+            && !self
+                .lyrics_doc
+                .as_ref()
+                .is_some_and(|document| document.has_word_timing());
+        if needs_word_timing {
+            if let Some(track) = self.current.clone() {
+                self.load_lyrics(&track);
+            }
+            self.prefetch_upcoming_tracks();
+        } else if self.engine.is_playing() {
+            let position = self.engine.position_ms();
+            self.update_lyrics_position(position);
+        }
+    }
+
+    fn schedule_lyrics_retry(&mut self, path: &str, failed: bool) {
+        let key = path.to_lowercase();
+        let previous_attempts = self
+            .lyrics_retry_schedule
+            .get(&key)
+            .map(|(_, attempts)| *attempts)
+            .unwrap_or(0);
+        let attempts = previous_attempts.saturating_add(1).min(5);
+        let delay = if failed {
+            match attempts {
+                1 => Duration::from_secs(3),
+                2 => Duration::from_secs(10),
+                3 => Duration::from_secs(30),
+                4 => Duration::from_secs(60),
+                _ => Duration::from_secs(120),
+            }
+        } else {
+            match attempts {
+                // A miss can also mean the service was unavailable and its
+                // provider adapter returned no match. Retry that case soon,
+                // then back off to protect provider rate limits.
+                1 => Duration::from_secs(10),
+                2 => Duration::from_secs(30),
+                3 => Duration::from_secs(60),
+                4 => Duration::from_secs(180),
+                _ => Duration::from_secs(300),
+            }
+        };
+        self.trim_lyrics_retry_schedule();
+        self.lyrics_retry_schedule
+            .insert(key, (Instant::now() + delay, attempts));
+    }
+
+    pub(crate) fn poll_lyrics_retries(&mut self) {
+        use music_player_core::settings::keys as k;
+        let auto_load = self.settings.bool_or(k::AUTO_LOAD_LYRICS, true);
+        let session_provider = self.lyrics_session_provider.is_some();
+        if !auto_load && !session_provider {
+            self.lyrics_retry_schedule.clear();
+            return;
+        }
+
+        let now = Instant::now();
+        let due: Vec<String> = self
+            .lyrics_retry_schedule
+            .iter()
+            .filter_map(|(path, (deadline, _))| (*deadline <= now).then_some(path.clone()))
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+
+        let current_path = self.current.as_ref().map(|track| track.path.clone());
+        let upcoming: Vec<String> = self
+            .coordinator
+            .queue()
+            .entries()
+            .iter()
+            .skip(
+                self.coordinator
+                    .queue()
+                    .current_index()
+                    .map_or(0, |index| index.saturating_add(1)),
+            )
+            .take(5)
+            .cloned()
+            .collect();
+        let mut retry_current = None;
+        let mut retry_queue = false;
+
+        for path in due {
+            let matches_current = current_path
+                .as_deref()
+                .is_some_and(|current| current.eq_ignore_ascii_case(&path));
+            if matches_current && !self.is_video_path(&path) {
+                if self.auto_lyrics_rx.is_none() {
+                    let attempts = self
+                        .lyrics_retry_schedule
+                        .get(&path)
+                        .map(|(_, attempts)| *attempts)
+                        .unwrap_or(1);
+                self.trim_lyrics_retry_schedule();
+                self.lyrics_retry_schedule.insert(
+                        path.to_lowercase(),
+                        (now + Duration::from_secs(3600), attempts),
+                    );
+                    if let Some(current_path) = current_path.as_ref() {
+                        self.lyrics_cache.remove(current_path);
+                    }
+                    retry_current = current_path.clone();
+                }
+            } else if auto_load || session_provider {
+                if let Some(queue_path) = upcoming
+                    .iter()
+                    .find(|queue_path| queue_path.eq_ignore_ascii_case(&path))
+                    .filter(|queue_path| !self.is_video_path(queue_path))
+                {
+                    let attempts = self
+                        .lyrics_retry_schedule
+                        .get(&path)
+                        .map(|(_, attempts)| *attempts)
+                        .unwrap_or(1);
+                    self.trim_lyrics_retry_schedule();
+                    self.lyrics_retry_schedule.insert(
+                        path.to_lowercase(),
+                        (now + Duration::from_secs(3600), attempts),
+                    );
+                    self.lyrics_cache.remove(queue_path);
+                    retry_queue = true;
+                } else {
+                    self.lyrics_retry_schedule.remove(&path.to_lowercase());
+                }
+            } else {
+                self.lyrics_retry_schedule.remove(&path.to_lowercase());
+            }
+        }
+
+        if let Some(path) = retry_current {
+            if let Some(track) = self
+                .current
+                .as_ref()
+                .filter(|track| track.path.eq_ignore_ascii_case(&path))
+                .cloned()
+            {
+                LocalAppLog::shared().info(
+                    "lyrics-retry",
+                    &format!(
+                        "Retrying lyrics lookup for '{}' after its backoff.",
+                        track.title
+                    ),
+                );
+                if let Some(profile) = self.lyrics_session_provider.clone() {
+                    self.fetch_lyrics_for_provider(&track, &profile, true);
+                } else {
+                    self.load_lyrics(&track);
+                    if self.lyrics_timed {
+                        self.lyrics_retry_schedule.remove(&path.to_lowercase());
+                    }
+                }
+            }
+        }
+        if retry_queue {
+            LocalAppLog::shared().info(
+                "lyrics-retry",
+                "Retrying lyrics preloads for upcoming queue tracks after their backoff.",
+            );
+            self.prefetch_upcoming_tracks();
+        }
+    }
+
+    fn fetch_lyrics_for_provider(&mut self, track: &Track, profile: &str, forced: bool) {
+        self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
+        let generation = self.lyrics_request_generation;
+        let track = track.clone();
+        let path = track.path.clone();
+        let profile = profile.to_string();
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.auto_lyrics_rx = Some(rx);
+        self.lyrics_in_flight.insert(track.path.to_lowercase());
+        self.ui.global::<State>().set_lyrics_searching(true);
+        std::thread::spawn(move || {
+            let mut client = music_player_core::lyrics::LrclibSearchClient::new();
+            let result = music_player_core::lyrics::providers::search_with_timing_preference(
+                &mut client,
+                &track,
+                &profile,
+                prefer_word_timing,
+            );
+            let completed_path = path.clone();
+            let _ = tx.send((path, generation, forced, result));
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| {
+                    app.lyrics_in_flight.remove(&completed_path.to_lowercase());
+                    app.poll_lyrics_search();
+                });
+            });
+        });
     }
 
     pub(crate) fn load_lyrics(&mut self, track: &Track) {
+        self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
+        self.auto_lyrics_rx = None;
         self.lyrics_target = Some(track.path.clone());
         self.lyrics_doc = None;
         self.lyrics_raw = None;
         self.lyrics_timed = false;
-        self.lyrics_active = -1;
-        self.auto_lyrics_rx = None;
 
         if self.is_video_path(&track.path) {
             let state = self.ui.global::<State>();
             state.set_lyrics_lines(ui_model(Vec::<LyricLineItem>::new()).into());
             state.set_lyrics_source(ss("Video tracks do not use song lyrics."));
+            state.set_lyrics_removed(false);
             state.set_lyrics_timed(false);
             state.set_lyrics_active_line(-1);
+            state.set_lyrics_word_bytes(0);
             state.set_lyrics_scroll_paused(false);
             return;
         }
 
+        // Explicit selections take precedence and need no metadata reads.
+        let cached = self.store.cached_lyrics(&track.path).ok().flatten();
+        let pinned = cached.as_ref().is_some_and(|entry| entry.pinned);
+        let lyrics_removed = cached.as_ref().is_some_and(|entry| {
+            entry.pinned && entry.source.eq_ignore_ascii_case("user") && entry.raw.trim().is_empty()
+        });
         // Match LyricsFiles.cs: check sidecar and embedded; timed beats untimed!
-        let sidecar = read_sidecar(&track.path);
+        let sidecar = if pinned {
+            None
+        } else {
+            read_sidecar(&track.path)
+        };
         let sidecar_timed = sidecar
             .as_deref()
-            .map(|s| !parse_lrc(s).lines.is_empty())
+            .map(|s| !music_player_core::lyrics::parse_lyrics(s).lines.is_empty())
             .unwrap_or(false);
-        let embedded = if sidecar_timed {
+        let embedded = if pinned || sidecar_timed {
             None
         } else {
             self.metadata_engine
@@ -2081,17 +2817,30 @@ impl App {
         };
         let embedded_timed = embedded
             .as_deref()
-            .map(|s| !parse_lrc(s).lines.is_empty())
+            .map(|s| !music_player_core::lyrics::parse_lyrics(s).lines.is_empty())
             .unwrap_or(false);
 
-        let (text, source) = if sidecar_timed {
+        let (text, source) = if let Some(entry) = cached.as_ref().filter(|entry| entry.pinned) {
+            (
+                if entry.raw.trim().is_empty() {
+                    None
+                } else {
+                    Some(entry.raw.clone())
+                },
+                entry.source.as_str(),
+            )
+        } else if sidecar_timed {
             (sidecar, "sidecar")
         } else if embedded_timed {
             (embedded, "embedded")
+        } else if let Some(entry) = cached.as_ref().filter(|entry| entry.timed) {
+            (Some(entry.raw.clone()), entry.source.as_str())
         } else if sidecar.is_some() {
             (sidecar, "sidecar")
         } else if embedded.is_some() {
             (embedded, "embedded")
+        } else if let Some(entry) = cached.as_ref().filter(|entry| !entry.raw.trim().is_empty()) {
+            (Some(entry.raw.clone()), entry.source.as_str())
         } else {
             (None, "none")
         };
@@ -2099,44 +2848,105 @@ impl App {
         let has_text = text.is_some();
         if let Some(ref text_val) = text {
             self.lyrics_raw = Some(text_val.clone());
-            let doc = parse_lrc(text_val);
+            let doc = music_player_core::lyrics::parse_lyrics(text_val);
             self.lyrics_timed = !doc.lines.is_empty();
             for line in &doc.lines {
                 lines.push(LyricLineItem {
                     text: ss(&line.text),
-                    is_active: false,
-                    is_past: false,
-                    is_upcoming: true,
+                    has_words: !line.words.is_empty(),
+                    backing: ss(&line.backing),
+                    translation: ss(&line.translation),
+                    romanization: ss(&line.romanization),
                 });
             }
             if !self.lyrics_timed {
-                for plain in text_val.lines().filter(|l| !l.trim().is_empty()) {
+                for plain in music_player_core::lyrics::display_plain_lyrics(text_val).lines() {
                     lines.push(LyricLineItem {
                         text: ss(plain),
-                        is_active: false,
-                        is_past: false,
-                        is_upcoming: true,
+                        ..Default::default()
                     });
                 }
             }
             self.lyrics_doc = Some(doc);
         }
-        let state = self.ui.global::<State>();
-        state.set_lyrics_lines(ui_model(lines).into());
         let has_local_lyrics = !self
             .lyrics_doc
             .as_ref()
             .map(|d| d.lines.is_empty())
             .unwrap_or(true)
             || has_text;
+        if track.has_lyrics != has_local_lyrics {
+            self.update_persisted_lyrics_status(&track.path, has_local_lyrics);
+        }
+        let state = self.ui.global::<State>();
+        state.set_lyrics_lines(ui_model(lines).into());
         state.set_has_lyrics(has_local_lyrics);
+        state.set_lyrics_removed(lyrics_removed);
         state.set_lyrics_source(ss(source));
         state.set_lyrics_timed(self.lyrics_timed);
         state.set_lyrics_scroll_paused(false);
         state.set_lyrics_active_line(-1);
+        state.set_lyrics_word_bytes(0);
 
-        // If local lyrics are already timed, no need to query online.
-        if self.lyrics_timed {
+        // A provider selected from the lyrics menu is a session override. Keep
+        // local lyrics visible as a fallback while that provider is queried,
+        // then let the selected result replace them when available.
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
+        let has_word_timing = self
+            .lyrics_doc
+            .as_ref()
+            .is_some_and(|document| document.has_word_timing());
+        let needs_word_timing_upgrade = prefer_word_timing && self.lyrics_timed && !has_word_timing;
+
+        // Removing lyrics is an explicit per-track choice. A session provider
+        // must not silently undo it; the Find lyrics action can still bypass
+        // this pin when the user asks to search again.
+        if lyrics_removed {
+            state.set_lyrics_searching(false);
+            return;
+        }
+
+        if self.lyrics_session_provider.is_some() {
+            let now = Instant::now();
+            if let Some((cached_at, cached_match, _)) = self.lyrics_cache.get(&track.path).cloned()
+            {
+                let ttl = if cached_match.as_ref().is_some_and(|matched| matched.timed) {
+                    Duration::from_secs(30 * 60)
+                } else {
+                    Duration::from_secs(5 * 60)
+                };
+                let cached_has_word_timing = cached_match.as_ref().is_some_and(|matched| {
+                    music_player_core::lyrics::providers::has_word_timing(&matched.raw)
+                });
+                let cached_needs_word_timing = prefer_word_timing
+                    && cached_match
+                        .as_ref()
+                        .is_some_and(|matched| matched.timed && !cached_has_word_timing);
+                if now.duration_since(cached_at) < ttl && !cached_needs_word_timing {
+                    drop(state);
+                    if let Some(matched) = cached_match {
+                        self.apply_online_lyrics_match(&matched, &track.path, false);
+                    } else {
+                        self.ui.global::<State>().set_lyrics_searching(false);
+                    }
+                    return;
+                }
+            }
+            let key = track.path.to_lowercase();
+            if self.lyrics_in_flight.contains(&key) {
+                state.set_lyrics_searching(true);
+                return;
+            }
+            drop(state);
+            if let Some(profile) = self.lyrics_session_provider.clone() {
+                self.fetch_lyrics_for_provider(track, &profile, true);
+            }
+            return;
+        }
+
+        // Preserve explicitly chosen lyrics (including an explicit removal).
+        // Timed local or cached lyrics also avoid an unnecessary online lookup.
+        if pinned || (self.lyrics_timed && !needs_word_timing_upgrade) {
             state.set_lyrics_searching(false);
             return;
         }
@@ -2158,7 +2968,14 @@ impl App {
             } else {
                 std::time::Duration::from_secs(5 * 60)
             };
-            if now.duration_since(cached_at) < duration {
+            let cached_has_word_timing = cached_match.as_ref().is_some_and(|matched| {
+                music_player_core::lyrics::providers::has_word_timing(&matched.raw)
+            });
+            let cached_needs_word_timing = prefer_word_timing
+                && cached_match
+                    .as_ref()
+                    .is_some_and(|matched| matched.timed && !cached_has_word_timing);
+            if now.duration_since(cached_at) < duration && !cached_needs_word_timing {
                 if let Some(matched) = cached_match {
                     if !has_local_lyrics || matched.timed {
                         self.apply_online_lyrics_match(&matched, &track.path, !already_persisted);
@@ -2176,7 +2993,7 @@ impl App {
         }
 
         let key = track.path.to_lowercase();
-        if self.lyrics_in_flight.contains(&key) {
+        if self.lyrics_in_flight.contains(&key) && self.lyrics_session_provider.is_none() {
             // Prefetch already running for this track; poll_lyrics_search will apply it when done.
             state.set_lyrics_searching(true);
             return;
@@ -2186,18 +3003,27 @@ impl App {
         self.lyrics_in_flight.insert(key);
         state.set_lyrics_searching(true);
         let track_path = track.path.clone();
-        let track_title = track.title.clone();
-        let track_artist = track.artist.clone();
-        let track_duration = (track.duration_ms as f64) / 1000.0;
+        let track = track.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.auto_lyrics_rx = Some(rx);
 
+        let profile = self.active_lyrics_provider();
+        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
+        let generation = self.lyrics_request_generation;
+        let forced = self.lyrics_session_provider.is_some();
         std::thread::spawn(move || {
             let mut client = music_player_core::lyrics::LrclibSearchClient::new();
-            let result = client.search_best_match(&track_title, &track_artist, track_duration);
-            let _ = tx.send((track_path, result));
-            let _ = slint::invoke_from_event_loop(|| {
+            let result = music_player_core::lyrics::providers::search_with_timing_preference(
+                &mut client,
+                &track,
+                &profile,
+                prefer_word_timing,
+            );
+            let completed_path = track_path.clone();
+            let _ = tx.send((track_path, generation, forced, result));
+            let _ = slint::invoke_from_event_loop(move || {
                 crate::with_app(|app| {
+                    app.lyrics_in_flight.remove(&completed_path.to_lowercase());
                     app.poll_lyrics_search();
                 });
             });
@@ -2210,25 +3036,41 @@ impl App {
         path: &str,
         persist: bool,
     ) {
-        let doc = parse_lrc(&matched.raw);
+        let doc = music_player_core::lyrics::parse_lyrics(&matched.raw);
+        let word_timed = doc.lines.iter().any(|line| !line.words.is_empty());
+        let timing = if word_timed {
+            "word-synced"
+        } else if matched.timed {
+            "line-synced"
+        } else {
+            "plain"
+        };
+        music_player_core::LocalAppLog::shared().info(
+            "lyrics-display",
+            &format!(
+                "Applied {} lyrics for {} ({timing}, {} line(s), persist={persist}).",
+                matched.source,
+                path,
+                doc.lines.len()
+            ),
+        );
         self.lyrics_raw = Some(matched.raw.clone());
         self.lyrics_timed = matched.timed;
         let mut lines = Vec::new();
         for line in &doc.lines {
             lines.push(LyricLineItem {
                 text: ss(&line.text),
-                is_active: false,
-                is_past: false,
-                is_upcoming: true,
+                has_words: !line.words.is_empty(),
+                backing: ss(&line.backing),
+                translation: ss(&line.translation),
+                romanization: ss(&line.romanization),
             });
         }
         if !self.lyrics_timed {
-            for plain in matched.raw.lines().filter(|l| !l.trim().is_empty()) {
+            for plain in music_player_core::lyrics::display_plain_lyrics(&matched.raw).lines() {
                 lines.push(LyricLineItem {
                     text: ss(plain),
-                    is_active: false,
-                    is_past: false,
-                    is_upcoming: true,
+                    ..Default::default()
                 });
             }
         }
@@ -2236,37 +3078,36 @@ impl App {
         let state = self.ui.global::<State>();
         state.set_lyrics_lines(ui_model(lines).into());
         state.set_has_lyrics(true);
-        state.set_lyrics_source(ss("lrclib"));
+        state.set_lyrics_removed(false);
+        state.set_lyrics_source(ss(&matched.source));
         state.set_lyrics_timed(matched.timed);
         state.set_lyrics_searching(false);
         state.set_lyrics_active_line(-1);
+        state.set_lyrics_word_bytes(0);
+        drop(state);
 
         if persist {
-            let text_to_save = matched.raw.clone();
-            let track_path = path.to_string();
-            let store = self.store.clone();
-            let embed = self.should_embed_lyrics();
-            let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
-            std::thread::spawn(move || {
-                let stored = if embed {
-                    TagEditor::new(tag_backups_dir())
-                        .with_max_total_bytes(max_bytes)
-                        .save(
-                            &track_path,
-                            &TagEdit {
-                                lyrics: Some(text_to_save.clone()),
-                                ..TagEdit::default()
-                            },
-                        )
-                        .is_ok()
-                } else {
-                    false
-                };
-                if !stored {
-                    let _ = write_sidecar(&track_path, &text_to_save);
-                }
-                let _ = store.update_track_lyrics_status(&track_path, true);
-            });
+            // Automatic results belong in the durable cache. Writing tags or sidecars
+            // here can race with a later manual edit or removal of the same lyrics.
+            let entry = music_player_core::db::lyrics::CachedLyrics {
+                raw: matched.raw.clone(),
+                source: matched.source.clone(),
+                timed: matched.timed,
+                pinned: false,
+            };
+            if let Err(error) = self.store.cache_lyrics(path, &entry) {
+                music_player_core::LocalAppLog::shared().error(
+                    "lyrics-library",
+                    &format!("Could not save fetched lyrics for {path} to the library cache."),
+                    Some(&error),
+                );
+                self.show_notice(
+                    "Could not save fetched lyrics to the library cache.",
+                    NoticeSeverity::Error,
+                );
+            } else {
+                self.update_persisted_lyrics_status(path, true);
+            }
         }
 
         let position_ms = self.engine.position_ms();
@@ -2280,34 +3121,33 @@ impl App {
             return;
         }
         let Some(doc) = &self.lyrics_doc else { return };
-        let mut active = -1i32;
-        for (i, line) in doc.lines.iter().enumerate() {
-            if line.time_ms <= position_ms {
-                active = i as i32;
-            } else {
-                break;
-            }
-        }
-        if active == self.lyrics_active {
-            return;
-        }
-        self.lyrics_active = active;
-        let timed = self.lyrics_timed;
-        let lines: Vec<LyricLineItem> = doc
-            .lines
-            .iter()
-            .enumerate()
-            .map(|(i, line)| LyricLineItem {
-                text: ss(&line.text),
-                is_active: i as i32 == active,
-                is_past: (i as i32) < active,
-                is_upcoming: (i as i32) > active,
-            })
-            .collect();
+        let active = doc.active_index(position_ms);
         let state = self.ui.global::<State>();
-        state.set_lyrics_lines(ui_model(lines).into());
-        state.set_lyrics_active_line(active);
-        let _ = timed;
+        let word_bytes = if self.active_lyrics_style() == "Word by word" {
+            let adjusted = doc.adjusted_position(position_ms);
+            active.and_then(|i| doc.lines.get(i)).map_or(0, |line| {
+                let leading = line
+                    .words
+                    .first()
+                    .map_or(0, |word| word.text.len() - word.text.trim_start().len());
+                line.words
+                    .iter()
+                    .take_while(|word| word.time_ms <= adjusted)
+                    .map(|word| word.text.len())
+                    .sum::<usize>()
+                    .saturating_sub(leading)
+                    .min(line.text.len()) as i32
+            })
+        } else {
+            0
+        };
+        let active = active.map_or(-1, |i| i as i32);
+        if state.get_lyrics_word_bytes() != word_bytes {
+            state.set_lyrics_word_bytes(word_bytes);
+        }
+        if state.get_lyrics_active_line() != active {
+            state.set_lyrics_active_line(active);
+        }
     }
 
     pub(crate) fn apply_seek_preview(&mut self, target_ms: u64, duration_ms: u64) {
@@ -2325,30 +3165,72 @@ impl App {
                 self.lyrics_rx = None;
                 let state = self.ui.global::<State>();
                 state.set_lyrics_searching(false);
+                if let Err(error) = &result {
+                    music_player_core::LocalAppLog::shared().error(
+                        "lyrics-search",
+                        &format!(
+                            "Manual lyrics lookup via {} failed.",
+                            state.get_lyrics_search_provider()
+                        ),
+                        Some(error),
+                    );
+                }
                 match result {
                     Ok(mut results) => {
                         results.retain(|r| {
-                            r.synced_lyrics.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)
-                                || r.plain_lyrics.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)
+                            r.synced_lyrics
+                                .as_deref()
+                                .map(|s| !s.trim().is_empty())
+                                .unwrap_or(false)
+                                || r.plain_lyrics
+                                    .as_deref()
+                                    .map(|s| !s.trim().is_empty())
+                                    .unwrap_or(false)
                         });
                         results.sort_by(|a, b| {
                             let a_timed = a
                                 .synced_lyrics
                                 .as_deref()
-                                .map(|s| !parse_lrc(s.trim()).lines.is_empty())
+                                .map(|s| {
+                                    !music_player_core::lyrics::parse_lyrics(s.trim())
+                                        .lines
+                                        .is_empty()
+                                })
                                 .unwrap_or(false);
                             let b_timed = b
                                 .synced_lyrics
                                 .as_deref()
-                                .map(|s| !parse_lrc(s.trim()).lines.is_empty())
+                                .map(|s| {
+                                    !music_player_core::lyrics::parse_lyrics(s.trim())
+                                        .lines
+                                        .is_empty()
+                                })
                                 .unwrap_or(false);
                             b_timed.cmp(&a_timed)
                         });
                         state.set_lyrics_search_status(ss(if results.is_empty() {
-                            "No matching lyrics were found."
+                            "No lyrics returned after retries. Check your connection or adjust the title and artist."
                         } else {
                             ""
                         }));
+                        if results.is_empty() {
+                            music_player_core::LocalAppLog::shared().warning(
+                                "lyrics-search",
+                                &format!(
+                                    "Manual lookup returned no results after retry via {}.",
+                                    state.get_lyrics_search_provider()
+                                ),
+                            );
+                        } else {
+                            music_player_core::LocalAppLog::shared().info(
+                                "lyrics-search",
+                                &format!(
+                                    "Manual lookup via {} returned {} candidate(s).",
+                                    state.get_lyrics_search_provider(),
+                                    results.len()
+                                ),
+                            );
+                        }
                         let items: Vec<LyricResultItem> = results
                             .iter()
                             .map(|r| {
@@ -2363,19 +3245,36 @@ impl App {
                                     String::new()
                                 };
                                 let subtitle = match r.album_name.as_deref().map(str::trim) {
-                                    Some(album) if !album.is_empty() => format!("{} · {}{}", artist, album, duration_badge),
+                                    Some(album) if !album.is_empty() => {
+                                        format!("{} · {}{}", artist, album, duration_badge)
+                                    }
                                     _ => format!("{}{}", artist, duration_badge),
                                 };
-                                let is_timed = r
+                                let (is_timed, word_timed) = r
                                     .synced_lyrics
                                     .as_deref()
-                                    .map(|s| !parse_lrc(s.trim()).lines.is_empty())
-                                    .unwrap_or(false);
+                                    .map(|s| {
+                                        let document =
+                                            music_player_core::lyrics::parse_lyrics(s.trim());
+                                        (
+                                            !document.lines.is_empty(),
+                                            document
+                                                .lines
+                                                .iter()
+                                                .any(|line| !line.words.is_empty()),
+                                        )
+                                    })
+                                    .unwrap_or((false, false));
                                 LyricResultItem {
-                                    title: ss(if r.track_name.trim().is_empty() { "Untitled" } else { &r.track_name }),
+                                    title: ss(if r.track_name.trim().is_empty() {
+                                        "Untitled"
+                                    } else {
+                                        &r.track_name
+                                    }),
                                     artist: ss(&subtitle),
                                     badge: ss(if is_timed { "Timed" } else { "Plain" }),
                                     timed: is_timed,
+                                    word_timed,
                                     synced_id: ss(r.id.to_string()),
                                     plain_id: ss(r.id.to_string()),
                                 }
@@ -2386,18 +3285,120 @@ impl App {
                     }
                     Err(message) => state.set_lyrics_search_status(ss(message)),
                 }
+            } else if matches!(
+                rx.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ) {
+                self.lyrics_rx = None;
+                let state = self.ui.global::<State>();
+                state.set_lyrics_searching(false);
+                state.set_lyrics_search_status(ss(
+                    "Lyrics search stopped unexpectedly. Check the local log for details.",
+                ));
+                music_player_core::LocalAppLog::shared().error(
+                    "lyrics-search",
+                    "Manual lyrics search worker stopped before returning results.",
+                    None,
+                );
             }
         }
 
-        while let Ok((path, matched, already_local)) = self.prefetch_lyrics_rx.try_recv() {
+        while let Ok((path, generation, result, already_local, session_only)) =
+            self.prefetch_lyrics_rx.try_recv()
+        {
+            if generation != self.lyrics_provider_generation {
+                let is_current = self.lyrics_target.as_deref() == Some(&path);
+                if !is_current {
+                    self.lyrics_in_flight.remove(&path.to_lowercase());
+                    // A provider change can invalidate a preload while it is
+                    // running. Requeue this path under the active provider as
+                    // soon as the stale request releases its in-flight slot.
+                    self.prefetch_upcoming_tracks();
+                } else if self.auto_lyrics_rx.is_none() {
+                    // The track became current while its old-provider preload
+                    // was running. No current-track request replaced it, so
+                    // release the stale slot and fetch with the active profile.
+                    self.lyrics_in_flight.remove(&path.to_lowercase());
+                    if let Some(track) = self
+                        .current
+                        .as_ref()
+                        .filter(|track| track.path.eq_ignore_ascii_case(&path))
+                        .cloned()
+                    {
+                        if let Some(profile) = self.lyrics_session_provider.clone() {
+                            self.fetch_lyrics_for_provider(&track, &profile, true);
+                        } else {
+                            self.load_lyrics(&track);
+                        }
+                    }
+                }
+                continue;
+            }
             self.lyrics_in_flight.remove(&path.to_lowercase());
-            self.lyrics_cache.insert(path.clone(), (Instant::now(), matched.clone(), already_local));
-            if self.lyrics_target.as_deref() == Some(&path) && !self.lyrics_timed {
-                if let Some(m) = matched {
-                    self.apply_online_lyrics_match(&m, &path, !already_local);
-                    if !already_local {
-                        self.lyrics_cache
-                            .insert(path.clone(), (Instant::now(), Some(m), true));
+            let matched = match result {
+                Ok(matched) => matched,
+                Err(error) => {
+                    self.schedule_lyrics_retry(&path, true);
+                    music_player_core::LocalAppLog::shared().warning(
+                        "lyrics-prefetch",
+                        &format!(
+                            "Lookup failed for {} using {}: {}",
+                            path,
+                            self.active_lyrics_provider(),
+                            error
+                        ),
+                    );
+                    if self.lyrics_target.as_deref() == Some(&path) {
+                        self.ui.global::<State>().set_lyrics_searching(false);
+                    }
+                    continue;
+                }
+            };
+            if matched.is_some() {
+                self.lyrics_retry_schedule.remove(&path.to_lowercase());
+            } else if !already_local
+                && (session_only
+                    || self
+                        .settings
+                        .bool_or(music_player_core::settings::keys::AUTO_LOAD_LYRICS, true))
+            {
+                self.schedule_lyrics_retry(&path, false);
+            }
+            self.cache_lyrics_match(&path, matched.clone(), already_local || session_only);
+            let pinned = self
+                .store
+                .cached_lyrics(&path)
+                .ok()
+                .flatten()
+                .is_some_and(|entry| entry.pinned);
+            if !already_local && !session_only && !pinned {
+                if let Some(matched) = matched.as_ref() {
+                    let entry = music_player_core::db::lyrics::CachedLyrics {
+                        raw: matched.raw.clone(),
+                        source: matched.source.clone(),
+                        timed: matched.timed,
+                        pinned: false,
+                    };
+                    if let Err(error) = self.store.cache_lyrics(&path, &entry) {
+                        music_player_core::LocalAppLog::shared().error(
+                            "lyrics-prefetch",
+                            &format!("Could not cache fetched lyrics for {path}."),
+                            Some(&error),
+                        );
+                    } else {
+                        self.update_persisted_lyrics_status(&path, true);
+                    }
+                }
+            }
+            if (self.lyrics_session_provider.is_none() || session_only)
+                && self.lyrics_target.as_deref() == Some(&path)
+                && (session_only || !self.lyrics_timed)
+                && (session_only || !pinned)
+            {
+                if let Some(m) = matched.as_ref() {
+                    self.apply_online_lyrics_match(m, &path, false);
+                    if !already_local && !session_only {
+                        self.cache_lyrics_match(&path, Some(m.clone()), true);
                     }
                 } else {
                     self.ui.global::<State>().set_lyrics_searching(false);
@@ -2406,29 +3407,89 @@ impl App {
         }
 
         if let Some(rx) = &self.auto_lyrics_rx {
-            if let Ok((path, result)) = rx.try_recv() {
+            if let Ok((path, generation, forced, result)) = rx.try_recv() {
                 self.auto_lyrics_rx = None;
                 self.lyrics_in_flight.remove(&path.to_lowercase());
-                let matched_opt = result.as_ref().ok().cloned().flatten();
-                let is_target = self.lyrics_target.as_deref() == Some(&path);
-                let persist_now = is_target && !self.lyrics_timed && matched_opt.is_some();
-                self.lyrics_cache
-                    .insert(path.clone(), (Instant::now(), matched_opt.clone(), persist_now));
-
-                // Only apply if the track being viewed / played is still this track
-                if is_target {
-                    let state = self.ui.global::<State>();
-                    state.set_lyrics_searching(false);
-
-                    if let Some(matched) = matched_opt {
-                        if !self.lyrics_timed {
-                            self.apply_online_lyrics_match(&matched, &path, true);
-                        }
-                    } else if !state.get_has_lyrics() {
-                        state.set_has_lyrics(false);
-                        state.set_lyrics_source(ss("none"));
-                    }
+                if generation != self.lyrics_request_generation
+                    || self.lyrics_target.as_deref() != Some(&path)
+                {
+                    return;
                 }
+                if let Err(error) = &result {
+                    music_player_core::LocalAppLog::shared().warning(
+                        "lyrics-fetch",
+                        &format!(
+                            "Automatic lookup for {} using {} failed: {}",
+                            path,
+                            self.active_lyrics_provider(),
+                            error
+                        ),
+                    );
+                }
+                let matched_opt = result.as_ref().ok().cloned().flatten();
+                if matched_opt.is_some() {
+                    self.lyrics_retry_schedule.remove(&path.to_lowercase());
+                } else if result.is_err()
+                    || forced
+                    || self
+                        .settings
+                        .bool_or(music_player_core::settings::keys::AUTO_LOAD_LYRICS, true)
+                {
+                    self.schedule_lyrics_retry(&path, result.is_err());
+                }
+                if let Some(matched) = matched_opt.as_ref() {
+                    self.cache_lyrics_match(&path, Some(matched.clone()), !forced);
+                } else {
+                    self.lyrics_cache.remove(&path);
+                }
+
+                let state = self.ui.global::<State>();
+                state.set_lyrics_searching(false);
+                if let Some(matched) = matched_opt {
+                    let pinned = self
+                        .store
+                        .cached_lyrics(&path)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|entry| entry.pinned);
+                    if forced || (!self.lyrics_timed && !pinned) {
+                        self.apply_online_lyrics_match(&matched, &path, !forced && !pinned);
+                    }
+                } else if forced && !state.get_has_lyrics() {
+                    state.set_lyrics_source(ss(format!(
+                        "No lyrics found via {} or its fallback sources.",
+                        self.active_lyrics_provider()
+                    )));
+                } else if !state.get_has_lyrics() {
+                    state.set_has_lyrics(false);
+                    state.set_lyrics_source(ss("none"));
+                    music_player_core::LocalAppLog::shared().info(
+                        "lyrics-fetch",
+                        &format!(
+                            "No lyrics were returned for {} via {} or its fallback sources; another lookup is scheduled.",
+                            path,
+                            self.active_lyrics_provider()
+                        ),
+                    );
+                }
+            } else if matches!(
+                rx.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ) {
+                let path = self.lyrics_target.clone();
+                self.auto_lyrics_rx = None;
+                if let Some(path) = path {
+                    self.lyrics_in_flight.remove(&path.to_lowercase());
+                    self.schedule_lyrics_retry(&path, true);
+                    music_player_core::LocalAppLog::shared().error(
+                        "lyrics-fetch",
+                        &format!(
+                            "Automatic lyrics worker stopped before returning results for {path}."
+                        ),
+                        None,
+                    );
+                }
+                self.ui.global::<State>().set_lyrics_searching(false);
             }
         }
     }
@@ -2468,7 +3529,9 @@ impl App {
         let result = match rx.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("duplicate scan stopped unexpectedly".into()),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("duplicate scan stopped unexpectedly".into())
+            }
         };
         self.duplicate_prepare_rx = None;
         self.ui.global::<State>().set_duplicate_loading(false);
@@ -2480,7 +3543,10 @@ impl App {
             }
             Err(error) => {
                 LocalAppLog::shared().error("duplicates", "fingerprint failed", Some(&error));
-                self.show_notice("Duplicate groups could not be loaded.", NoticeSeverity::Error);
+                self.show_notice(
+                    "Duplicate groups could not be loaded.",
+                    NoticeSeverity::Error,
+                );
             }
         }
     }
@@ -2500,6 +3566,7 @@ impl App {
             generation: self.query_generation,
             epoch: self.library_epoch,
             payload: QueryPayload::Duplicates {
+                recordings: self.ui.global::<State>().get_duplicate_recordings_mode(),
                 sort: sort.to_string(),
                 descending,
                 search,
@@ -2520,10 +3587,30 @@ impl App {
             QueryResult::TrackPage {
                 view,
                 cache_key,
-                query_offset,
-                tracks,
-                total,
+                result,
             } => {
+                if !self
+                    .ui
+                    .global::<State>()
+                    .get_view()
+                    .as_str()
+                    .eq_ignore_ascii_case(&view)
+                {
+                    return;
+                }
+                let (query_offset, tracks, total) = match result {
+                    Ok(page) => page,
+                    Err(error) => {
+                        self.ui.global::<State>().set_page_loading(false);
+                        LocalAppLog::shared().error(
+                            "library-query",
+                            &format!("Could not load tracks for {view}."),
+                            Some(&error),
+                        );
+                        self.show_notice("Could not refresh tracks.", NoticeSeverity::Warning);
+                        return;
+                    }
+                };
                 let playing = self
                     .current
                     .as_ref()
@@ -2532,13 +3619,16 @@ impl App {
                 let items: Vec<TrackItem> = tracks
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| self.track_to_ui(t, (i + 1 + query_offset as usize) as i32, &playing))
+                    .map(|(i, t)| {
+                        self.track_to_ui(t, (i + 1 + query_offset as usize) as i32, &playing)
+                    })
                     .collect();
                 self.view_paths = tracks.iter().map(|t| t.path.clone()).collect();
                 self.id_to_path.clear();
                 if let Some(current) = &self.current {
                     self.id_to_path.insert(current.id(), current.path.clone());
-                    self.id_to_path.insert(current.path.clone(), current.path.clone());
+                    self.id_to_path
+                        .insert(current.path.clone(), current.path.clone());
                 }
                 for t in &tracks {
                     self.id_to_path.insert(t.id(), t.path.clone());
@@ -2549,6 +3639,10 @@ impl App {
                 let state = self.ui.global::<State>();
                 state.set_tracks(ui_model(items.clone()).into());
                 state.set_tracks_total(total as i32);
+                if view == "Search" {
+                    state.set_search_song_count(total as i32);
+                    state.set_search_song_offset(query_offset as i32);
+                }
                 state.set_can_load_more(
                     view != "Search" && self.tracks_offset + TRACK_PAGE_SIZE < total as usize,
                 );
@@ -2560,7 +3654,9 @@ impl App {
                 )));
                 state.set_has_roots(!self.settings.library_roots().is_empty());
                 state.set_library_empty(view == "Home" && total == 0);
-                state.set_page_loading(false);
+                if view != "Search" {
+                    state.set_page_loading(false);
+                }
 
                 if view != "Search" {
                     self.track_view_cache.insert(
@@ -2579,10 +3675,21 @@ impl App {
                 view,
                 cache_key,
                 groups,
+                categories,
                 total,
             } => {
                 self.group_total = total;
-                let items: Vec<GroupItem> = groups.iter().map(group_to_ui).collect();
+                let items: Vec<GroupItem> = groups
+                    .iter()
+                    .enumerate()
+                    .map(|(index, group)| {
+                        let mut item = group_to_ui(group);
+                        if let Some(category) = categories.get(index) {
+                            item.release_category = ss(category);
+                        }
+                        item
+                    })
+                    .collect();
                 if self.groups_offset == 0 {
                     self.group_items.clear();
                 }
@@ -2599,13 +3706,13 @@ impl App {
                 state.set_group_rows(ui_model(rows).into());
                 state.set_groups_total(total as i32);
                 state.set_page_loading(false);
+                self.publish_release_categories();
             }
             QueryResult::SearchCounts {
                 album_groups,
                 albums,
                 artist_groups,
                 artists,
-                songs,
             } => {
                 let state = self.ui.global::<State>();
                 state.set_search_albums(
@@ -2614,9 +3721,9 @@ impl App {
                 state.set_search_artists(
                     ui_model(artist_groups.iter().map(group_to_ui).collect::<Vec<_>>()).into(),
                 );
-                state.set_search_song_count(songs as i32);
                 state.set_search_album_count(albums as i32);
                 state.set_search_artist_count(artists as i32);
+                state.set_page_loading(false);
             }
             QueryResult::Duplicates {
                 groups,
@@ -2668,22 +3775,57 @@ impl App {
         let Some(path) = self.id_to_path.get(id).cloned() else {
             return;
         };
-        let Some(group) = self
-            .store
-            .get_duplicate_groups(0, 10000)
-            .ok()
-            .and_then(|groups| groups.into_iter().find(|g| g.representative.path == path))
-        else {
-            return;
-        };
-        let Ok(files) = self.store.get_duplicate_tracks(&group.sha256) else {
-            return;
-        };
-        let state = self.ui.global::<State>();
-        let paths: Vec<SharedString> = files.iter().map(|file| ss(&file.path)).collect();
-        state.set_duplicate_locations(ui_model(paths).into());
-        state.set_duplicate_locations_total(files.len() as i32);
-        self.open_modal("duplicate-locations");
+        let recordings = self.ui.global::<State>().get_duplicate_recordings_mode();
+        let store = self.store.clone();
+        let generation = self.query_generation;
+        std::thread::spawn(move || {
+            let files = if recordings {
+                store
+                    .get_track(&path)
+                    .ok()
+                    .flatten()
+                    .and_then(|track| store.get_recording_candidates(&track).ok())
+            } else {
+                store
+                    .get_duplicate_groups(0, 10000)
+                    .ok()
+                    .and_then(|groups| {
+                        groups
+                            .into_iter()
+                            .find(|group| group.representative.path == path)
+                    })
+                    .and_then(|group| store.get_duplicate_tracks(&group.sha256).ok())
+            };
+            let ranked = files.map(music_player_core::duplicates::review::review);
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| {
+                    let state = app.ui.global::<State>();
+                    if app.query_generation != generation
+                        || state.get_view() != "Duplicates"
+                        || state.get_duplicate_recordings_mode() != recordings
+                    {
+                        return;
+                    }
+                    let Some(ranked) = ranked else {
+                        app.show_notice(
+                            "Could not load the duplicate files.",
+                            NoticeSeverity::Warning,
+                        );
+                        return;
+                    };
+                    let copies: Vec<_> = ranked
+                        .into_iter()
+                        .map(|copy| ReviewedCopyItem {
+                            path: ss(copy.path),
+                            details: ss(copy.details),
+                        })
+                        .collect();
+                    state.set_duplicate_locations_total(copies.len() as i32);
+                    state.set_duplicate_reviewed_copies(ui_model(copies).into());
+                    app.open_modal("duplicate-locations");
+                });
+            });
+        });
     }
 
     // ---- Toasts (C# 4-second InfoBar notice) -------------------------------
@@ -2739,6 +3881,7 @@ impl App {
             "Audio",
             "Settings",
             "Duplicates",
+            "Listening Stats",
             "Lyrics",
             "Now Playing",
         ];

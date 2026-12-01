@@ -10,6 +10,8 @@ pub mod keys {
     // Web-editable keys (web name -> store key is 1:1 below).
     pub const THEME: &str = "theme";
     pub const ACCENT_MODE: &str = "accent-mode";
+    pub const IMMERSIVE_V2_STYLE: &str = "immersive-v2-style";
+    pub const IMMERSIVE_LAYOUT: &str = "immersive-layout";
     pub const ACCENT_MANUAL: &str = "accent-manual";
     pub const ACCENT_COLOR: &str = "accent-color";
     pub const SELECTION_COLOR_MODE: &str = "selection-color-mode";
@@ -21,6 +23,8 @@ pub mod keys {
     pub const AUTOPLAY_SIMILAR: &str = "autoplay-similar";
     pub const AUTO_OPEN_PANEL: &str = "auto-open-side-panel";
     pub const AUTO_LOAD_LYRICS: &str = "auto-load-lyrics";
+    pub const LYRICS_PROVIDER: &str = "lyrics-provider";
+    pub const LYRICS_STYLE: &str = "lyrics-style";
     pub const LYRICS_STORAGE_MODE: &str = "lyrics-storage-mode";
     pub const SEEK_FROM_LYRICS: &str = "seek-from-lyrics";
     pub const SHOW_ARTWORK: &str = "show-list-artwork";
@@ -31,6 +35,7 @@ pub mod keys {
     pub const SHOW_YEAR: &str = "show-list-year";
     pub const SHOW_DURATION: &str = "show-list-duration";
     pub const SHOW_FAVORITE: &str = "show-list-favorite";
+    pub const DROP_QUEUE_POSITION: &str = "drop-queue-position";
     pub const CHECK_UPDATES: &str = "check-updates";
     pub const MINIMIZE_TO_TRAY: &str = "minimize-to-tray";
     pub const NAVIGATION_WIDTH: &str = "navigation-pane-width";
@@ -41,12 +46,15 @@ pub mod keys {
     pub const RIGHT_PANEL_OPEN: &str = "right-panel-open";
     pub const RIGHT_PANEL_WIDTH: &str = "right-panel-width";
     pub const SIDEBAR_COLLAPSED: &str = "sidebar-collapsed";
+    pub const NAVIGATION_MODE: &str = "navigation-mode";
     pub const SONG_COLUMN_WIDTHS: &str = "song-column-widths";
     pub const TAG_BACKUP_MAX_MB: &str = "tag-backup-max-mb";
 
     // Internal keys.
     pub const VOLUME: &str = "volume";
     pub const CROSSFADE_SECONDS: &str = "crossfade-seconds";
+    pub const REPLAY_GAIN_MODE: &str = "replay-gain-mode";
+    pub const GAPLESS_PLAYBACK: &str = "gapless-playback";
     pub const AUDIO_OUTPUT_DEVICE: &str = "audio-output-device";
     pub const AUDIO_OUTPUT_NAME: &str = "audio-output-name";
     pub const EQ_CURRENT: &str = "eq-current";
@@ -68,6 +76,10 @@ pub mod keys {
     pub const UPDATE_RELEASE_TAG: &str = "update-release-tag";
     pub const UPDATE_RELEASE_URL: &str = "update-release-url";
     pub const UPDATE_RELEASE_CHANNEL: &str = "update-release-channel";
+    pub const UPDATE_RELEASE_NOTES: &str = "update-release-notes";
+    pub const UPDATE_RELEASE_INSTALLER_URL: &str = "update-release-installer-url";
+    pub const UPDATE_RELEASE_HISTORY: &str = "update-release-history";
+    pub const UPDATE_NOTIFIED_TAG: &str = "update-notified-tag";
 
     pub const ROOT_SCOPE_V2: &str = "selected-music-folders-v2";
     pub const DEFAULT_ACCENT: &str = "#b7ff2d";
@@ -114,7 +126,9 @@ impl PlayerSettings {
     }
 
     pub fn int_or(&self, key: &str, default: i64) -> i64 {
-        self.raw(key).and_then(|v| v.parse().ok()).unwrap_or(default)
+        self.raw(key)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
     }
 
     /// Tri-state bool: `true`, `false`, or None for `auto`.
@@ -216,11 +230,45 @@ impl PlayerSettings {
             }
             "accentMode" => {
                 let v = value.as_str().unwrap_or("Artwork");
-                if !matches!(v, "Native" | "Artwork") {
+                if !matches!(v, "Native" | "Artwork" | "ArtworkV2") {
                     return Err(format!("The setting '{}' is invalid.", name));
                 }
                 self.set_raw(keys::ACCENT_MODE, v);
                 keys::ACCENT_MODE
+            }
+            "lyricsProvider" | "lyricsStyle" => {
+                let (key, valid) = if name == "lyricsProvider" {
+                    (
+                        keys::LYRICS_PROVIDER,
+                        crate::lyrics::providers::PROVIDER_OPTIONS,
+                    )
+                } else {
+                    (keys::LYRICS_STYLE, &["Classic", "Word by word"][..])
+                };
+                let v = value
+                    .as_str()
+                    .ok_or_else(|| format!("The setting '{}' is invalid.", name))?;
+                if !valid.contains(&v) {
+                    return Err(format!("The setting '{}' is invalid.", name));
+                }
+                self.set_raw(key, v);
+                key
+            }
+            "immersiveLayout" => {
+                let v = value.as_str().unwrap_or("Classic");
+                if !matches!(v, "Classic" | "V2") {
+                    return Err(format!("The setting '{}' is invalid.", name));
+                }
+                self.set_raw(keys::IMMERSIVE_LAYOUT, v);
+                keys::IMMERSIVE_LAYOUT
+            }
+            "immersiveV2Style" => {
+                let v = value.as_str().unwrap_or("Adaptive");
+                if !matches!(v, "Adaptive" | "Blurred") {
+                    return Err(format!("The setting '{}' is invalid.", name));
+                }
+                self.set_raw(keys::IMMERSIVE_V2_STYLE, v);
+                keys::IMMERSIVE_V2_STYLE
             }
             "accentManual" | "transparentWindow" | "hideDuplicates" | "autoplaySimilar"
             | "autoOpenPanel" | "autoLoadLyrics" | "seekFromLyrics" | "showArtwork"
@@ -285,7 +333,11 @@ impl PlayerSettings {
                 let n = value
                     .as_i64()
                     .or_else(|| value.as_f64().map(|f| f.round() as i64))
-                    .or_else(|| value.as_str().and_then(|s| s.parse::<f64>().ok().map(|f| f.round() as i64)))
+                    .or_else(|| {
+                        value
+                            .as_str()
+                            .and_then(|s| s.parse::<f64>().ok().map(|f| f.round() as i64))
+                    })
                     .unwrap_or(0)
                     .clamp(0, 85);
                 self.set_raw(keys::WINDOW_TRANSPARENCY, &n.to_string());
@@ -303,7 +355,11 @@ impl PlayerSettings {
                 let n = value
                     .as_i64()
                     .or_else(|| value.as_f64().map(|f| f.round() as i64))
-                    .or_else(|| value.as_str().and_then(|s| s.parse::<f64>().ok().map(|f| f.round() as i64)))
+                    .or_else(|| {
+                        value
+                            .as_str()
+                            .and_then(|s| s.parse::<f64>().ok().map(|f| f.round() as i64))
+                    })
                     .unwrap_or(232)
                     .clamp(180, 360);
                 self.set_raw(keys::NAVIGATION_WIDTH, &n.to_string());
@@ -313,7 +369,11 @@ impl PlayerSettings {
                 let n = value
                     .as_i64()
                     .or_else(|| value.as_f64().map(|f| f.round() as i64))
-                    .or_else(|| value.as_str().and_then(|s| s.parse::<f64>().ok().map(|f| f.round() as i64)))
+                    .or_else(|| {
+                        value
+                            .as_str()
+                            .and_then(|s| s.parse::<f64>().ok().map(|f| f.round() as i64))
+                    })
                     .unwrap_or(280)
                     .clamp(180, 480);
                 self.set_raw(keys::BROWSE_WIDTH, &n.to_string());
@@ -408,6 +468,8 @@ impl PlayerSettings {
                 "appearance" => {
                     self.set_raw(keys::THEME, "System");
                     self.set_raw(keys::ACCENT_MODE, "Artwork");
+                    self.set_raw(keys::IMMERSIVE_V2_STYLE, "Adaptive");
+                    self.set_raw(keys::IMMERSIVE_LAYOUT, "Classic");
                     self.set_raw(keys::ACCENT_MANUAL, "false");
                     self.set_raw(keys::ACCENT_COLOR, keys::DEFAULT_ACCENT);
                     self.set_raw(keys::SELECTION_COLOR_MODE, "Theme");
@@ -421,6 +483,7 @@ impl PlayerSettings {
                     self.set_raw(keys::BROWSE_WIDTH, "280");
                     self.set_raw(keys::RIGHT_PANEL_WIDTH, "294");
                     self.set_raw(keys::SIDEBAR_COLLAPSED, "auto");
+                    self.set_raw(keys::NAVIGATION_MODE, "Expanded");
                     self.set_raw(keys::AUTO_OPEN_PANEL, "true");
                     self.set_raw(keys::RIGHT_SIDEBAR_MODE, "Queue");
                     self.set_raw(keys::RIGHT_PANEL_OPEN, "auto");

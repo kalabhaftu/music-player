@@ -3,14 +3,16 @@ import { Palette, IcBtn, TextBtn, DelayedTooltip } from "../widgets.slint";
 
 // ---- Top bar -----------------------------------------------------------------
 export component TopBar inherits Rectangle {
+    in property <int> focus-request: 0;
     out property <bool> search-has-focus: search-input.has-focus;
     public function focus-search() {
         search-input.focus();
     }
+    changed focus-request => { root.focus-search(); }
 
     height: 56px;
     background: Palette.surface;
-    animate background { duration: 350ms; easing: ease-in-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 
     // 1px bottom border matching original CSS
     Rectangle {
@@ -32,9 +34,11 @@ export component TopBar inherits Rectangle {
                 height: State.window-width <= 650 ? 28px : 32px;
                 icon: @image-url("../../assets/icons/panel-left.svg");
                 icon-size: 16px;
-                tint: Palette.muted;
-                rest-background: State.transparent-window || (State.light-theme && !State.artwork-palette) ? Palette.control : Palette.canvas;
-                tooltip: State.navigation-collapsed ? "Show sidebar" : "Hide sidebar";
+                tint: State.navigation-collapsed ? Palette.muted : (State.navigation-icon-only ? State.accent : Palette.muted);
+                rest-background: State.transparent-window || Palette.is-light ? Palette.control : Palette.canvas;
+                tooltip: State.navigation-collapsed
+                    ? "Show expanded sidebar"
+                    : (State.navigation-icon-only ? "Hide sidebar" : "Show icons only");
                 clicked => { Actions.toggle-sidebar(); }
             }
         }
@@ -46,7 +50,7 @@ export component TopBar inherits Rectangle {
                 icon: @image-url("../../assets/icons/chevron-left.svg");
                 icon-size: 16px;
                 tint: State.can-go-back ? Palette.muted : Palette.muted.with-alpha(0.42);
-                rest-background: State.transparent-window || (State.light-theme && !State.artwork-palette) ? Palette.control : Palette.canvas;
+                rest-background: State.transparent-window || Palette.is-light ? Palette.control : Palette.canvas;
                 tooltip: "Back (Alt+Left)";
                 clicked => { if (State.can-go-back) { Actions.go-back(); } }
             }
@@ -60,7 +64,7 @@ export component TopBar inherits Rectangle {
                 icon: @image-url("../../assets/icons/chevron-right.svg");
                 icon-size: 16px;
                 tint: State.can-go-forward ? Palette.muted : Palette.muted.with-alpha(0.42);
-                rest-background: State.transparent-window || (State.light-theme && !State.artwork-palette) ? Palette.control : Palette.canvas;
+                rest-background: State.transparent-window || Palette.is-light ? Palette.control : Palette.canvas;
                 tooltip: "Forward (Alt+Right)";
                 clicked => { if (State.can-go-forward) { Actions.go-forward(); } }
             }
@@ -78,7 +82,7 @@ export component TopBar inherits Rectangle {
                 height: 38px;
                 border-radius: 19px;
                 background: search-input.has-focus ? Palette.hover : Palette.control;
-                animate background { duration: 100ms; }
+                animate background { duration: Palette.motion-fast; }
                 clip: true;
 
                 search-box-area := TouchArea {
@@ -101,17 +105,19 @@ export component TopBar inherits Rectangle {
                         }
                     }
 
-                    Rectangle {
+                    search-flick := Flickable {
                         horizontal-stretch: 1;
                         min-width: 0px;
                         height: 38px;
-                        clip: true;
+                        interactive: search-input.preferred-width > self.width;
+                        content-width: max(self.width, search-input.preferred-width);
+                        content-height: self.height;
 
                         if State.view-search == "" : Text {
                             x: 0px;
                             y: 0px;
-                            width: 100%;
-                            height: parent.height;
+                            width: search-flick.width;
+                            height: search-flick.height;
                             text: State.view == "Settings" ? "Search settings…" : "Search songs, artists, albums, playlists…";
                             color: Palette.muted-2;
                             font-size: 13px;
@@ -122,15 +128,29 @@ export component TopBar inherits Rectangle {
                         search-input := TextInput {
                             x: 0px;
                             y: 0px;
-                            width: 100%;
-                            height: parent.height;
+                            width: max(search-flick.width, self.preferred-width);
+                            height: search-flick.height;
                             text <=> State.view-search;
                             color: Palette.text;
                             font-size: 13px;
                             single-line: true;
                             vertical-alignment: center;
-                            edited => { Actions.search-input(self.text); }
+                            edited => {
+                                if (self.preferred-width <= search-flick.width) {
+                                    search-flick.content-x = 0px;
+                                } else if (search-flick.content-x < search-flick.width - self.preferred-width) {
+                                    search-flick.content-x = search-flick.width - self.preferred-width;
+                                }
+                                Actions.search-input(self.text);
+                            }
                             accepted => { if (State.view != "Settings") { Actions.save-recent-search(self.text); } }
+                            cursor-position-changed(cpos) => {
+                                if (cpos.x + search-flick.content-x < 4px) {
+                                    search-flick.content-x = min(0px, max(search-flick.width - self.width, -cpos.x + 4px));
+                                } else if (cpos.x + search-flick.content-x > search-flick.width - 6px) {
+                                    search-flick.content-x = min(0px, max(search-flick.width - self.width, search-flick.width - cpos.x - 6px));
+                                }
+                            }
                         }
                     }
 
@@ -214,25 +234,25 @@ export component TopBar inherits Rectangle {
                     text: State.scan-paused ? "Scan paused — click for details" : "Scanning library — click for details";
                     active: scan-area.has-hover;
                     pressed: scan-area.pressed;
-                    anchor-x: scan-btn.absolute-position.x;
-                    anchor-y: scan-btn.absolute-position.y;
-                    anchor-width: parent.width;
-                    anchor-height: parent.height;
+                    anchor-x: scan-area.absolute-position.x;
+                    anchor-y: scan-area.absolute-position.y;
+                    anchor-width: scan-area.width;
+                    anchor-height: scan-area.height;
                 }
             }
         }
 
         VerticalLayout {
-            visible: State.window-width <= 1180 || !State.right-panel-open;
+            visible: State.right-panel-space-available && (State.window-width <= 1180 || !State.right-panel-open);
             alignment: center;
             IcBtn {
                 width: State.window-width <= 650 ? 28px : 32px;
                 height: State.window-width <= 650 ? 28px : 32px;
                 icon: @image-url("../../assets/icons/queue.svg");
                 icon-size: 16px;
-                tint: State.right-panel-open ? State.accent : Palette.muted;
-                rest-background: State.light-theme && !State.artwork-palette ? Palette.control : Palette.canvas;
-                tooltip: State.right-panel-open ? "Hide Now Playing panel" : "Show Now Playing panel";
+                tint: State.effective-right-panel-open ? State.accent : Palette.muted;
+                rest-background: Palette.is-light ? Palette.control : Palette.canvas;
+                tooltip: State.effective-right-panel-open ? "Hide Now Playing panel" : "Show Now Playing panel";
                 clicked => { Actions.toggle-right-panel(); }
             }
         }
@@ -244,18 +264,27 @@ export component TopBar inherits Rectangle {
                 icon: @image-url("../../assets/icons/more.svg");
                 icon-size: 16px;
                 tint: State.tools-menu-open ? Palette.text : Palette.muted;
-                rest-background: State.light-theme && !State.artwork-palette ? Palette.control : Palette.canvas;
+                rest-background: Palette.is-light ? Palette.control : Palette.canvas;
                 tooltip: "Tools and settings";
                 clicked => { Actions.toggle-tools-menu(); }
             }
         }
     }
 
-    if State.scan-details-open : Rectangle {
+    if State.scan-details-open : scan-details := Rectangle {
         x: max(10px, parent.width - 320px);
-        y: 60px;
+        y: scan-details.animation-ready ? 60px : 65px;
         width: 300px;
         height: 128px;
+        property <bool> animation-ready: State.motion-style == "Off";
+        scan-details-timer := Timer {
+            interval: 16ms;
+            running: !scan-details.animation-ready;
+            triggered => { scan-details.animation-ready = true; }
+        }
+        opacity: scan-details.animation-ready ? 1.0 : 0.0;
+        animate y { duration: Palette.motion-fast; easing: ease-out; }
+        animate opacity { duration: Palette.motion-fast; easing: ease-out; }
         border-radius: 8px;
         background: Palette.panel;
         border-width: 1px;
@@ -334,12 +363,21 @@ component ToolMenuRow inherits Rectangle {
 
 export component ToolsMenuOverlay inherits Rectangle {
     background: #00000000;
+    property <bool> entrance-complete: State.motion-style == "Off";
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
     TouchArea { clicked => { State.tools-menu-open = false; } }
     Rectangle {
-        x: max(10px, parent.width - (State.right-panel-open ? State.right-panel-width * 1px : 0px) - 216px - (State.window-width <= 700 ? 8px : 16px));
-        y: 58px;
+        x: max(10px, parent.width - (State.effective-right-panel-open ? State.right-panel-width * 1px : 0px) - 216px - (State.window-width <= 700 ? 8px : 16px));
+        y: 58px + (root.entrance-complete ? 0px : 5px);
         width: 216px;
         height: menu-col.preferred-height + 2px;
+        opacity: root.entrance-complete ? 1.0 : 0.0;
+        animate y { duration: Palette.motion-fast; easing: ease-out; }
+        animate opacity { duration: Palette.motion-fast; easing: ease-out; }
         border-radius: 8px;
         background: Palette.panel;
         border-width: 1px;

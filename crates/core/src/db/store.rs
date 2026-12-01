@@ -11,6 +11,9 @@ use crate::models::{
 use rusqlite::{Connection, Result};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_LIBRARY_BACKUP: AtomicU64 = AtomicU64::new(0);
 
 pub enum ReaderGuard<'a> {
     Pooled(PooledReader),
@@ -25,6 +28,28 @@ impl<'a> std::ops::Deref for ReaderGuard<'a> {
             ReaderGuard::Locked(g) => g.deref(),
         }
     }
+}
+
+fn validate_library_backup(connection: &Connection) -> std::result::Result<(), String> {
+    let integrity: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| format!("The selected file is not a valid SQLite backup: {error}"))?;
+    if !integrity.eq_ignore_ascii_case("ok") {
+        return Err(format!("The library backup failed its integrity check: {integrity}"));
+    }
+    for table in ["tracks", "playlists", "playlist_tracks", "settings"] {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                [table],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Could not validate the library backup: {error}"))?;
+        if !exists {
+            return Err("The selected SQLite file is not a Music Player library backup.".into());
+        }
+    }
+    Ok(())
 }
 
 enum StoreInner {
@@ -125,6 +150,22 @@ impl LibraryStore {
         }
     }
 
+    pub fn cached_lyrics(&self, path: &str) -> Result<Option<super::lyrics::CachedLyrics>> {
+        let conn = self.read_conn()?;
+        super::lyrics::get(&conn, path)
+    }
+
+    pub fn cache_lyrics(&self, path: &str, lyrics: &super::lyrics::CachedLyrics) -> Result<()> {
+        let path = path.to_string();
+        let lyrics = lyrics.clone();
+        self.write(move |conn| super::lyrics::put(conn, &path, &lyrics))
+    }
+
+    pub fn clear_cached_lyrics(&self, path: &str) -> Result<()> {
+        let path = path.to_string();
+        self.write(move |conn| super::lyrics::clear(conn, &path))
+    }
+
     // --- Track Operations ---
     pub fn upsert_track(&self, track: &Track) -> Result<()> {
         let track = track.clone();
@@ -213,7 +254,16 @@ impl LibraryStore {
 
     pub fn record_play(&self, path: &str) -> Result<()> {
         let path = path.to_string();
-        self.write(move |conn| tracks::record_play(conn, &path))
+        self.write(move |conn| super::listening::record_play(conn, &path))
+    }
+
+    pub fn listening_profile(&self) -> Result<super::listening::ListeningProfile> {
+        let conn = self.read_conn()?;
+        super::listening::profile(&conn)
+    }
+
+    pub fn add_listening_time(&self, heard_ms: u64) -> Result<()> {
+        self.write(move |conn| super::listening::add_heard(conn, heard_ms))
     }
 
     // --- Search ---
@@ -231,6 +281,22 @@ impl LibraryStore {
         let id = id.to_string();
         let name = name.to_string();
         self.write(move |conn| playlists::create_playlist(conn, &id, &name))
+    }
+
+    pub fn smart_playlist(&self, id: &str) -> Result<Option<super::smart::SmartPlaylist>> {
+        let conn = self.read_conn()?;
+        super::smart::definition(&conn, id)
+    }
+
+    pub fn save_smart_playlist(
+        &self,
+        id: &str,
+        name: &str,
+        rules: super::smart::SmartPlaylist,
+    ) -> Result<()> {
+        let id = id.to_string();
+        let name = name.to_string();
+        self.write(move |conn| super::smart::save(conn, &id, &name, &rules))
     }
 
     pub fn get_playlists(&self) -> Result<Vec<PlaylistSummary>> {
@@ -305,7 +371,11 @@ impl LibraryStore {
     // --- View & group queries ---
     pub fn query_track_page(&self, query: &tracks::TrackQuery) -> Result<(Vec<Track>, i64)> {
         let conn = self.read_conn()?;
-        tracks::query_track_page(&conn, query)
+        // Rows and count must describe the same library snapshot during scans.
+        let snapshot = conn.unchecked_transaction()?;
+        let page = tracks::query_track_page(&snapshot, query)?;
+        snapshot.commit()?;
+        Ok(page)
     }
 
     pub fn query_group_page(
@@ -372,6 +442,14 @@ impl LibraryStore {
     pub fn purge_tracks_under_directories(&self, prefixes: &[String]) -> Result<usize> {
         let prefixes = prefixes.to_vec();
         self.write(move |conn| availability::purge_tracks_under_directories(conn, &prefixes))
+    }
+
+    pub fn purge_tracks_by_disabled_extensions(
+        &self,
+        enabled_extensions: &[String],
+    ) -> Result<usize> {
+        let enabled = enabled_extensions.to_vec();
+        self.write(move |conn| availability::purge_tracks_by_disabled_extensions(conn, &enabled))
     }
 
     pub fn purge_tracks_in_default_excluded_directories(&self) -> Result<usize> {
@@ -491,6 +569,120 @@ impl LibraryStore {
         })
     }
 
+    /// Validate an exported library backup without modifying the active store.
+    pub fn validate_database_backup_file(source_path: &Path) -> std::result::Result<(), String> {
+        if !source_path.is_file() {
+            return Err("The selected library backup file could not be found.".into());
+        }
+        let source = Connection::open_with_flags(
+            source_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|error| format!("Could not open the library backup: {error}"))?;
+        validate_library_backup(&source)
+    }
+
+    /// Write a consistent snapshot of the complete local library database.
+    /// This includes playlists, settings, ratings, play counts, listening
+    /// history, and the saved playback session. Music files and derived caches
+    /// remain in their existing locations.
+    pub fn backup_database_to(&self, destination: &Path) -> std::result::Result<(), String> {
+        if destination.exists() {
+            return Err("The selected backup file already exists. Choose another name.".into());
+        }
+        let parent = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if !parent.is_dir() {
+            return Err("The selected backup folder does not exist.".into());
+        }
+        if self
+            .db_path()
+            .canonicalize()
+            .ok()
+            .zip(destination.canonicalize().ok())
+            .is_some_and(|(source, target)| source == target)
+        {
+            return Err("Choose a separate file for the library backup.".into());
+        }
+
+        let sequence = NEXT_LIBRARY_BACKUP.fetch_add(1, Ordering::Relaxed);
+        let name = destination
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("library-backup");
+        let temporary = parent.join(format!(
+            ".{name}.{}.{}.partial",
+            std::process::id(),
+            sequence
+        ));
+        let result = (|| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+                .map_err(|error| format!("Could not prepare the backup file: {error}"))?;
+            let source = self.read_conn().map_err(|error| error.to_string())?;
+            let mut destination_connection = Connection::open(&temporary)
+                .map_err(|error| format!("Could not open the backup file: {error}"))?;
+            let backup = rusqlite::backup::Backup::new(&source, &mut destination_connection)
+                .map_err(|error| format!("Could not snapshot the library: {error}"))?;
+            backup
+                .run_to_completion(128, std::time::Duration::from_millis(20), None)
+                .map_err(|error| format!("Could not snapshot the library: {error}"))?;
+            drop(backup);
+            drop(destination_connection);
+            drop(source);
+
+            let validation = Connection::open_with_flags(
+                &temporary,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .map_err(|error| format!("Could not verify the backup: {error}"))?;
+            validate_library_backup(&validation)?;
+            drop(validation);
+            std::fs::rename(&temporary, destination)
+                .map_err(|error| format!("Could not finish the backup file: {error}"))
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        result
+    }
+
+    /// Restore a library snapshot into the live database after validating its
+    /// schema. The SQLite online-backup API keeps WAL files and open readers
+    /// coherent while the replacement is applied.
+    pub fn restore_database_from(&self, source_path: &Path) -> std::result::Result<(), String> {
+        if !source_path.is_file() {
+            return Err("The selected library backup file could not be found.".into());
+        }
+        if self
+            .db_path()
+            .canonicalize()
+            .ok()
+            .zip(source_path.canonicalize().ok())
+            .is_some_and(|(current, source)| current == source)
+        {
+            return Err("Choose a backup file separate from the active library.".into());
+        }
+        Self::validate_database_backup_file(source_path)?;
+
+        let source_path = source_path.to_path_buf();
+        self.write(move |destination| {
+            let source = Connection::open_with_flags(
+                source_path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            let backup = rusqlite::backup::Backup::new(&source, destination)?;
+            backup.run_to_completion(128, std::time::Duration::from_millis(20), None)?;
+            drop(backup);
+            schema::initialize_schema(destination)
+        })
+        .map_err(|error| format!("Could not restore the library backup: {error}"))
+    }
+
     pub fn discover_unconfigured_music_roots(
         &self,
         configured_roots: &[String],
@@ -508,6 +700,16 @@ impl LibraryStore {
 
     pub fn prepare_duplicate_fingerprints(&self) -> Result<usize> {
         self.write(|conn| crate::duplicates::DuplicateDetector::prepare_fingerprints(conn))
+    }
+
+    pub fn get_recording_groups(&self) -> Result<Vec<crate::duplicates::ExactDuplicateGroup>> {
+        let conn = self.read_conn()?;
+        crate::duplicates::review::groups(&conn)
+    }
+
+    pub fn get_recording_candidates(&self, track: &Track) -> Result<Vec<Track>> {
+        let conn = self.read_conn()?;
+        crate::duplicates::review::candidates(&conn, track)
     }
 
     pub fn get_duplicate_groups(

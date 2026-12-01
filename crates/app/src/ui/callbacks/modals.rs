@@ -4,6 +4,34 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_edit_smart_playlist(move |id| a.borrow_mut().edit_smart_playlist(&id));
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_change_smart_rule(move |index, property, value| {
+                a.borrow()
+                    .change_smart_rule(index as usize, &property, value);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_add_smart_rule(move || a.borrow().resize_smart_rules(None));
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_remove_smart_rule(move |index| a.borrow().resize_smart_rules(Some(index as usize)));
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_save_smart_playlist(move || a.borrow_mut().save_smart_playlist());
+    }
     // Metadata / tags / files.
     {
         let a = app.clone();
@@ -24,24 +52,24 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_pick_artwork(move || {
             if let Some(path) = pick_file("Images (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg") {
-                {
-                    let app = a.borrow();
-                    let state = app.ui.global::<State>();
-                    state.set_tags_artwork_name(ss(file_name(&path)));
-                    state.set_tags_has_artwork(true);
-                }
-                let app = a.borrow_mut();
-                if let Some(target) = app.tags_target.clone() {
-                    let _ = TagEditor::new(tag_backups_dir()).save(
-                        &target,
-                        &TagEdit {
-                            artwork_path: Some(path),
-                            ..TagEdit::default()
-                        },
-                    );
-                }
+                let mut app = a.borrow_mut();
+                let state = app.ui.global::<State>();
+                state.set_tags_artwork_name(ss(file_name(&path)));
+                state.set_tags_has_artwork(true);
+                drop(state);
+                app.tags_pending_artwork = Some(path);
             }
         });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_edit_tags_from_details(move || a.borrow_mut().edit_tags_from_details());
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_save_track_artwork(move |id| a.borrow_mut().save_track_artwork(&id));
     }
     {
         let a = app.clone();
@@ -121,6 +149,27 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>()
+            .on_select_lyrics_session_provider(move |profile| {
+                a.borrow_mut().select_lyrics_session_provider(&profile);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_select_lyrics_session_style(move |style| {
+                a.borrow_mut().select_lyrics_session_style(&style);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_select_lyrics_search_provider(move |profile| {
+                a.borrow_mut().select_lyrics_search_provider(&profile);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
             .on_open_find_lyrics(move |id| a.borrow_mut().open_find_lyrics(&id));
     }
     {
@@ -161,15 +210,17 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         ui.global::<Actions>().on_remove_lyrics(move || {
             let mut app = a.borrow_mut();
             app.confirm_action = Some(ConfirmAction::RemoveLyrics);
-            app.ui
-                .global::<State>()
-                .set_confirm_message(ss("Remove lyrics from the audio file, sidecar, and library?"));
+            app.ui.global::<State>().set_confirm_message(ss(
+                "Remove lyrics from the audio file, sidecar, and library?",
+            ));
             app.ui
                 .global::<State>()
                 .set_confirm_button_label(ss("Remove"));
             app.ui.global::<State>().set_confirm_danger(true);
             app.open_modal("confirm");
-            app.ui.global::<State>().set_modal_title(ss("Remove lyrics?"));
+            app.ui
+                .global::<State>()
+                .set_modal_title(ss("Remove lyrics?"));
         });
     }
     {
@@ -191,7 +242,6 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 state.set_lyrics_scroll_paused(paused);
                 if !paused {
                     state.set_lyrics_scroll_nonce(state.get_lyrics_scroll_nonce() + 1);
-                    state.set_lyrics_active_line(app.lyrics_active);
                 }
             });
     }

@@ -13,17 +13,18 @@ use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POI
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
     MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    DIB_RGB_COLORS, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::Graphics::GdiPlus::{
-    GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName, GdipCreateSolidFill,
-    GdipCreateStringFormat, GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily,
-    GdipDeleteGraphics, GdipDeleteStringFormat, GdipDisposeImage, GdipDrawImageRectI, GdipDrawString,
-    GdipFlush, GdipGetImageGraphicsContext, GdipGraphicsClear, GdipSetInterpolationMode,
-    GdipSetStringFormatAlign, GdipSetTextRenderingHint, GdiplusShutdown, GdiplusStartup,
-    GdiplusStartupInput, GpBitmap, GpBrush, GpFont, GpFontFamily, GpGraphics, GpImage,
-    GpSolidFill, GpStringFormat, FlushIntentionSync, FontStyleBold, InterpolationModeHighQualityBicubic,
-    RectF, Status, StringAlignmentCenter, TextRenderingHintAntiAlias, UnitPixel,
+    FlushIntentionSync, FontStyleBold, GdipCreateBitmapFromScan0, GdipCreateFont,
+    GdipCreateFontFamilyFromName, GdipCreateSolidFill, GdipCreateStringFormat, GdipDeleteBrush,
+    GdipDeleteFont, GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeleteStringFormat,
+    GdipDisposeImage, GdipDrawImageRectI, GdipDrawString, GdipFlush, GdipGetImageGraphicsContext,
+    GdipGraphicsClear, GdipSetInterpolationMode, GdipSetStringFormatAlign,
+    GdipSetTextRenderingHint, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput, GpBitmap,
+    GpBrush, GpFont, GpFontFamily, GpGraphics, GpImage, GpSolidFill, GpStringFormat,
+    InterpolationModeHighQualityBicubic, RectF, Status, StringAlignmentCenter,
+    TextRenderingHintAntiAlias, UnitPixel,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -31,8 +32,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, RegisterClassExW,
-    ShowWindow, UpdateLayeredWindow, SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    ShowWindow, UpdateLayeredWindow, SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use music_player_core::LocalAppLog;
@@ -145,15 +146,15 @@ impl Splash {
                 ..Default::default()
             };
             let mut pixels: *mut c_void = ptr::null_mut();
-            let bitmap = match CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut pixels, None, 0)
-            {
-                Ok(bitmap) if !bitmap.0.is_null() => bitmap,
-                _ => {
-                    let _ = DeleteDC(dc);
-                    ReleaseDC(None, screen);
-                    return Err("CreateDIBSection failed".into());
-                }
-            };
+            let bitmap =
+                match CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut pixels, None, 0) {
+                    Ok(bitmap) if !bitmap.0.is_null() => bitmap,
+                    _ => {
+                        let _ = DeleteDC(dc);
+                        ReleaseDC(None, screen);
+                        return Err("CreateDIBSection failed".into());
+                    }
+                };
             let previous = SelectObject(dc, HGDIOBJ(bitmap.0));
 
             let mut token = 0usize;
@@ -235,9 +236,13 @@ impl Splash {
                 check(GdipCreateSolidFill(0xD0000000, &mut shadow))?;
                 check(GdipCreateStringFormat(0, 0, &mut format))?;
                 check(GdipSetStringFormatAlign(format, StringAlignmentCenter))?;
-                check(GdipSetTextRenderingHint(graphics, TextRenderingHintAntiAlias))?;
+                check(GdipSetTextRenderingHint(
+                    graphics,
+                    TextRenderingHintAntiAlias,
+                ))?;
 
-                let status_wide: Vec<u16> = status.encode_utf16().chain(std::iter::once(0)).collect();
+                let status_wide: Vec<u16> =
+                    status.encode_utf16().chain(std::iter::once(0)).collect();
                 let status = PCWSTR(status_wide.as_ptr());
                 let mut text = RectF {
                     X: 1.0,

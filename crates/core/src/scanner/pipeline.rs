@@ -1,13 +1,13 @@
+use chrono::{DateTime, Utc};
+use crossbeam_channel::{bounded, Sender};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
-use chrono::{DateTime, Utc};
-use crossbeam_channel::{bounded, Sender};
 
+use super::walker::ScannerControl;
 use crate::db::LibraryStore;
 use crate::metadata::HybridMetadataEngine;
 use crate::models::{ScanProgress, Track};
-use super::walker::ScannerControl;
 
 pub struct CandidateFile {
     pub path: PathBuf,
@@ -153,14 +153,17 @@ impl ScanPipeline {
         artwork_cache: &Path,
     ) -> Track {
         let full_path = candidate.path.to_string_lossy().to_string();
-        let file_stem = candidate.path
+        let file_stem = candidate
+            .path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Unknown Track")
             .to_string();
         let added_utc = Utc::now();
 
-        let tags = engine.read_metadata(&candidate.path, Some(artwork_cache)).unwrap_or_default();
+        let tags = engine
+            .read_metadata(&candidate.path, Some(artwork_cache))
+            .unwrap_or_default();
 
         let (stem_artist, stem_title) = match file_stem.split_once(" - ") {
             Some((a, t)) => (Some(a.trim().to_string()), Some(t.trim().to_string())),
@@ -186,7 +189,7 @@ impl ScanPipeline {
             .filter(|a| !a.trim().is_empty())
             .unwrap_or_else(|| "Unknown Album".to_string());
 
-        let has_sidecar = candidate.path.with_extension("lrc").is_file();
+        let has_sidecar = crate::lyrics::has_sidecar(&candidate.path);
 
         Track {
             path: full_path,

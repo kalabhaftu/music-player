@@ -1,8 +1,8 @@
 use crate::controllers::query_dispatcher::QueryDispatcher;
 use crate::controllers::views::fmt_right_time;
 use crate::native_io::{
-    available_disk_space_bytes, bump_artwork_generation, extract_artwork_palette,
-    load_artwork_image, poll_artwork_images, artwork_preview,
+    artwork_preview, available_disk_space_bytes, bump_artwork_generation, extract_artwork_palette,
+    load_artwork_image, poll_artwork_images,
 };
 use crate::updates::ReleaseVersion;
 use std::path::Path;
@@ -77,6 +77,31 @@ fn test_compare_versions_no_eligible_or_invalid() {
 #[test]
 fn test_extract_artwork_palette_nonexistent() {
     assert!(extract_artwork_palette(Path::new("nonexistent_test_art.jpg")).is_none());
+    assert!(
+        crate::native_io::extract_artwork_palette_v2(Path::new("nonexistent_test_art.jpg"))
+            .is_none()
+    );
+}
+
+#[test]
+fn test_extract_artwork_palette_v2_generated_image() {
+    let temp_dir = std::env::temp_dir().join(format!("art_v2_test_{}", std::process::id()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let test_art = temp_dir.join("test_v2_cover.png");
+    let img = image::RgbaImage::from_fn(64, 64, |x, y| {
+        if (20..36).contains(&x) && (20..36).contains(&y) {
+            image::Rgba([245, 170, 50, 255])
+        } else {
+            image::Rgba([28, 42, 92, 255])
+        }
+    });
+    img.save_with_format(&test_art, image::ImageFormat::Png)
+        .unwrap();
+    let palette = crate::native_io::extract_artwork_palette_v2(&test_art)
+        .expect("v2 palette should extract from valid PNG");
+    assert_eq!(palette.accent, palette.text_primary);
+    assert!(!palette.is_light);
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[test]
@@ -85,8 +110,14 @@ fn test_available_disk_space_bytes() {
     let space = available_disk_space_bytes(&temp);
     #[cfg(windows)]
     {
-        assert!(space.is_some(), "Disk space query should succeed on Windows");
-        assert!(space.unwrap() > 0, "Available disk space must be greater than 0");
+        assert!(
+            space.is_some(),
+            "Disk space query should succeed on Windows"
+        );
+        assert!(
+            space.unwrap() > 0,
+            "Available disk space must be greater than 0"
+        );
     }
 }
 
@@ -103,7 +134,8 @@ fn test_artwork_loader_bounded_pool_and_generation() {
     let img = image::RgbaImage::from_fn(100, 100, |x, y| {
         image::Rgba([(x % 256) as u8, (y % 256) as u8, 128, 255])
     });
-    img.save_with_format(&test_art, image::ImageFormat::Png).unwrap();
+    img.save_with_format(&test_art, image::ImageFormat::Png)
+        .unwrap();
 
     let first = artwork_preview(&test_art);
     assert!(first.is_none());
@@ -171,7 +203,9 @@ fn test_player_settings_persistence_and_backup_cap_clamping() {
         Ok(music_player_core::settings::keys::THEME.to_string())
     );
     assert_eq!(
-        settings.raw(music_player_core::settings::keys::THEME).as_deref(),
+        settings
+            .raw(music_player_core::settings::keys::THEME)
+            .as_deref(),
         Some("Dark")
     );
 
@@ -227,4 +261,47 @@ fn test_queue_select_and_shuffle_preserves_current_track() {
     assert_eq!(queue.current_index(), Some(0));
     assert_eq!(queue.entries()[0], r"C:\Music\Alb\03.mp3");
     assert_eq!(queue.entries().len(), 4);
+}
+
+#[test]
+fn track_page_clamps_search_offset_to_returned_page() {
+    use crate::controllers::query_dispatcher::load_track_page;
+    use music_player_core::{LibraryStore, Track, TrackQuery};
+
+    let store = LibraryStore::in_memory().unwrap();
+    let mut track = Track::unavailable_placeholder("C:/Music/Example.mp3");
+    track.title = "Example".into();
+    track.unavailable = false;
+    store.upsert_track(&track).unwrap();
+
+    let (offset, tracks, total) = load_track_page(
+        &store,
+        TrackQuery {
+            search: Some("Example".into()),
+            offset: 40,
+            page_size: 40,
+            ..TrackQuery::default()
+        },
+        true,
+    )
+    .unwrap();
+    assert_eq!(offset, 0);
+    assert_eq!(total, 1);
+    assert_eq!(tracks[0].path, track.path);
+}
+
+#[test]
+fn track_page_passes_database_failure_to_the_view_controller() {
+    use crate::controllers::query_dispatcher::load_track_page;
+    use music_player_core::{LibraryStore, TrackQuery};
+
+    let store = LibraryStore::in_memory().unwrap();
+    store
+        .read_conn()
+        .unwrap()
+        .execute("DROP TABLE tracks", [])
+        .unwrap();
+
+    let result = load_track_page(&store, TrackQuery::default(), false);
+    assert!(result.is_err());
 }

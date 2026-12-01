@@ -4,12 +4,22 @@ import { Palette, IcBtn } from "../widgets.slint";
 // ---- Toast (notice) ----------------------------------------------------------------
 export component NoticeOverlay inherits Rectangle {
     background: #00000000;
+    property <bool> entrance-complete: State.motion-style == "Off";
+
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: parent.height - 118px;
+        y: parent.height - 118px + (root.entrance-complete ? 0px : 5px);
         width: min(parent.width - 40px, 560px);
         height: 46px;
+        opacity: root.entrance-complete ? 1.0 : 0.0;
+        animate y { duration: Palette.motion-fast; easing: ease-out; }
+        animate opacity { duration: Palette.motion-fast; easing: ease-out; }
         border-radius: 8px;
         background: Palette.panel-3;
         border-width: 1px;

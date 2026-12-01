@@ -1,6 +1,7 @@
 import { State, Actions } from "../state.slint";
 import { Palette, ActionBtn, CustomSelect } from "../widgets.slint";
 import { ModalFooterBar } from "common.slint";
+import { ScrollView } from "std-widgets.slint";
 
 component CustomCheckBox inherits Rectangle {
     in property <bool> checked: false;
@@ -12,7 +13,7 @@ component CustomCheckBox inherits Rectangle {
     border-width: 1px;
     border-color: root.checked ? State.accent : Palette.border-hover;
     background: root.checked ? State.accent : Palette.panel-2;
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
 
     TouchArea {
         mouse-cursor: pointer;
@@ -21,7 +22,7 @@ component CustomCheckBox inherits Rectangle {
 
     if root.checked : Text {
         text: "✓";
-        color: #0a0b0a;
+        color: Palette.accent-ink;
         font-size: 11px;
         font-weight: 800;
         horizontal-alignment: center;
@@ -255,21 +256,47 @@ export component UpdateModal inherits Rectangle {
         spacing: 0px;
 
         VerticalLayout {
+            vertical-stretch: 1;
             padding-left: 14px;
             padding-right: 14px;
-            padding-top: 14px;
-            padding-bottom: 14px;
-            spacing: 8px;
+            padding-top: 12px;
+            padding-bottom: 10px;
+            spacing: 7px;
 
             Text {
                 text: "Music Player \{State.update-tag} is available";
                 color: Palette.text;
-                font-size: 13px;
+                font-size: 15px;
                 font-weight: 700;
             }
             Text {
-                text: "Updates are opened in your browser and are never installed automatically.";
+                text: State.update-installer-url == ""
+                    ? "Release notes are shown below. Open the release page to get the installer."
+                    : "Review the changes, then download and start the installer when you are ready.";
                 color: Palette.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            notes-scroll := ScrollView {
+                vertical-stretch: 1;
+                min-height: 180px;
+                content-width: self.visible-width;
+                VerticalLayout {
+                    width: notes-scroll.visible-width;
+                    padding: 10px;
+                    Text {
+                        text: State.update-notes == ""
+                            ? "No release notes were published for this version."
+                            : State.update-notes;
+                        color: Palette.text;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if State.update-download-status != "" : Text {
+                text: State.update-download-status;
+                color: State.update-downloaded ? State.accent : Palette.muted;
                 font-size: 11px;
                 wrap: word-wrap;
             }
@@ -278,13 +305,28 @@ export component UpdateModal inherits Rectangle {
         ModalFooterBar {
             Rectangle { horizontal-stretch: 1; }
             ActionBtn {
-                label: "Later";
-                clicked => { Actions.close-modal(); }
+                label: State.update-downloading ? "Downloading…" : State.update-downloaded ? "Downloaded" : "Download here";
+                enabled: State.update-installer-url != "" && !State.update-downloading && !State.update-downloaded;
+                clicked => { Actions.download-update(); }
             }
             ActionBtn {
-                label: "View release";
+                label: "Browser";
+                enabled: State.update-installer-url != "";
+                clicked => { Actions.open-update-download(); }
+            }
+            ActionBtn {
+                label: "Install update";
                 primary: true;
+                enabled: State.update-downloaded && !State.update-downloading;
+                clicked => { Actions.install-update(); }
+            }
+            ActionBtn {
+                label: "Release page";
                 clicked => { Actions.open-release(); }
+            }
+            ActionBtn {
+                label: "Later";
+                clicked => { Actions.close-modal(); }
             }
         }
     }

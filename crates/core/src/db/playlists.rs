@@ -1,5 +1,5 @@
+use super::{smart, tracks::row_to_track};
 use crate::models::{Playlist, PlaylistEntry, PlaylistSummary};
-use super::tracks::row_to_track;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, Result};
 
@@ -68,6 +68,12 @@ pub fn get_playlist(conn: &Connection, playlist_id: &str) -> Result<Option<Playl
             paths.push(tr.get(0)?);
         }
 
+        if let Some(rules) = smart::definition(conn, playlist_id)? {
+            paths = smart::tracks(conn, &rules)?
+                .into_iter()
+                .map(|track| track.path)
+                .collect();
+        }
         Ok(Some(Playlist {
             id,
             name,
@@ -80,6 +86,9 @@ pub fn get_playlist(conn: &Connection, playlist_id: &str) -> Result<Option<Playl
 }
 
 pub fn get_playlist_entries(conn: &Connection, playlist_id: &str) -> Result<Vec<PlaylistEntry>> {
+    if let Some(rules) = smart::definition(conn, playlist_id)? {
+        return smart::entries(conn, &rules);
+    }
     let mut stmt = conn.prepare(
         r#"
         SELECT pt.position, pt.track_path, t.path, t.title, t.artist, t.album, t.album_artist,
@@ -119,10 +128,36 @@ pub fn get_playlist_entries_page(
     offset: u32,
     page_size: u32,
 ) -> Result<(Vec<PlaylistEntry>, i64)> {
+    if let Some(rules) = smart::definition(conn, playlist_id)? {
+        let mut entries = smart::entries(conn, &rules)?;
+        let search = search.unwrap_or_default().trim().to_lowercase();
+        if !search.is_empty() {
+            entries.retain(|entry| {
+                entry.track.as_ref().is_some_and(|track| {
+                    [&track.title, &track.artist, &track.album]
+                        .iter()
+                        .any(|field| field.to_lowercase().contains(&search))
+                })
+            });
+        }
+        let total = entries.len() as i64;
+        return Ok((
+            entries
+                .into_iter()
+                .skip(offset as usize)
+                .take(page_size as usize)
+                .collect(),
+            total,
+        ));
+    }
     let search = search.map(str::trim).filter(|value| !value.is_empty());
     let predicate = if let Some(term) = search {
         let mut clauses = Vec::new();
-        for token in term.split_whitespace().map(str::trim).filter(|t| !t.is_empty()) {
+        for token in term
+            .split_whitespace()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
             let escaped = token
                 .replace('\'', "''")
                 .replace('\\', "\\\\")
@@ -159,14 +194,27 @@ pub fn get_playlist_entries_page(
         } else {
             None
         };
-        entries.push(PlaylistEntry { position, path, track });
+        entries.push(PlaylistEntry {
+            position,
+            path,
+            track,
+        });
     }
 
     let total = conn.query_row(&count_sql, params![playlist_id], |row| row.get::<_, i64>(0))?;
     Ok((entries, total))
 }
 
-pub fn add_tracks_to_playlist(conn: &Connection, playlist_id: &str, paths: &[String]) -> Result<()> {
+pub fn add_tracks_to_playlist(
+    conn: &Connection,
+    playlist_id: &str,
+    paths: &[String],
+) -> Result<()> {
+    if smart::definition(conn, playlist_id)?.is_some() {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "Edit the smart playlist rules to change its tracks.".into(),
+        ));
+    }
     let max_pos: i64 = conn.query_row(
         "SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = ?1",
         params![playlist_id],
@@ -209,6 +257,12 @@ pub fn rename_playlist(conn: &Connection, playlist_id: &str, name: &str) -> Resu
 
 /// Ordered paths for playback (playlist play / shuffle contracts).
 pub fn get_playlist_paths(conn: &Connection, playlist_id: &str) -> Result<Vec<String>> {
+    if let Some(rules) = smart::definition(conn, playlist_id)? {
+        return Ok(smart::tracks(conn, &rules)?
+            .into_iter()
+            .map(|track| track.path)
+            .collect());
+    }
     let mut stmt = conn.prepare(
         "SELECT track_path FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position ASC",
     )?;

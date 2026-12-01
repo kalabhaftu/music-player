@@ -1,6 +1,6 @@
 import { State, Actions } from "../state.slint";
 import { TrackItem, QueueItem, LyricLineItem, EqBandItem } from "../models.slint";
-import { Palette, IcBtn, TextBtn, ActionBtn, PlayerSlider, VerticalEqSlider, SectionTitle, EmptyState, HeroDetail, CustomSelect, SyncedLyricsList } from "../widgets.slint";
+import { Palette, IcBtn, TextBtn, ActionBtn, PlayerSlider, VerticalEqSlider, SectionTitle, EmptyState, HeroDetail, CustomSelect, LyricsMenuButton, SyncedLyricsList } from "../widgets.slint";
 import { ScrollView, ListView } from "std-widgets.slint";
 
 // ---- Queue ------------------------------------------------------------------
@@ -15,9 +15,9 @@ component QueueRow inherits Rectangle {
     height: 52px;
     border-radius: 6px;
     background: row-area.has-hover ? Palette.panel-2 : (root.item.is-current ? Palette.border-soft : transparent);
-    animate background { duration: 100ms; }
+    animate background { duration: Palette.motion-fast; }
     opacity: State.queue-drag-index == root.item.queue-index ? 0.42 : 1;
-    animate opacity { duration: 100ms; }
+    animate opacity { duration: Palette.motion-fast; }
 
     row-area := TouchArea {
         clicked => { root.play(); }
@@ -309,21 +309,14 @@ export component LyricsView inherits Rectangle {
                 }
                 Text {
                     text: State.has-track
-                        ? "\{State.current-title} · \{State.current-artist}" + (State.lyrics-source != "" && State.lyrics-source != "none" ? " · " + (State.lyrics-source == "sidecar" ? "Sidecar file" : (State.lyrics-source == "embedded" ? "Embedded in audio tags" : "LRCLIB (online)")) : "")
+                        ? "\{State.current-title} · \{State.current-artist}" + (State.lyrics-source != "" && State.lyrics-source != "none" && !State.lyrics-removed ? " · " + (State.lyrics-source == "sidecar" ? "Sidecar file" : (State.lyrics-source == "embedded" ? "Embedded in audio tags" : (State.lyrics-source == "lrclib" ? "LRCLIB (online)" : State.lyrics-source))) : "")
                         : "Choose a song to view lyrics.";
                     color: Palette.muted;
                     font-size: 12px;
                     overflow: elide;
                 }
             }
-            if State.has-track : ActionBtn {
-                label: "Edit lyrics";
-                clicked => { Actions.open-edit-lyrics(); }
-            }
-            if State.has-track : ActionBtn {
-                label: "Find lyrics";
-                clicked => { Actions.open-find-lyrics(State.current-id); }
-            }
+            if State.has-track : LyricsMenuButton { }
         }
 
         Rectangle { height: 22px; }
@@ -350,6 +343,7 @@ export component LyricsView inherits Rectangle {
             active-color: Palette.text;
             inactive-color: Palette.muted;
             inactive-opacity: 0.42;
+            inactive-blur: 1.6px;
             hover-bg: #ffffff10;
             resume-bg: Palette.raised;
         }
@@ -358,8 +352,34 @@ export component LyricsView inherits Rectangle {
             vertical-stretch: 1;
             alignment: center;
             spacing: 12px;
-            Text { text: State.lyrics-searching ? "Finding lyrics…" : "No lyrics found"; color: Palette.text; font-size: 15px; font-weight: 750; horizontal-alignment: center; }
-            Text { text: State.lyrics-searching ? "Searching LRCLIB for a match to this track." : "Lyrics saved in the audio file or beside it load automatically. You can also search online."; color: Palette.muted; font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
+            Text {
+                text: State.lyrics-searching
+                    ? "Finding lyrics…"
+                    : (State.lyrics-removed ? "Lyrics removed" : "No lyrics found");
+                color: Palette.text;
+                font-size: 15px;
+                font-weight: 750;
+                horizontal-alignment: center;
+            }
+            Text { text: State.lyrics-searching
+                ? "Searching " + (State.lyrics-session-provider != "" ? State.lyrics-session-provider : State.lyrics-provider) + " and its fallback sources."
+                : (State.lyrics-removed
+                    ? "Lyrics were removed from this track. Find them again online or add your own."
+                    : "Lyrics saved in the audio file or beside it load automatically. You can also search online.");
+                color: Palette.muted; font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
+            if !State.lyrics-searching : HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                ActionBtn {
+                    label: State.lyrics-removed ? "Find lyrics again" : "Find lyrics";
+                    primary: true;
+                    clicked => { Actions.open-find-lyrics(State.current-id); }
+                }
+                ActionBtn {
+                    label: State.lyrics-removed ? "Edit lyrics" : "Add lyrics";
+                    clicked => { Actions.open-edit-lyrics(); }
+                }
+            }
         }
     }
 }
@@ -407,8 +427,8 @@ export component AudioView inherits Rectangle {
                             minimum: 0.0;
                             maximum: 100.0;
                             value: State.volume;
-                            fill-color: State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1);
-                            track-color: State.artwork-palette ? #ffffff38 : (State.light-theme ? #c7cec6 : #2e332f);
+                            fill-color: State.artwork-palette-v2 ? Palette.text : (State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1));
+                            track-color: State.artwork-palette-v2 ? Palette.text.with-alpha(0.22) : (State.artwork-palette ? #ffffff38 : (State.light-theme ? #c7cec6 : #2e332f));
                             scroll-step: 4.0;
                             changed(val) => { Actions.volume-changed(round(val)); }
                         }
@@ -434,8 +454,8 @@ export component AudioView inherits Rectangle {
                         minimum: 0.0;
                         maximum: 100.0;
                         value: State.volume;
-                        fill-color: State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1);
-                        track-color: State.artwork-palette ? #ffffff38 : (State.light-theme ? #c7cec6 : #2e332f);
+                        fill-color: State.artwork-palette-v2 ? Palette.text : (State.artwork-palette ? #f0eee6 : (State.light-theme ? #3a433a : #e2e6e1));
+                        track-color: State.artwork-palette-v2 ? Palette.text.with-alpha(0.22) : (State.artwork-palette ? #ffffff38 : (State.light-theme ? #c7cec6 : #2e332f));
                         scroll-step: 4.0;
                         changed(val) => { Actions.volume-changed(round(val)); }
                     }
@@ -571,7 +591,7 @@ export component AudioView inherits Rectangle {
                     width: 100%;
                     border-radius: 12px;
                     background: Palette.raised;
-                    animate background { duration: 350ms; easing: ease-in-out; }
+                    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
                     min-height: 292px;
                     HorizontalLayout {
                         width: 100%;
@@ -581,7 +601,7 @@ export component AudioView inherits Rectangle {
                         padding-right: audio-scroll.visible-width < 460px ? 6px : 18px;
                         spacing: audio-scroll.visible-width < 460px ? 2px : 8px;
                         opacity: State.eq-preset == "Off" ? 0.58 : 1.0;
-                        animate opacity { duration: 140ms; }
+                        animate opacity { duration: Palette.motion-fast; }
                         for band[index] in State.eq-bands : VerticalLayout {
                             horizontal-stretch: 1;
                             min-width: 0px;

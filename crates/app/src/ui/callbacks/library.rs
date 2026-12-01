@@ -11,10 +11,15 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             let mut app = a.borrow_mut();
             let mut roots = app.settings.library_roots();
             let ignored = app.settings.ignored_directories();
-            let extra = app.store.discover_unconfigured_music_roots(&roots, &ignored);
+            let extra = app
+                .store
+                .discover_unconfigured_music_roots(&roots, &ignored);
             if !extra.is_empty() {
                 for r in extra {
-                    if !roots.iter().any(|existing| existing.eq_ignore_ascii_case(&r)) {
+                    if !roots
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(&r))
+                    {
                         roots.push(r);
                     }
                 }
@@ -37,10 +42,15 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             let mut app = a.borrow_mut();
             let mut roots = app.settings.library_roots();
             let ignored = app.settings.ignored_directories();
-            let extra = app.store.discover_unconfigured_music_roots(&roots, &ignored);
+            let extra = app
+                .store
+                .discover_unconfigured_music_roots(&roots, &ignored);
             if !extra.is_empty() {
                 for r in extra {
-                    if !roots.iter().any(|existing| existing.eq_ignore_ascii_case(&r)) {
+                    if !roots
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(&r))
+                    {
                         roots.push(r);
                     }
                 }

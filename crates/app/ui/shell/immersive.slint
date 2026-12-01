@@ -1,22 +1,45 @@
 import { State, Actions } from "../state.slint";
-import { Palette, IcBtn, PlayerSlider, DelayedTooltip, SyncedLyricsList } from "../widgets.slint";
+import { Palette, IcBtn, PlayerSlider, DelayedTooltip, LyricsMenuButton, SyncedLyricsList } from "../widgets.slint";
 
 export component ImmersivePlayerOverlay inherits Rectangle {
+    in property <bool> closing: false;
     property <bool> show-lyrics: State.immersive-lyrics-open;
+    property <bool> v2-layout: State.immersive-layout == "V2" && root.show-lyrics && !root.narrow-layout;
+    property <bool> v2-adaptive: State.artwork-palette-v2 && State.immersive-v2-style == "Adaptive";
+    property <bool> v2-light: root.v2-adaptive && State.art-is-light;
+    property <color> fg-primary: root.v2-adaptive ? State.art-text : #ffffff;
+    property <color> fg-secondary: root.v2-adaptive ? State.art-text-secondary : #ffffffb8;
+    property <color> fg-subtle: root.v2-adaptive ? State.art-text-secondary : #ffffffa8;
+    property <color> ctrl-bg: root.v2-light ? #00000018 : #00000052;
+    property <color> ctrl-bg-hover: root.v2-light ? #0000002e : #0000008c;
+    property <color> pill-bg: root.v2-adaptive ? State.art-text.with-alpha(0.10) : #ffffff14;
+    property <color> pill-bg-hover: root.v2-adaptive ? State.art-text.with-alpha(0.18) : #ffffff29;
     property <bool> narrow-layout: root.width <= 800px;
     property <bool> short-height: root.height <= 650px;
     property <bool> medium-height: root.height <= 800px;
-    property <length> pad-top: root.height <= 800px ? 48px : clamp(root.height * 0.07, 56px, 78px);
-    property <length> pad-bottom: root.height <= 800px ? 12px : clamp(root.height * 0.025, 16px, 26px);
+    property <length> pad-top: root.show-lyrics && State.immersive-lyrics-maximized ? 72px : (root.height <= 800px ? 48px : clamp(root.height * 0.07, 56px, 78px));
+    property <length> pad-bottom: root.show-lyrics && State.immersive-lyrics-maximized ? 18px : (root.height <= 800px ? 12px : clamp(root.height * 0.025, 16px, 26px));
     property <length> pad-x: root.width <= 600px ? 20px : clamp(root.width * 0.04, 24px, 64px);
     property <length> content-gap: root.height <= 800px ? 10px : clamp(root.height * 0.016, 12px, 18px);
+    property <bool> entrance-complete: State.motion-style == "Off";
 
-    background: #10110f;
-    animate background { duration: 400ms; easing: ease-in-out; }
+    entrance-timer := Timer {
+        interval: 16ms;
+        running: !root.entrance-complete;
+        triggered => { root.entrance-complete = true; }
+    }
+
+    background: root.v2-adaptive ? State.art-background : #10110f;
+    opacity: root.closing ? 0.0 : (State.motion-style == "Off" || root.entrance-complete ? 1.0 : 0.0);
+    animate opacity { duration: Palette.motion-nav; easing: ease-out; }
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
+    animate pad-top { duration: Palette.motion-nav; easing: ease-out; }
+    animate pad-bottom { duration: Palette.motion-nav; easing: ease-out; }
+    animate content-gap { duration: Palette.motion-nav; easing: ease-out; }
     clip: true;
 
     // Blurred cover backdrop matching WebUI CSS: blur(20px) brightness(.72) saturate(1.25) transform: scale(1.18)
-    if State.current-has-cover : Image {
+    if State.current-has-cover && !root.v2-adaptive : Image {
         source: State.current-blurred-backdrop;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -26,10 +49,17 @@ export component ImmersivePlayerOverlay inherits Rectangle {
         opacity: 1.0;
     }
     // Vignette + subtle top/bottom dark gradient matching .immersive-art-backdrop::after
-    Rectangle {
+    if !root.v2-adaptive : Rectangle {
         width: 100%;
         height: 100%;
         background: @linear-gradient(180deg, #00000038 0%, #00000050 55%, #00000094 100%);
+    }
+
+    // Window-wide pointer tracker so top controls appear anywhere inside the
+    // immersive window and fade out when the pointer leaves the window.
+    bg-ta := TouchArea {
+        width: 100%;
+        height: 100%;
     }
 
     // Hover-reveal / clear top bar (.immersive-topbar)
@@ -39,16 +69,58 @@ export component ImmersivePlayerOverlay inherits Rectangle {
         z: 10;
         width: 100%;
         height: root.width <= 600px ? 52px : 60px;
+        opacity: State.immersive-lyrics-maximized || bg-ta.has-hover || fs-ta.has-hover || close-ta.has-hover ? 1.0 : 0.0;
+        animate opacity { duration: Palette.motion-fast; }
 
         HorizontalLayout {
             padding-left: root.width <= 600px ? 16px : 28px;
             padding-right: root.width <= 600px ? 16px : 28px;
+            padding-top: 8px;
+            padding-bottom: 8px;
             spacing: 16px;
             alignment: space-between;
 
-            Text {
+            if root.show-lyrics && State.immersive-lyrics-maximized : HorizontalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 12px;
+                alignment: start;
+                if State.current-has-cover : Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 7px;
+                    clip: true;
+                    Image {
+                        source: State.current-cover;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: ImageFit.cover;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "LYRICS";
+                        color: root.fg-subtle;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1.7px;
+                    }
+                    Text {
+                        width: 100%;
+                        text: State.has-track ? "\{State.current-title} — \{State.current-artist}" : "No track selected";
+                        color: root.fg-secondary;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                }
+            }
+            if !root.show-lyrics || !State.immersive-lyrics-maximized : Text {
                 text: "NOW PLAYING";
-                color: #ffffffa8;
+                color: root.fg-subtle;
                 font-size: 10px;
                 font-weight: 700;
                 letter-spacing: 1.7px;
@@ -67,8 +139,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         width: 36px;
                         height: 36px;
                         border-radius: 18px;
-                        background: fs-ta.has-hover ? #0000008c : #00000052;
-                        animate background { duration: 150ms; }
+                        background: fs-ta.has-hover ? root.ctrl-bg-hover : root.ctrl-bg;
+                        animate background { duration: Palette.motion-fast; }
                         fs-ta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { Actions.toggle-immersive-fullscreen(); }
@@ -77,7 +149,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             source: State.immersive-fullscreen ? @image-url("../../assets/icons/compress.svg") : @image-url("../../assets/icons/expand.svg");
                             width: 16px;
                             height: 16px;
-                            colorize: #ffffff;
+                            colorize: root.fg-primary;
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
                         }
@@ -85,10 +157,10 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             text: State.immersive-fullscreen ? "Exit fullscreen (F11)" : "Fullscreen (F11)";
                             active: fs-ta.has-hover;
                             pressed: fs-ta.pressed;
-                            anchor-x: fs-btn.absolute-position.x;
-                            anchor-y: fs-btn.absolute-position.y;
-                            anchor-width: parent.width;
-                            anchor-height: parent.height;
+                            anchor-x: fs-ta.absolute-position.x;
+                            anchor-y: fs-ta.absolute-position.y;
+                            anchor-width: fs-ta.width;
+                            anchor-height: fs-ta.height;
                         }
                     }
                 }
@@ -99,8 +171,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         width: close-row.preferred-width;
                         height: 36px;
                         border-radius: 18px;
-                        background: close-ta.has-hover ? #0000008c : #00000052;
-                        animate background { duration: 150ms; }
+                        background: close-ta.has-hover ? root.ctrl-bg-hover : root.ctrl-bg;
+                        animate background { duration: Palette.motion-fast; }
                         close-ta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { Actions.close-immersive-player(); }
@@ -116,12 +188,12 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                     source: @image-url("../../assets/icons/close.svg");
                                     width: 14px;
                                     height: 14px;
-                                    colorize: #ffffff;
+                                    colorize: root.fg-primary;
                                 }
                             }
                             Text {
                                 text: "Close";
-                                color: #ffffff;
+                                color: root.fg-primary;
                                 font-size: 12px;
                                 font-weight: 600;
                                 vertical-alignment: center;
@@ -131,10 +203,10 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             text: "Exit immersive view (Esc)";
                             active: close-ta.has-hover;
                             pressed: close-ta.pressed;
-                            anchor-x: close-btn.absolute-position.x;
-                            anchor-y: close-btn.absolute-position.y;
-                            anchor-width: parent.width;
-                            anchor-height: parent.height;
+                            anchor-x: close-ta.absolute-position.x;
+                            anchor-y: close-ta.absolute-position.y;
+                            anchor-width: close-ta.width;
+                            anchor-height: close-ta.height;
                         }
                     }
                 }
@@ -147,7 +219,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
         width: min(parent.width, 1440px);
         height: 100%;
         x: (parent.width - self.width) / 2;
-        y: 0px;
+        y: root.closing ? -6px : (root.entrance-complete ? 0px : (State.motion-style == "Expressive" ? 10px : 4px));
+        animate y { duration: Palette.motion-nav; easing: ease-out; }
 
         VerticalLayout {
             width: 100%;
@@ -164,8 +237,20 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 min-height: 120px;
                 width: 100%;
                 clip: true;
+                property <int> layout-key: (root.show-lyrics ? 1 : 0) + (State.immersive-lyrics-maximized ? 2 : 0) + (root.narrow-layout ? 4 : 0);
+                property <bool> layout-transitioning: false;
+                opacity: layout-transitioning ? 0.0 : 1.0;
+                animate opacity { duration: layout-transitioning ? 0ms : Palette.motion-fast; easing: ease-out; }
+                changed layout-key => {
+                    if (State.motion-style != "Off") { stage-area.layout-transitioning = true; }
+                }
+                layout-timer := Timer {
+                    interval: 16ms;
+                    running: stage-area.layout-transitioning;
+                    triggered => { stage-area.layout-transitioning = false; }
+                }
 
-                property <length> meta-reserve: root.short-height ? 76px : 88px;
+                property <length> meta-reserve: root.v2-layout ? 138px : (root.short-height ? 76px : 88px);
                 property <length> solo-art-size: clamp(
                     min(
                         max(72px, self.height - meta-reserve - 8px),
@@ -181,12 +266,12 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 property <length> split-art-size: clamp(
                     min(
                         max(72px, self.height - meta-reserve - 8px),
-                        min(split-left-max, root.short-height ? 260px : (root.medium-height ? 340px : 380px))
+                        min(split-left-max, root.v2-layout ? 560px : (root.short-height ? 260px : (root.medium-height ? 340px : 380px)))
                     ),
                     72px,
-                    380px
+                    560px
                 );
-                property <length> split-col-width: min(split-left-max, max(split-art-size, 240px), 460px);
+                property <length> split-col-width: min(split-left-max, max(split-art-size, 240px), root.v2-layout ? 560px : 460px);
 
                 // Mode 1: Lyrics closed -> dead-center art + title/artist/heart directly beneath
                 if !root.show-lyrics : HorizontalLayout {
@@ -244,7 +329,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 Text {
                                     width: 100%;
                                     text: State.has-track ? State.current-title : "Nothing playing";
-                                    color: #ffffff;
+                                    color: root.fg-primary;
                                     font-size: root.short-height ? clamp(root.height * 0.036, 17px, 24px) : clamp(root.width * 0.024, 19px, 28px);
                                     font-weight: 800;
                                     letter-spacing: -0.5px;
@@ -253,7 +338,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 Text {
                                     width: 100%;
                                     text: State.has-track ? State.current-artist : "Choose a song from your library";
-                                    color: #ffffffb8;
+                                    color: root.fg-secondary;
                                     font-size: clamp(root.width * 0.012, 12px, 14px);
                                     overflow: elide;
                                 }
@@ -263,8 +348,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 alignment: center;
                                 IcBtn {
                                     icon: State.current-favorite ? @image-url("../../assets/icons/heart-filled.svg") : @image-url("../../assets/icons/heart.svg");
-                                    tint: State.current-favorite ? State.accent : #ffffffb8;
-                                    hover-tint: #ffffff;
+                                    tint: State.current-favorite ? State.accent : root.fg-secondary;
+                                    hover-tint: root.fg-primary;
                                     icon-size: 20px;
                                     width: 40px;
                                     height: 40px;
@@ -280,7 +365,109 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 }
 
                 // Mode 2: Lyrics open on wide viewport -> 2-column split matching WebUI CSS
-                if root.show-lyrics && !root.narrow-layout : HorizontalLayout {
+                if root.show-lyrics && State.immersive-lyrics-maximized : VerticalLayout {
+                    width: 100%;
+                    height: 100%;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        height: 40px;
+                        spacing: 8px;
+                        alignment: end;
+                        horizontal-stretch: 1;
+                        IcBtn {
+                            width: 40px;
+                            height: 40px;
+                            icon: @image-url("../../assets/icons/compress.svg");
+                            icon-size: 15px;
+                            tint: root.fg-secondary;
+                            hover-tint: root.fg-primary;
+                            tooltip: "Restore lyrics panel";
+                            clicked => { State.immersive-lyrics-maximized = false; }
+                        }
+                        Rectangle {
+                            width: 88px;
+                            height: 34px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: root.pill-bg-hover;
+                            background: root.pill-bg;
+                            player-button := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Actions.toggle-immersive-lyrics(); }
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                VerticalLayout {
+                                    width: 13px;
+                                    height: 34px;
+                                    alignment: center;
+                                    Image {
+                                        source: @image-url("../../assets/icons/disc.svg");
+                                        width: 13px;
+                                        height: 13px;
+                                        colorize: player-button.has-hover ? root.fg-primary : root.fg-secondary;
+                                    }
+                                }
+                                Text {
+                                    text: "Player";
+                                    color: player-button.has-hover ? root.fg-primary : root.fg-secondary;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        LyricsMenuButton { }
+                    }
+
+                    lyrics-maximized-area := Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        clip: true;
+                        if State.has-lyrics && State.lyrics-lines.length > 0 : SyncedLyricsList {
+                            width: 100%;
+                            height: 100%;
+                            top-pad: max(56px, lyrics-maximized-area.height * 0.22);
+                            bottom-pad: max(70px, lyrics-maximized-area.height * 0.28);
+                            side-pad: 16px;
+                            max-line-width: 1060px;
+                            active-font-size: clamp(root.width * 0.034, 30px, 52px);
+                            inactive-font-size: clamp(root.width * 0.028, 24px, 44px);
+                            active-font-weight: 800;
+                            inactive-font-weight: 600;
+                            active-pad-v: 12px;
+                            inactive-pad-v: 8px;
+                            active-color: root.fg-primary;
+                            inactive-color: root.fg-secondary;
+                            inactive-opacity: 0.34;
+                            inactive-blur: 2.4px;
+                            hover-bg: root.pill-bg;
+                            resume-bg: root.pill-bg;
+                        }
+                        if !State.has-lyrics || State.lyrics-lines.length == 0 : VerticalLayout {
+                            width: 100%;
+                            height: 100%;
+                            alignment: center;
+                            Text {
+                                text: State.lyrics-searching ? "Finding lyrics…" : "No lyrics loaded";
+                                color: root.fg-primary;
+                                font-size: 16px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: State.lyrics-searching ? "Searching the selected provider and fallback sources." : "Use the lyrics menu to find or edit lyrics.";
+                                color: root.fg-secondary;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                if root.show-lyrics && !State.immersive-lyrics-maximized && !root.narrow-layout : HorizontalLayout {
                     width: 100%;
                     height: 100%;
                     spacing: stage-area.split-gap;
@@ -322,6 +509,32 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             }
                         }
 
+                        if root.v2-layout : HorizontalLayout {
+                            width: 100%;
+                            height: 22px;
+                            spacing: 10px;
+                            Text { text: State.current-time; color: root.fg-subtle; font-size: 12px; vertical-alignment: center; }
+                            PlayerSlider {
+                                horizontal-stretch: 1;
+                                commit-on-release: true;
+                                minimum: 0.0;
+                                maximum: 1.0;
+                                value: State.progress;
+                                fill-color: root.fg-primary;
+                                track-color: root.fg-secondary.with-alpha(0.3);
+                                thumb-color: root.fg-primary;
+                                preview(val) => { Actions.preview-seek-fraction(val); }
+                                finished(val) => { Actions.seek-fraction(val); }
+                                scrolled(event) => {
+                                    if (!State.has-track) { return reject; }
+                                    let delta = event.delta-y > 0px ? 5 : (event.delta-y < 0px ? -5 : 0);
+                                    if (delta != 0) { Actions.seek-wheel(delta); return accept; }
+                                    reject
+                                }
+                            }
+                            Text { text: State.total-time; color: root.fg-subtle; font-size: 12px; vertical-alignment: center; }
+                        }
+
                         HorizontalLayout {
                             width: 100%;
                             spacing: 12px;
@@ -335,7 +548,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 Text {
                                     width: 100%;
                                     text: State.has-track ? State.current-title : "Nothing playing";
-                                    color: #ffffff;
+                                    horizontal-alignment: root.v2-layout ? center : left;
+                                    color: root.fg-primary;
                                     font-size: clamp(root.width * 0.02, 18px, 25px);
                                     font-weight: 800;
                                     letter-spacing: -0.5px;
@@ -344,18 +558,27 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 Text {
                                     width: 100%;
                                     text: State.has-track ? State.current-artist : "Choose a song from your library";
-                                    color: #ffffffb8;
+                                    horizontal-alignment: root.v2-layout ? center : left;
+                                    color: root.fg-secondary;
                                     font-size: clamp(root.width * 0.012, 12px, 14px);
+                                    overflow: elide;
+                                }
+                                if root.v2-layout && State.current-album != "" : Text {
+                                    width: 100%;
+                                    text: State.current-album;
+                                    color: root.fg-subtle;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
                                     overflow: elide;
                                 }
                             }
 
-                            if State.has-track : VerticalLayout {
+                            if State.has-track && !root.v2-layout : VerticalLayout {
                                 alignment: center;
                                 IcBtn {
                                     icon: State.current-favorite ? @image-url("../../assets/icons/heart-filled.svg") : @image-url("../../assets/icons/heart.svg");
-                                    tint: State.current-favorite ? State.accent : #ffffffb8;
-                                    hover-tint: #ffffff;
+                                    tint: State.current-favorite ? State.accent : root.fg-secondary;
+                                    hover-tint: root.fg-primary;
                                     icon-size: 20px;
                                     width: 40px;
                                     height: 40px;
@@ -386,29 +609,41 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 alignment: start;
                                 Text {
                                     text: "Lyrics";
-                                    color: #fffffff5;
+                                    color: root.fg-primary;
                                     font-size: 13px;
                                     font-weight: 750;
                                     letter-spacing: 0.1px;
                                     vertical-alignment: center;
                                 }
                                 if State.lyrics-source != "" && State.lyrics-source != "none" : Text {
-                                    text: State.lyrics-source == "sidecar" ? "Sidecar" : (State.lyrics-source == "embedded" ? "Embedded" : "LRCLIB (online)");
-                                    color: #ffffffa8;
+                                    text: State.lyrics-source == "sidecar" ? "Sidecar" : (State.lyrics-source == "embedded" ? "Embedded" : (State.lyrics-source == "lrclib" ? "LRCLIB (online)" : State.lyrics-source));
+                                    color: root.fg-subtle;
                                     font-size: 10px;
                                     font-weight: 500;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
                             }
-                            VerticalLayout {
-                                alignment: center;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: end;
+                                IcBtn {
+                                    icon: @image-url("../../assets/icons/expand.svg");
+                                    icon-size: 16px;
+                                    tint: root.fg-secondary;
+                                    hover-tint: root.fg-primary;
+                                    tooltip: "Maximize lyrics";
+                                    clicked => { State.immersive-lyrics-maximized = true; }
+                                }
+                                LyricsMenuButton { }
+                                VerticalLayout {
+                                    alignment: center;
                                 lc-btn := Rectangle {
                                     width: 36px;
                                     height: 36px;
                                     border-radius: 18px;
-                                    background: lc-ta.has-hover ? #ffffff29 : #ffffff14;
-                                    animate background { duration: 140ms; }
+                                    background: lc-ta.has-hover ? root.pill-bg-hover : root.pill-bg;
+                                    animate background { duration: Palette.motion-fast; }
                                     lc-ta := TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => { Actions.toggle-immersive-lyrics(); }
@@ -417,7 +652,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                         source: @image-url("../../assets/icons/close.svg");
                                         width: 13px;
                                         height: 13px;
-                                        colorize: lc-ta.has-hover ? #ffffff : #ffffffcc;
+                                        colorize: lc-ta.has-hover ? root.fg-primary : root.fg-secondary;
                                         x: (parent.width - self.width) / 2;
                                         y: (parent.height - self.height) / 2;
                                     }
@@ -425,11 +660,12 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                         text: "Close lyrics";
                                         active: lc-ta.has-hover;
                                         pressed: lc-ta.pressed;
-                                        anchor-x: lc-btn.absolute-position.x;
-                                        anchor-y: lc-btn.absolute-position.y;
-                                        anchor-width: parent.width;
-                                        anchor-height: parent.height;
+                                        anchor-x: lc-ta.absolute-position.x;
+                                        anchor-y: lc-ta.absolute-position.y;
+                                        anchor-width: lc-ta.width;
+                                        anchor-height: lc-ta.height;
                                     }
+                                }
                                 }
                             }
                         }
@@ -442,21 +678,23 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             if State.has-lyrics && State.lyrics-lines.length > 0 : SyncedLyricsList {
                                 width: 100%;
                                 height: 100%;
+                                left-aligned: root.v2-layout;
                                 top-pad: max(40px, lyrics-scroll-area.height * 0.30);
                                 bottom-pad: max(120px, lyrics-scroll-area.height * 0.45);
                                 side-pad: 14px;
                                 max-line-width: 1000px;
-                                active-font-size: clamp(root.width * 0.021, 20px, 26px);
-                                inactive-font-size: clamp(root.width * 0.015, 15px, 19px);
+                                active-font-size: root.v2-layout ? clamp(root.width * 0.033, 26px, 48px) : clamp(root.width * 0.021, 20px, 26px);
+                                inactive-font-size: root.v2-layout ? clamp(root.width * 0.03, 23px, 44px) : clamp(root.width * 0.015, 15px, 19px);
                                 active-font-weight: 800;
                                 inactive-font-weight: 600;
                                 active-pad-v: 13px;
                                 inactive-pad-v: 9px;
-                                active-color: #ffffff;
-                                inactive-color: #ffffffb3;
-                                inactive-opacity: 0.44;
-                                hover-bg: #ffffff18;
-                                resume-bg: #181c19f0;
+                                active-color: root.fg-primary;
+                                inactive-color: root.fg-secondary;
+                                inactive-opacity: root.v2-layout ? 0.32 : 0.44;
+                                inactive-blur: root.v2-layout ? 2.4px : 1.2px;
+                                hover-bg: root.pill-bg;
+                                resume-bg: root.v2-adaptive ? Palette.panel-3 : #181c19f0;
                             }
 
                             if !State.has-lyrics || State.lyrics-lines.length == 0 : VerticalLayout {
@@ -467,15 +705,15 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 spacing: 8px;
                                 Text {
                                     text: State.lyrics-searching ? "Finding lyrics…" : "No lyrics loaded";
-                                    color: #fffffff0;
+                                    color: root.fg-primary;
                                     font-size: 16px;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                 }
                                 Text {
                                     width: 100%;
-                                    text: State.lyrics-searching ? "Searching LRCLIB for synced lyrics." : "Open Lyrics to edit or search manually.";
-                                    color: #ffffffb3;
+                                    text: State.lyrics-searching ? "Searching " + (State.lyrics-session-provider != "" ? State.lyrics-session-provider : State.lyrics-provider) + " for synced lyrics." : "Open Lyrics to edit or search manually.";
+                                    color: root.fg-secondary;
                                     font-size: 12px;
                                     wrap: word-wrap;
                                     horizontal-alignment: center;
@@ -486,7 +724,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 }
 
                 // Mode 3: Lyrics open on narrow viewport (<= 800px) -> stacked column matching CSS @media (max-width:800px)
-                if root.show-lyrics && root.narrow-layout : VerticalLayout {
+                if root.show-lyrics && !State.immersive-lyrics-maximized && root.narrow-layout : VerticalLayout {
                     width: 100%;
                     height: 100%;
                     spacing: 12px;
@@ -529,7 +767,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             Text {
                                 width: 100%;
                                 text: State.has-track ? State.current-title : "Nothing playing";
-                                color: #ffffff;
+                                color: root.fg-primary;
                                 font-size: clamp(root.width * 0.036, 17px, 24px);
                                 font-weight: 800;
                                 overflow: elide;
@@ -537,7 +775,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             Text {
                                 width: 100%;
                                 text: State.has-track ? State.current-artist : "Choose a song";
-                                color: #ffffffb8;
+                                color: root.fg-secondary;
                                 font-size: 13px;
                                 overflow: elide;
                             }
@@ -547,8 +785,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             alignment: center;
                             IcBtn {
                                 icon: State.current-favorite ? @image-url("../../assets/icons/heart-filled.svg") : @image-url("../../assets/icons/heart.svg");
-                                tint: State.current-favorite ? State.accent : #ffffffb8;
-                                hover-tint: #ffffff;
+                                tint: State.current-favorite ? State.accent : root.fg-secondary;
+                                hover-tint: root.fg-primary;
                                 icon-size: 18px;
                                 width: 36px;
                                 height: 36px;
@@ -570,17 +808,26 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             height: 36px;
                             Text {
                                 text: "Lyrics";
-                                color: #fffffff5;
+                                color: root.fg-primary;
                                 font-size: 13px;
                                 font-weight: 750;
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
                             }
+                            LyricsMenuButton { }
+                            IcBtn {
+                                icon: @image-url("../../assets/icons/expand.svg");
+                                icon-size: 15px;
+                                tint: root.fg-secondary;
+                                hover-tint: root.fg-primary;
+                                tooltip: "Maximize lyrics";
+                                clicked => { State.immersive-lyrics-maximized = true; }
+                            }
                             Rectangle {
                                 width: 32px;
                                 height: 32px;
                                 border-radius: 16px;
-                                background: #ffffff14;
+                                background: root.pill-bg;
                                 TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => { Actions.toggle-immersive-lyrics(); }
@@ -589,7 +836,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                     source: @image-url("../../assets/icons/close.svg");
                                     width: 12px;
                                     height: 12px;
-                                    colorize: #ffffffcc;
+                                    colorize: root.fg-secondary;
                                     x: (parent.width - self.width) / 2;
                                     y: (parent.height - self.height) / 2;
                                 }
@@ -613,11 +860,12 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 inactive-font-weight: 600;
                                 active-pad-v: 10px;
                                 inactive-pad-v: 8px;
-                                active-color: #ffffff;
-                                inactive-color: #ffffff99;
+                                active-color: root.fg-primary;
+                                inactive-color: root.fg-secondary;
                                 inactive-opacity: 0.48;
-                                hover-bg: #ffffff18;
-                                resume-bg: #181c19f0;
+                                inactive-blur: 1px;
+                                hover-bg: root.pill-bg;
+                                resume-bg: root.v2-adaptive ? Palette.panel-3 : #181c19f0;
                             }
 
                             if !State.has-lyrics || State.lyrics-lines.length == 0 : VerticalLayout {
@@ -626,7 +874,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 alignment: center;
                                 Text {
                                     text: State.lyrics-searching ? "Finding lyrics…" : "No lyrics loaded";
-                                    color: #ffffffb8;
+                                    color: root.fg-secondary;
                                     font-size: 13px;
                                     horizontal-alignment: center;
                                 }
@@ -637,7 +885,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
             }
 
             // Timeline (.immersive-timeline)
-            VerticalLayout {
+            if !root.v2-layout && !State.immersive-lyrics-maximized : VerticalLayout {
                 width: 100%;
                 spacing: 6px;
                 HorizontalLayout {
@@ -645,7 +893,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                     alignment: space-between;
                     Text {
                         text: State.current-time;
-                        color: #ffffffad;
+                        color: root.fg-subtle;
                         font-size: 12px;
                         font-weight: 550;
                         vertical-alignment: center;
@@ -656,7 +904,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                     }
                     Text {
                         text: State.total-time;
-                        color: #ffffffad;
+                        color: root.fg-subtle;
                         font-size: 12px;
                         font-weight: 550;
                         horizontal-alignment: right;
@@ -674,8 +922,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                     maximum: 1.0;
                     value: State.progress;
                     fill-color: State.accent;
-                    track-color: #ffffff30;
-                    thumb-color: #ffffff;
+                    track-color: root.v2-adaptive ? State.art-text.with-alpha(0.22) : #ffffff30;
+                    thumb-color: root.fg-primary;
                     preview(val) => { Actions.preview-seek-fraction(val); }
                     finished(val) => { Actions.seek-fraction(val); }
                     scrolled(event) => {
@@ -691,7 +939,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
             }
 
             // Main playback controls (.immersive-controls)
-            HorizontalLayout {
+            if !State.immersive-lyrics-maximized : HorizontalLayout {
                 height: root.medium-height ? 62px : 70px;
                 spacing: clamp(root.width * 0.055, 24px, 54px);
                 alignment: center;
@@ -702,8 +950,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         icon-size: 24px;
                         width: 48px;
                         height: 48px;
-                        tint: #ffffffd1;
-                        hover-tint: #ffffff;
+                        tint: root.fg-secondary;
+                        hover-tint: root.fg-primary;
                         tooltip: "Previous Track (Ctrl+Left)";
                         clicked => { Actions.previous(); }
                     }
@@ -714,15 +962,17 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         width: root.medium-height ? 62px : 70px;
                         height: self.width;
                         border-radius: self.width / 2;
-                        background: play-ta.has-hover ? #ffffff : #ffffffed;
-                        animate background { duration: 120ms; }
+                        background: root.v2-adaptive
+                            ? (play-ta.has-hover ? State.art-text : State.art-text.with-alpha(0.92))
+                            : (play-ta.has-hover ? #ffffff : #ffffffed);
+                        animate background { duration: Palette.motion-fast; }
                         Image {
                             source: State.is-playing ? @image-url("../../assets/icons/pause.svg") : @image-url("../../assets/icons/play.svg");
                             width: 28px;
                             height: 28px;
                             x: (parent.width - self.width) / 2 + (State.is-playing ? 0px : 2px);
                             y: (parent.height - self.height) / 2;
-                            colorize: #161714;
+                            colorize: root.v2-adaptive ? State.art-background : #161714;
                         }
                         play-ta := TouchArea {
                             mouse-cursor: pointer;
@@ -732,10 +982,10 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             text: State.is-playing ? "Pause (Space)" : "Play (Space)";
                             active: play-ta.has-hover;
                             pressed: play-ta.pressed;
-                            anchor-x: imm-play-btn.absolute-position.x;
-                            anchor-y: imm-play-btn.absolute-position.y;
-                            anchor-width: parent.width;
-                            anchor-height: parent.height;
+                            anchor-x: play-ta.absolute-position.x;
+                            anchor-y: play-ta.absolute-position.y;
+                            anchor-width: play-ta.width;
+                            anchor-height: play-ta.height;
                         }
                     }
                 }
@@ -746,8 +996,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         icon-size: 24px;
                         width: 48px;
                         height: 48px;
-                        tint: #ffffffd1;
-                        hover-tint: #ffffff;
+                        tint: root.fg-secondary;
+                        hover-tint: root.fg-primary;
                         tooltip: "Next Track (Ctrl+Right)";
                         clicked => { Actions.next(); }
                     }
@@ -755,17 +1005,17 @@ export component ImmersivePlayerOverlay inherits Rectangle {
             }
 
             // Bottom shortcuts (.immersive-shortcuts)
-            HorizontalLayout {
+            if !State.immersive-lyrics-maximized : HorizontalLayout {
                 height: root.short-height ? 36px : 44px;
                 spacing: root.short-height ? 18px : 30px;
                 alignment: center;
-                IcBtn {
+                imm-eq-btn := IcBtn {
                     icon: @image-url("../../assets/icons/equalizer.svg");
                     icon-size: 20px;
                     width: root.short-height ? 36px : 44px;
                     height: self.width;
-                    tint: #ffffffb3;
-                    hover-tint: #ffffff;
+                    tint: root.fg-secondary;
+                    hover-tint: root.fg-primary;
                     tooltip: "Equalizer";
                     clicked => { Actions.toggle-immersive("Audio"); }
                 }
@@ -773,25 +1023,25 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                     width: root.short-height ? 36px : 44px;
                     height: self.width;
                     border-radius: self.width / 2;
-                    background: root.show-lyrics ? #ffffff24 : transparent;
-                    IcBtn {
+                    background: root.show-lyrics ? root.pill-bg-hover : transparent;
+                    imm-lyrics-btn := IcBtn {
                         width: 100%;
                         height: 100%;
                         icon: @image-url("../../assets/icons/lyrics.svg");
                         icon-size: 20px;
-                        tint: root.show-lyrics ? #ffffff : #ffffffb3;
-                        hover-tint: #ffffff;
+                        tint: root.show-lyrics ? root.fg-primary : root.fg-secondary;
+                        hover-tint: root.fg-primary;
                         tooltip: "Lyrics";
                         clicked => { Actions.toggle-immersive-lyrics(); }
                     }
                 }
-                IcBtn {
+                imm-queue-btn := IcBtn {
                     icon: @image-url("../../assets/icons/queue.svg");
                     icon-size: 20px;
                     width: root.short-height ? 36px : 44px;
                     height: self.width;
-                    tint: #ffffffb3;
-                    hover-tint: #ffffff;
+                    tint: root.fg-secondary;
+                    hover-tint: root.fg-primary;
                     tooltip: "Queue";
                     clicked => { Actions.toggle-immersive("Queue"); }
                 }
