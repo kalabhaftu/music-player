@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag or version to build as a draft release (e.g. v2.0.0)
+        description: Tag or version to build as a draft release (e.g. v2.1.0)
         required: false
         default: ''
 

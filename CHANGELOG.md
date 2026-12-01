@@ -4,6 +4,8 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+## [2.1.0]
+
 - **Drop, video scan, and live lyrics counts:** Accept dotted audio extensions consistently in drag/drop and scan exclusion updates, add the standard Videos folder when video indexing is enabled, refresh media lists after scans, and update the With Lyrics count as lyrics are found or removed.
 - **Video window sizing:** Keep the hidden video host compact before it attaches to the player, without changing the saved player window size.
 - **Transparent artwork accents:** Keep transparent window surfaces neutral while using the current cover's sampled accent; custom accent selection remains available.

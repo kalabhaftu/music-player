@@ -47,7 +47,7 @@ if (-not $Version) {
             $Version = [regex]::Match([IO.File]::ReadAllText($propsPath), '<Version>([^<]+)</Version>').Groups[1].Value
         }
     }
-    if (-not $Version) { $Version = '2.0.0' }
+    if (-not $Version) { $Version = '2.1.0' }
 }
 if ($Version -notmatch '^\d+\.\d+\.\d+') { throw "A valid MAJOR.MINOR.PATCH app version is required. Received: $Version" }
 
