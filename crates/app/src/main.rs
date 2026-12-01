@@ -58,6 +58,30 @@ slint::include_modules!();
 
 const TRACK_PAGE_SIZE: usize = 100;
 
+#[cfg(windows)]
+fn cursor_over_queue_drop_zone(window: &slint::winit_030::winit::window::Window) -> Option<bool> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    let hwnd = match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => handle.hwnd.get() as windows_sys::Win32::Foundation::HWND,
+        _ => return None,
+    };
+    let mut cursor = POINT { x: 0, y: 0 };
+    unsafe {
+        if GetCursorPos(&mut cursor) == 0 || ScreenToClient(hwnd, &mut cursor) == 0 {
+            return None;
+        }
+    }
+    Some(cursor.x >= window.inner_size().width as i32 / 2)
+}
+
+#[cfg(not(windows))]
+fn cursor_over_queue_drop_zone(_window: &slint::winit_030::winit::window::Window) -> Option<bool> {
+    None
+}
+
 #[link(name = "dwmapi")]
 extern "system" {
     fn DwmSetWindowAttribute(
@@ -679,35 +703,69 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
         let drop_queue: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
         let drop_timer = Rc::new(Timer::default());
-        let drop_add_to_queue = Rc::new(RefCell::new(false));
+        let drop_hover_timer = Timer::default();
         let a = app.clone();
         let dq = drop_queue.clone();
         let dt = drop_timer.clone();
-        let datq = drop_add_to_queue.clone();
+        let hover_app = app.clone();
         ui.window().on_winit_window_event(move |win, event| {
             match event {
                 WindowEvent::CursorMoved { position, .. }
                     if a.borrow().ui.global::<State>().get_file_drop_visible() =>
                 {
                     let add = position.x >= f64::from(win.size().width) / 2.0;
-                    *datq.borrow_mut() = add;
                     a.borrow()
                         .ui
                         .global::<State>()
                         .set_file_drop_target(ss(if add { "Add to queue" } else { "Play now" }));
                 }
                 WindowEvent::HoveredFile(_) => {
+                    a.borrow()
+                        .ui
+                        .global::<State>()
+                        .set_file_drop_target(ss("Play now"));
                     a.borrow().ui.global::<State>().set_file_drop_visible(true);
+                    let hover_app = hover_app.clone();
+                    drop_hover_timer.start(
+                        TimerMode::Repeated,
+                        Duration::from_millis(16),
+                        move || {
+                            let app = hover_app.borrow();
+                            let state = app.ui.global::<State>();
+                            if !state.get_file_drop_visible() {
+                                return;
+                            }
+                            let target = app
+                                .ui
+                                .window()
+                                .with_winit_window(cursor_over_queue_drop_zone)
+                                .flatten();
+                            if let Some(target) = target {
+                                state.set_file_drop_target(ss(if target {
+                                    "Add to queue"
+                                } else {
+                                    "Play now"
+                                }));
+                            }
+                        },
+                    );
                 }
                 WindowEvent::HoveredFileCancelled => {
+                    drop_hover_timer.stop();
                     a.borrow().ui.global::<State>().set_file_drop_visible(false);
                 }
                 WindowEvent::DroppedFile(path) => {
-                    a.borrow().ui.global::<State>().set_file_drop_visible(false);
+                    drop_hover_timer.stop();
+                    let add_to_queue = {
+                        let app = a.borrow();
+                        let state = app.ui.global::<State>();
+                        let add = state.get_file_drop_target() == "Add to queue";
+                        state.set_file_drop_visible(false);
+                        add
+                    };
                     dq.borrow_mut().push(path.clone());
                     let a2 = a.clone();
                     let dq2 = dq.clone();
-                    let add_to_queue = *datq.borrow();
                     dt.start(
                         TimerMode::SingleShot,
                         Duration::from_millis(40),

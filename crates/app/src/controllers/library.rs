@@ -37,11 +37,16 @@ impl App {
     pub(crate) fn extension_set(&self) -> HashSet<String> {
         let mut set: HashSet<String> = music_player_core::AUDIO_EXTENSIONS
             .iter()
-            .map(|e| e.to_string())
+            .map(|e| format!(".{e}"))
             .collect();
         let kinds = self.settings.extension_types();
         for (ext, enabled) in self.settings.extension_enabled() {
             let lower = ext.to_lowercase();
+            let lower = if lower.starts_with('.') {
+                lower
+            } else {
+                format!(".{lower}")
+            };
             if enabled {
                 set.insert(lower);
             } else {
@@ -277,6 +282,18 @@ impl App {
             self.refresh_playlists();
             self.refresh_view();
             self.publish_about();
+        } else {
+            // Extension changes can make already-indexed media visible without
+            // changing its metadata. Requery the smart cards and the active
+            // media/lyrics list after every completed scan so the UI does not
+            // need a restart to pick up the new filter state.
+            self.refresh_playlists();
+            if matches!(
+                self.ui.global::<State>().get_view().as_str(),
+                "Videos" | "Playlists" | "With Lyrics"
+            ) {
+                self.refresh_view();
+            }
         }
         if index.indexed > 0 && self.artwork_repair_rx.is_none() {
             self.clear_stale_artwork();

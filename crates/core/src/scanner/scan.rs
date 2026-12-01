@@ -118,6 +118,14 @@ pub fn default_roots() -> Vec<PathBuf> {
     }
 }
 
+/// Returns the operating system's standard Videos folder, if it is known.
+/// The desktop host adds this as a scan root when video indexing is enabled.
+pub fn default_video_roots() -> Vec<PathBuf> {
+    directories::UserDirs::new()
+        .and_then(|dirs| dirs.video_dir().map(|path| vec![path.to_path_buf()]))
+        .unwrap_or_default()
+}
+
 fn directories_next_user_music() -> Option<PathBuf> {
     directories::UserDirs::new()
         .and_then(|dirs| dirs.audio_dir().map(|p| p.to_path_buf()))

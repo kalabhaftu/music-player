@@ -20,7 +20,14 @@ impl VideoHost {
         }
         let window =
             VideoWindow::new().map_err(|e| format!("Failed to create video window: {e}"))?;
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(800.0, 500.0));
         let _ = window.show();
+        // Realize the native HWND without leaving a top-level video window on
+        // screen. The host is shown again only after it has become a child of
+        // the main player window.
+        let _ = window.hide();
         let video_hwnd = read_parent_hwnd(&window);
         let embedded = if video_hwnd != 0 {
             embed_video_window(video_hwnd, main_hwnd)

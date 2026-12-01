@@ -253,10 +253,15 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         ui.global::<Actions>()
             .on_set_extension_enabled(move |ext, enabled| {
                 let mut app = a.borrow_mut();
+                let enable_video = enabled
+                    && app
+                        .all_video_extensions()
+                        .iter()
+                        .any(|video_ext| video_ext.eq_ignore_ascii_case(&ext));
                 let mut map = app.settings.extension_enabled();
                 map.insert(ext.to_lowercase(), enabled);
                 app.settings.set_extension_enabled(&map);
-                apply_extension_change(&mut app, enabled);
+                apply_extension_change(&mut app, enabled, enable_video);
             });
     }
     {
@@ -293,7 +298,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                     }
                 }
                 app.settings.set_extension_enabled(&map);
-                apply_extension_change(&mut app, enabled);
+                apply_extension_change(&mut app, enabled, target_video && enabled);
             });
     }
     {
@@ -317,7 +322,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             }
             app.settings.set_extension_enabled(&map);
             app.settings.set_extension_types(&kinds);
-            apply_extension_change(&mut app, false);
+            apply_extension_change(&mut app, false, false);
         });
     }
     {
@@ -331,6 +336,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 .trim()
                 .to_lowercase();
             let kind = state.get_exclusion_new_kind().to_string();
+            let enable_video = kind.eq_ignore_ascii_case("Video");
             drop(state);
             let valid = ext.starts_with('.')
                 && ext.len() >= 2
@@ -352,7 +358,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             app.settings.set_extension_enabled(&enabled);
             app.settings.set_extension_types(&kinds);
             app.ui.global::<State>().set_exclusion_new_extension(ss(""));
-            apply_extension_change(&mut app, true);
+            apply_extension_change(&mut app, true, enable_video);
         });
     }
     {
@@ -726,7 +732,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     }
 }
 
-fn apply_extension_change(app: &mut App, trigger_scan: bool) {
+fn apply_extension_change(app: &mut App, trigger_scan: bool, enable_video: bool) {
     app.publish_exclusions();
     let video_exts = app.all_video_extensions();
     app.engine.set_video_extensions(&video_exts);
@@ -738,7 +744,36 @@ fn apply_extension_change(app: &mut App, trigger_scan: bool) {
     if purged > 0 {
         app.prune_removed_media_caches();
     }
-    let roots = app.settings.library_roots();
+    let mut roots = app.settings.library_roots();
+    if trigger_scan && enable_video {
+        let ignored = app.settings.ignored_directories();
+        let mut added_video_root = false;
+        for video_root in music_player_core::scanner::scan::default_video_roots() {
+            let video_root = music_player_core::normalize_windows_path(video_root);
+            if !video_root.is_dir() {
+                continue;
+            }
+            let video_path = video_root.to_string_lossy().to_string();
+            let excluded = ignored.iter().any(|ignored_path| {
+                music_player_core::db::availability::is_within_root(ignored_path, &video_path)
+            });
+            let already_covered = roots.iter().any(|root| {
+                music_player_core::db::availability::is_within_root(root, &video_path)
+                    || music_player_core::db::availability::is_within_root(&video_path, root)
+            });
+            if !excluded && !already_covered {
+                roots.push(video_path);
+                added_video_root = true;
+            }
+        }
+        if added_video_root {
+            app.settings.set_library_roots(&roots);
+            music_player_core::LocalAppLog::shared().info(
+                "library-scan",
+                "Added the standard Videos folder to library roots after video indexing was enabled.",
+            );
+        }
+    }
     app.reconfigure_watcher(&roots);
     app.invalidate_view_caches();
     app.refresh_playlists();
