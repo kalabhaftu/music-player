@@ -1301,7 +1301,7 @@ impl App {
             self.show_notice("Lyrics could not be saved.", NoticeSeverity::Error);
             return;
         }
-        let _ = self.store.update_track_lyrics_status(&path, true);
+        self.update_persisted_lyrics_status(&path, true);
         self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache.remove(&path);
         if let Ok(Some(track)) = self.store.get_track(&path) {
@@ -1396,7 +1396,7 @@ impl App {
             return;
         }
         let has_lyrics = !text.trim().is_empty();
-        let _ = self.store.update_track_lyrics_status(&path, has_lyrics);
+        self.update_persisted_lyrics_status(&path, has_lyrics);
         self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache.remove(&path);
         if let Ok(Some(track)) = self.store.get_track(&path) {
@@ -1431,7 +1431,7 @@ impl App {
                 pinned: true,
             },
         );
-        let _ = self.store.update_track_lyrics_status(&path, false);
+        self.update_persisted_lyrics_status(&path, false);
         self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache
             .insert(path.clone(), (Instant::now(), None, false));

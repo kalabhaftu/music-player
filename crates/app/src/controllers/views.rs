@@ -20,6 +20,44 @@ impl App {
         );
     }
 
+    pub(crate) fn update_persisted_lyrics_status(&mut self, path: &str, has_lyrics: bool) {
+        let current_status = self
+            .store
+            .get_track(path)
+            .ok()
+            .flatten()
+            .map(|track| track.has_lyrics);
+        if current_status == Some(has_lyrics) {
+            return;
+        }
+        if let Err(error) = self.store.update_track_lyrics_status(path, has_lyrics) {
+            music_player_core::LocalAppLog::shared().warning(
+                "lyrics-library",
+                &format!("Could not update the lyrics status for {path}: {error}"),
+            );
+            return;
+        }
+
+        for (cached_path, track) in &mut self.track_cache {
+            if cached_path.eq_ignore_ascii_case(path) {
+                track.has_lyrics = has_lyrics;
+            }
+        }
+        if let Some(track) = self
+            .current
+            .as_mut()
+            .filter(|track| track.path.eq_ignore_ascii_case(path))
+        {
+            track.has_lyrics = has_lyrics;
+        }
+
+        self.invalidate_view_caches();
+        self.refresh_playlists();
+        if self.ui.global::<State>().get_view() == "With Lyrics" {
+            self.refresh_view();
+        }
+    }
+
     fn trim_lyrics_retry_schedule(&mut self) {
         if self.lyrics_retry_schedule.len() >= LYRICS_RETRY_MAX_ENTRIES {
             self.lyrics_retry_schedule.clear();
@@ -2827,14 +2865,17 @@ impl App {
             }
             self.lyrics_doc = Some(doc);
         }
-        let state = self.ui.global::<State>();
-        state.set_lyrics_lines(ui_model(lines).into());
         let has_local_lyrics = !self
             .lyrics_doc
             .as_ref()
             .map(|d| d.lines.is_empty())
             .unwrap_or(true)
             || has_text;
+        if track.has_lyrics != has_local_lyrics {
+            self.update_persisted_lyrics_status(&track.path, has_local_lyrics);
+        }
+        let state = self.ui.global::<State>();
+        state.set_lyrics_lines(ui_model(lines).into());
         state.set_has_lyrics(has_local_lyrics);
         state.set_lyrics_removed(lyrics_removed);
         state.set_lyrics_source(ss(source));
@@ -3039,6 +3080,7 @@ impl App {
         state.set_lyrics_searching(false);
         state.set_lyrics_active_line(-1);
         state.set_lyrics_word_bytes(0);
+        drop(state);
 
         if persist {
             // Automatic results belong in the durable cache. Writing tags or sidecars
@@ -3049,11 +3091,18 @@ impl App {
                 timed: matched.timed,
                 pinned: false,
             };
-            if self.store.cache_lyrics(path, &entry).is_err() {
+            if let Err(error) = self.store.cache_lyrics(path, &entry) {
+                music_player_core::LocalAppLog::shared().error(
+                    "lyrics-library",
+                    &format!("Could not save fetched lyrics for {path} to the library cache."),
+                    Some(&error),
+                );
                 self.show_notice(
                     "Could not save fetched lyrics to the library cache.",
                     NoticeSeverity::Error,
                 );
+            } else {
+                self.update_persisted_lyrics_status(path, true);
             }
         }
 
@@ -3332,6 +3381,8 @@ impl App {
                             &format!("Could not cache fetched lyrics for {path}."),
                             Some(&error),
                         );
+                    } else {
+                        self.update_persisted_lyrics_status(&path, true);
                     }
                 }
             }
