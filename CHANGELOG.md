@@ -4,6 +4,10 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- **Drop, video scan, and live lyrics counts:** Accept dotted audio extensions consistently in drag/drop and scan exclusion updates, add the standard Videos folder when video indexing is enabled, refresh media lists after scans, and update the With Lyrics count as lyrics are found or removed.
+- **Video window sizing:** Keep the hidden video host compact before it attaches to the player, without changing the saved player window size.
+- **Transparent artwork accents:** Keep transparent window surfaces neutral while using the current cover's sampled accent; custom accent selection remains available.
+- **Immersive lyrics header:** Add top breathing room for the cover and display the active track title and artist instead of literal template text.
 - **Update delivery:** Surface manual check results, load release history and changelog text from GitHub, notify Windows users through the native tray notification channel, and let users download the published x64 installer in-app or in their browser before choosing to install.
 - **Resource lifetime limits:** Reclaim LibVLC callback state when players close, bound session metadata and artwork work queues, and shut down the tray thread safely when the app closes during startup.
 - **ReplayGain and gapless playback:** Added Off, Track, and Album loudness modes backed by LibVLC ReplayGain tags, plus a separate gapless setting that prepares the next audio track ahead of the handoff when crossfade is off.
