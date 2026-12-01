@@ -90,7 +90,10 @@ impl App {
             .settings
             .raw(k::ACCENT_COLOR)
             .unwrap_or_else(|| "#b7ff2d".into());
-        let artwork_palette = if !transparent && (accent_mode == "Artwork" || is_v2) {
+        // Keep sampling the current cover while acrylic transparency is on so
+        // artwork modes still provide a matching accent. Only apply the full
+        // artwork palette to window surfaces when transparency is off.
+        let artwork_palette = if accent_mode == "Artwork" || is_v2 {
             self.current
                 .as_ref()
                 .and_then(|track| track.artwork_path.as_deref())
@@ -129,9 +132,10 @@ impl App {
                 .raw(k::ACCENT_COLOR)
                 .unwrap_or_else(|| "#b7ff2d".into()),
         ));
-        state.set_artwork_palette(artwork_palette.is_some());
-        state.set_artwork_palette_v2(is_v2 && artwork_palette.is_some());
-        if let Some(palette) = &artwork_palette {
+        let apply_artwork_palette = !transparent && artwork_palette.is_some();
+        state.set_artwork_palette(apply_artwork_palette);
+        state.set_artwork_palette_v2(is_v2 && apply_artwork_palette);
+        if let Some(palette) = artwork_palette.as_ref().filter(|_| apply_artwork_palette) {
             state.set_art_background(parse_hex_color(&palette.background.hex()));
             state.set_art_sidebar(parse_hex_color(&palette.sidebar.hex()));
             state.set_art_main(parse_hex_color(&palette.main.hex()));
@@ -159,7 +163,7 @@ impl App {
 
         let immersive_open = self.ui.global::<State>().get_immersive_player_open();
         let custom_caption = if immersive_open {
-            if is_v2 && immersive_v2_style == "Adaptive" {
+            if !transparent && is_v2 && immersive_v2_style == "Adaptive" {
                 artwork_palette
                     .as_ref()
                     .map(|p| (p.background.r, p.background.g, p.background.b))

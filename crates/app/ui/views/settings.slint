@@ -735,12 +735,12 @@ export component SettingsView inherits Rectangle {
                         }
                         row-accent := SettingComboRow {
                             label: "Accent style";
-                            description: State.transparent-window ? "Unavailable while Transparent window is enabled." : "Keep the Music Player lime or let album artwork color the interface (v2 also adapts text with WCAG contrast).";
+                            description: State.transparent-window ? "Choose the accent for active controls; transparent surfaces stay neutral." : "Keep the Music Player lime or let album artwork color the interface (v2 also adapts text with WCAG contrast).";
                             keywords: "color colour artwork theme palette v2 adaptive";
                             search-query: root.search-query;
                             options: ["Lime", "Album artwork", "Album artwork v2"];
                             value: State.accent-mode == "Native" ? "Lime" : (State.accent-mode == "ArtworkV2" ? "Album artwork v2" : "Album artwork");
-                            enabled: !State.transparent-window;
+                            enabled: true;
                             changed(value) => {
                                 Actions.set-setting("accent-mode", value == "Lime" ? "Native" : (value == "Album artwork v2" ? "ArtworkV2" : "Artwork"));
                             }
