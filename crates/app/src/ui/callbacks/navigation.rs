@@ -3,14 +3,86 @@ use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Matches a settings search query against a row's searchable haystack using case-insensitive AND-token matching.
+/// Expands common search terms into the words users may see in a setting.
+/// These are query aliases only: every meaningful query token must still
+/// match the row, so broad words do not make unrelated settings appear.
+fn setting_search_aliases(token: &str) -> &'static [&'static str] {
+    match token {
+        "color" | "colour" => &["color", "colour"],
+        "loudness" | "normalize" | "normalise" | "normalization" | "normalisation" | "volume"
+        | "leveling" | "level" => &[
+            "replaygain",
+            "replay gain",
+            "volume leveling",
+            "loudness normalization",
+        ],
+        "replaygain" => &["replay gain"],
+        "replay" => &["replaygain", "replay gain"],
+        "gain" | "gains" => &["replaygain", "replay gain", "equalizer"],
+        "seamless" | "silence" | "gapless" | "gap" | "gaps" => &[
+            "gapless",
+            "gapless playback",
+            "seamless",
+            "silence between tracks",
+        ],
+        "autodj" | "auto-dj" | "dj" | "continuous" | "play" | "playback" => &[
+            "auto dj",
+            "autodj",
+            "continuous play",
+            "continuous playback",
+        ],
+        "directory" | "directories" | "folder" | "folders" => &[
+            "folder",
+            "folders",
+            "directory",
+            "directories",
+            "library root",
+        ],
+        "scan" | "rescan" | "index" | "indexing" => {
+            &["scan", "rescan", "index", "indexing", "library refresh"]
+        }
+        "cover" | "cover-art" | "album-art" | "artwork" => {
+            &["cover", "cover art", "album art", "artwork"]
+        }
+        "movie" | "movies" => &["video", "videos", "movie", "movies"],
+        "lyric" | "lyrics" | "lrc" => &["lyrics", "lyric", "lrc", "word-by-word"],
+        "karaoke" | "word-sync" | "word-by-word" | "timed" => {
+            &["word-by-word", "word sync", "timed lyrics", "karaoke"]
+        }
+        "a-b" | "a–b" | "ab" | "loop" | "loops" | "marker" | "markers" => {
+            &["a-b", "a–b", "ab", "repeat markers", "loop section"]
+        }
+        "seekbar" | "seek-bar" | "progress" | "progress-bar" => {
+            &["seekbar", "seek bar", "progress bar", "track position"]
+        }
+        "selection" | "highlight" => &["selection", "highlight", "text selection"],
+        "startup" | "launch" | "cold-start" => &["startup", "launch", "start on login"],
+        "transparent" | "acrylic" | "mica" | "glass" => {
+            &["transparent", "transparency", "acrylic", "mica", "glass"]
+        }
+        "backup" | "restore" | "export" | "import" => {
+            &["backup", "restore", "export", "import", "library state"]
+        }
+        "update" | "updates" | "github" | "release" => {
+            &["update", "updates", "github", "release", "version"]
+        }
+        _ => &[],
+    }
+}
+
+/// Matches a settings query case-insensitively, with synonym-aware AND tokens.
 pub(crate) fn setting_matches_query(haystack: &str, query: &str) -> bool {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return false;
     }
     let h = haystack.to_lowercase();
-    q.split_whitespace().all(|token| h.contains(token))
+    q.split_whitespace().all(|token| {
+        h.contains(token)
+            || setting_search_aliases(token)
+                .iter()
+                .any(|alias| h.contains(alias))
+    })
 }
 
 pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {

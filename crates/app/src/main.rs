@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod controllers;
+mod lyrics_share;
 mod native_io;
 mod os;
 mod os_associations;
@@ -257,6 +258,8 @@ pub(crate) struct App {
     pub(crate) lyrics_doc: Option<music_player_core::LyricsDocument>,
     pub(crate) lyrics_raw: Option<String>,
     pub(crate) lyrics_timed: bool,
+    pub(crate) lyrics_display_lines: Vec<LyricLineItem>,
+    pub(crate) lyrics_share_mode: bool,
     pub(crate) edit_target: Option<String>,
     pub(crate) context_target: Option<String>,
     pub(crate) confirm_action: Option<ConfirmAction>,
@@ -437,6 +440,8 @@ impl App {
             lyrics_doc: None,
             lyrics_raw: None,
             lyrics_timed: false,
+            lyrics_display_lines: Vec::new(),
+            lyrics_share_mode: false,
             edit_target: None,
             context_target: None,
             confirm_action: None,
@@ -583,9 +588,12 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         };
         ui.window()
             .set_size(slint::LogicalSize::new(mini_size.0, mini_size.1));
+        state.set_window_width(mini_size.0 as i32);
+        state.set_window_height(mini_size.1 as i32);
     } else {
         ui.set_full_player_enabled(true);
-        // Restore window dimensions from database settings, or default to middle size 1024x640.
+        // Restore a useful desktop size, leaving room for the library and the
+        // now-playing pane. Keep larger saved sizes available for ultrawide screens.
         let store = &app.borrow().store;
         let w = store
             .get_setting("window-pos-w")
@@ -599,8 +607,8 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
                     .flatten()
                     .and_then(|s| s.parse::<u32>().ok())
             })
-            .unwrap_or(1024)
-            .clamp(720, 1440);
+            .unwrap_or(1280)
+            .clamp(720, 2160);
         let h = store
             .get_setting("window-pos-h")
             .ok()
@@ -613,10 +621,13 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
                     .flatten()
                     .and_then(|s| s.parse::<u32>().ok())
             })
-            .unwrap_or(640)
-            .clamp(500, 920);
+            .unwrap_or(800)
+            .clamp(500, 1440);
         ui.window()
             .set_size(slint::LogicalSize::new(w as f32, h as f32));
+        let state = ui.global::<State>();
+        state.set_window_width(w as i32);
+        state.set_window_height(h as i32);
     }
 
     // Show UI and dismiss splash immediately for instantaneous launch
@@ -817,11 +828,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     }
 
     ui.run()?;
-    let mini_player_mode = app
-        .borrow()
-        .ui
-        .global::<State>()
-        .get_mini_player_mode();
+    let mini_player_mode = app.borrow().ui.global::<State>().get_mini_player_mode();
     if mini_player_mode {
         native_io::save_mini_window_placement(hwnd, &app.borrow().store);
     } else {

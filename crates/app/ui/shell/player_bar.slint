@@ -114,7 +114,7 @@ export component PlayerBar inherits Rectangle {
                     }
                 }
             }
-            if State.window-width > 850 : ab-btn := Rectangle {
+            if State.show-ab-repeat && State.window-width > 850 : ab-btn := Rectangle {
                 width: 44px;
                 height: State.window-width <= 650 ? 34px : 36px;
                 border-radius: 6px;
@@ -180,6 +180,7 @@ export component PlayerBar inherits Rectangle {
                 min-width: 40px;
                 PlayerSlider {
                     scrollable: false;
+                    wave-style: State.seekbar-style == "Wave";
                     commit-on-release: true;
                     minimum: 0.0;
                     maximum: 1.0;

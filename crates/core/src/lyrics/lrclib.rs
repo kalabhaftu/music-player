@@ -418,9 +418,9 @@ pub fn select_lyrics_match(
     candidates.sort_by(|a, b| {
         let a_censored = is_censored_lyrics(&a.raw);
         let b_censored = is_censored_lyrics(&b.raw);
-        b.timed
-            .cmp(&a.timed)
-            .then_with(|| a_censored.cmp(&b_censored))
+        a_censored
+            .cmp(&b_censored)
+            .then_with(|| b.timed.cmp(&a.timed))
             .then_with(|| {
                 b.score
                     .partial_cmp(&a.score)

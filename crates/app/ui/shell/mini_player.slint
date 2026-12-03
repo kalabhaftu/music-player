@@ -227,6 +227,7 @@ export component MiniPlayer inherits Rectangle {
                     horizontal-stretch: 1;
                     min-width: 36px;
                     height: 18px;
+                    wave-style: State.seekbar-style == "Wave";
                     value: State.progress;
                     commit-on-release: true;
                     fill-color: Palette.text;

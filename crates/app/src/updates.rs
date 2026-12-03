@@ -20,7 +20,10 @@ const RELEASES_API_PATH: &str = "/repos/kalabhaftu/music-player/releases?per_pag
 const RELEASES_PAGE_HOST: &str = "github.com";
 const LATEST_STABLE_PATH: &str = "/kalabhaftu/music-player/releases/latest";
 const RELEASE_TAG_PATH_PREFIX: &str = "/kalabhaftu/music-player/releases/tag/";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(18);
+const RESPONSE_BODY_TIMEOUT: Duration = Duration::from_secs(24);
+const MAX_UPDATE_CHECK_RETRIES: u8 = 1;
+const UPDATE_RETRY_DELAY: Duration = Duration::from_millis(650);
 
 // ---------------------------------------------------------------------------
 // ReleaseVersion (1:1 with MusicPlayer.Core/ReleaseVersion.cs)
@@ -445,7 +448,7 @@ fn query_option_string(handle: *mut c_void, option: u32) -> Option<String> {
 
 fn read_body(request: *mut c_void) -> Result<Vec<u8>, UpdateError> {
     let mut body = Vec::new();
-    let deadline = Instant::now() + REQUEST_TIMEOUT;
+    let deadline = Instant::now() + RESPONSE_BODY_TIMEOUT;
     loop {
         if Instant::now() > deadline {
             return Err(UpdateError::new(
@@ -957,9 +960,8 @@ fn stable_release_from_redirect(session: &Handle) -> Result<Option<Release>, Upd
     if !is_release_page(&url) {
         return Ok(None);
     }
-    let installer_url = format!(
-        "{REPOSITORY_URL}/releases/download/{tag}/MusicPlayer-Setup-x64.exe"
-    );
+    let installer_url =
+        format!("{REPOSITORY_URL}/releases/download/{tag}/MusicPlayer-Setup-x64.exe");
     Ok(Some(Release {
         tag,
         url,
@@ -990,7 +992,35 @@ fn percent_decode(value: &str) -> String {
 }
 
 /// Blocking port of `GitHubUpdates.GetLatestAsync`. Call from a worker thread.
+/// A single retry handles transient WinHTTP timeouts and connection resets,
+/// which are common on slower TLS/proxy paths. Rate limits and malformed
+/// responses are returned immediately rather than retried.
 pub fn get_latest(
+    include_prerelease: bool,
+    etag: Option<&str>,
+    cached_release: Option<&Release>,
+    channel_is_current: bool,
+) -> Result<UpdateCheck, UpdateError> {
+    let mut retries = 0;
+    loop {
+        match get_latest_once(include_prerelease, etag, cached_release, channel_is_current) {
+            Ok(check) => return Ok(check),
+            Err(error)
+                if retries < MAX_UPDATE_CHECK_RETRIES
+                    && matches!(
+                        error.kind,
+                        UpdateErrorKind::Timeout | UpdateErrorKind::Network
+                    ) =>
+            {
+                retries += 1;
+                std::thread::sleep(UPDATE_RETRY_DELAY * retries as u32);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn get_latest_once(
     include_prerelease: bool,
     etag: Option<&str>,
     cached_release: Option<&Release>,

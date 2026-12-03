@@ -60,9 +60,39 @@ fn serialize_document(document: &LyricsDocument) -> Option<String> {
 /// A portable text format for editing a provider's structured result.
 pub fn editable_lyrics(raw: &str) -> String {
     if let Some(value) = raw.strip_prefix(DOCUMENT_MARKER) {
-        return serde_json::from_str(value)
+        let formatted = serde_json::from_str(value)
             .map(|document| format_lrc(&document))
             .unwrap_or_default();
+        return without_offset_metadata(&formatted);
     }
-    raw.to_string()
+    without_offset_metadata(raw)
+}
+
+/// Replaces any existing LRC offset tag while preserving the lyric lines and
+/// their timestamps exactly as entered in the editor.
+pub fn apply_lyrics_offset(raw: &str, offset_ms: i64) -> String {
+    let body = without_offset_metadata(raw);
+    if offset_ms == 0 {
+        body
+    } else if body.is_empty() {
+        format!("[offset:{offset_ms}]\n")
+    } else {
+        format!("[offset:{offset_ms}]\n{body}")
+    }
+}
+
+fn without_offset_metadata(raw: &str) -> String {
+    let mut output = String::with_capacity(raw.len());
+    for line in raw.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']).trim();
+        let is_offset = content
+            .strip_prefix('[')
+            .and_then(|tag| tag.strip_suffix(']'))
+            .and_then(|tag| tag.split_once(':'))
+            .is_some_and(|(key, _)| key.eq_ignore_ascii_case("offset"));
+        if !is_offset {
+            output.push_str(line);
+        }
+    }
+    output
 }

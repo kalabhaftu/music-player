@@ -191,6 +191,20 @@ fn test_setting_matches_query() {
         "Tag backups size cap cleanup",
         "tag lyrics"
     ));
+    assert!(setting_matches_query(
+        "ReplayGain mode",
+        "normalization volume"
+    ));
+    assert!(setting_matches_query(
+        "Auto DJ queue refill",
+        "continuous playback"
+    ));
+    assert!(setting_matches_query(
+        "Text selection color",
+        "highlight colour"
+    ));
+    assert!(setting_matches_query("Progress bar style", "seekbar"));
+    assert!(setting_matches_query("A–B control visibility", "loop"));
 }
 
 #[test]

@@ -17,8 +17,8 @@ export global State {
     in-out property <float> view-scroll-y: 0.0;
     in-out property <string> view-sort: "Title";
     in-out property <bool> view-descending: false;
-    in-out property <int> window-width: 1024;
-    in-out property <int> window-height: 640;
+    in-out property <int> window-width: 1280;
+    in-out property <int> window-height: 800;
     in-out property <string> search-filter: "all";
     in-out property <bool> can-go-back: false;
     in-out property <bool> can-go-forward: false;
@@ -149,6 +149,8 @@ export global State {
     in property <int> lyrics-word-bytes: 0;
     in property <bool> lyrics-scroll-paused: false;
     in property <int> lyrics-scroll-nonce: 0;
+    in property <bool> lyrics-share-mode: false;
+    in property <int> lyrics-share-count: 0;
     // Two-way with the lyrics ScrollView. Rust moves it when the active line
     // changes; mouse-wheel scrolling writes the user's position back here.
     in-out property <length> lyrics-scroll-y: 0px;
@@ -259,6 +261,8 @@ export global State {
     in-out property <string> accent-mode: "Artwork";
     in-out property <string> immersive-v2-style: "Adaptive";
     in-out property <string> immersive-layout: "Classic";
+    in-out property <string> seekbar-style: "Standard";
+    in-out property <bool> show-ab-repeat: true;
     in-out property <color> accent-manual: #b7ff2d;
     in-out property <bool> accent-manual-enabled: false;
     in-out property <bool> tools-menu-open: false;
@@ -318,9 +322,9 @@ export global State {
         - State.navigation-visible-width
         - State.right-panel-width >= 480;
     out property <bool> effective-right-panel-open: State.right-panel-open && State.right-panel-space-available;
-    out property <int> content-width: State.window-width
+    out property <int> content-width: min(1680, State.window-width
         - State.navigation-visible-width
-        - (State.effective-right-panel-open ? State.right-panel-width : 0);
+        - (State.effective-right-panel-open ? State.right-panel-width : 0));
     out property <length> card-gap: clamp(State.browse-width * 0.05px, 10px, 20px);
     out property <length> content-avail-width: max(140px, (State.content-width * 1px) - (State.window-width <= 650 ? 40px : 64px));
     out property <int> card-columns: max(1, Math.floor((State.content-avail-width + State.card-gap) / (130px + State.card-gap)));
@@ -484,6 +488,9 @@ export global Actions {
     callback stamp-lyric-position();
     callback seek-to-lyric(int);
     callback lyrics-scroll-changed(bool); // user scrolled away / resumed
+    callback toggle-lyrics-share-mode();
+    callback toggle-lyrics-share-line(int);
+    callback export-lyrics-share-card();
     callback select-lyrics-session-provider(string);
     callback select-lyrics-session-style(string);
     callback select-lyrics-search-provider(string);

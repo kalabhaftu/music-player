@@ -4,6 +4,14 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+## [2.2.0]
+
+- **Lyric editing and sharing:** Normalize edited LRC offsets so saving an offset preserves enhanced timing, prefer uncensored matches across providers with censored results as fallback, and export selected lyric lines with track artwork as a share card. Untimed lyrics now scroll gradually, and lyrics share selection resets when playback changes.
+- **Window and playback polish:** Restore saved main and mini-player bounds inside the nearest available monitor, use a 1280×800 main-window default, cap ultrawide library content, add the optional Wave seek bar, and let users hide the A–B control without leaving a gap. Auto DJ replenishes the queue before it runs low.
+- **Library and appearance refinements:** Match album hero colors to the active palette, improve recent-search horizontal scrolling with a mouse wheel, clarify the selection-color setting, and keep About focused on user-relevant components.
+- **Playback controls and updates:** Improve taskbar favorite/repeat glyphs, balance immersive V2 title and favorite placement, enlarge the cover in expanded lyrics, and retry transient update checks after a longer network timeout.
+- **Settings search:** Match common synonyms and setting effects so searches find controls even when users do not remember their exact labels.
+
 ## [2.1.0]
 
 - **Drop, video scan, and live lyrics counts:** Accept dotted audio extensions consistently in drag/drop and scan exclusion updates, add the standard Videos folder when video indexing is enabled, refresh media lists after scans, and update the With Lyrics count as lyrics are found or removed.

@@ -1049,6 +1049,15 @@ impl App {
             .raw(k::REPLAY_GAIN_MODE)
             .unwrap_or_else(|| "Off".into())));
         state.set_gapless_playback(s.bool_or(k::GAPLESS_PLAYBACK, true));
+        state.set_seekbar_style(ss(s
+            .raw(k::SEEKBAR_STYLE)
+            .filter(|value| matches!(value.as_str(), "Standard" | "Wave"))
+            .unwrap_or_else(|| "Standard".into())));
+        state.set_show_ab_repeat(
+            s.raw(k::SHOW_AB_REPEAT)
+                .and_then(|value| value.parse::<bool>().ok())
+                .unwrap_or(true),
+        );
         state.set_eq_preset(ss(s.eq_current()));
         state.set_recent_searches(
             ui_model(s.recent_searches().into_iter().map(ss).collect::<Vec<_>>()).into(),
@@ -1369,13 +1378,6 @@ impl App {
                 version: ss("0.25.10"),
                 license: ss("MIT OR Apache-2.0"),
                 source: ss("image-rs"),
-            },
-            AboutComponentItem {
-                name: ss("windows / windows-sys"),
-                description: ss("Windows OS shell integration (SMTC, tray, COM, Win32)"),
-                version: ss("0.62.2 / 0.60"),
-                license: ss("MIT OR Apache-2.0"),
-                source: ss("microsoft/windows-rs"),
             },
         ];
         let state = self.ui.global::<State>();
@@ -2671,8 +2673,8 @@ impl App {
                         .get(&path)
                         .map(|(_, attempts)| *attempts)
                         .unwrap_or(1);
-                self.trim_lyrics_retry_schedule();
-                self.lyrics_retry_schedule.insert(
+                    self.trim_lyrics_retry_schedule();
+                    self.lyrics_retry_schedule.insert(
                         path.to_lowercase(),
                         (now + Duration::from_secs(3600), attempts),
                     );
@@ -2770,6 +2772,41 @@ impl App {
         });
     }
 
+    fn publish_lyrics_share_lines(&self) {
+        let state = self.ui.global::<State>();
+        state.set_lyrics_lines(ui_model(self.lyrics_display_lines.clone()).into());
+        state.set_lyrics_share_count(
+            self.lyrics_display_lines
+                .iter()
+                .filter(|line| line.selected)
+                .count() as i32,
+        );
+    }
+
+    pub(crate) fn toggle_lyrics_share_mode(&mut self) {
+        self.lyrics_share_mode = !self.lyrics_share_mode;
+        if !self.lyrics_share_mode {
+            for line in &mut self.lyrics_display_lines {
+                line.selected = false;
+            }
+        }
+        self.ui
+            .global::<State>()
+            .set_lyrics_share_mode(self.lyrics_share_mode);
+        self.publish_lyrics_share_lines();
+    }
+
+    pub(crate) fn toggle_lyrics_share_line(&mut self, index: usize) {
+        if !self.lyrics_share_mode {
+            return;
+        }
+        let Some(line) = self.lyrics_display_lines.get_mut(index) else {
+            return;
+        };
+        line.selected = !line.selected;
+        self.publish_lyrics_share_lines();
+    }
+
     pub(crate) fn load_lyrics(&mut self, track: &Track) {
         self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
         self.auto_lyrics_rx = None;
@@ -2777,10 +2814,16 @@ impl App {
         self.lyrics_doc = None;
         self.lyrics_raw = None;
         self.lyrics_timed = false;
+        self.lyrics_display_lines.clear();
+        self.lyrics_share_mode = false;
+        let state = self.ui.global::<State>();
+        state.set_lyrics_lines(ui_model(Vec::<LyricLineItem>::new()).into());
+        state.set_lyrics_share_mode(false);
+        state.set_lyrics_share_count(0);
+        drop(state);
 
         if self.is_video_path(&track.path) {
             let state = self.ui.global::<State>();
-            state.set_lyrics_lines(ui_model(Vec::<LyricLineItem>::new()).into());
             state.set_lyrics_source(ss("Video tracks do not use song lyrics."));
             state.set_lyrics_removed(false);
             state.set_lyrics_timed(false);
@@ -2854,6 +2897,7 @@ impl App {
                 lines.push(LyricLineItem {
                     text: ss(&line.text),
                     has_words: !line.words.is_empty(),
+                    selected: false,
                     backing: ss(&line.backing),
                     translation: ss(&line.translation),
                     romanization: ss(&line.romanization),
@@ -2879,6 +2923,7 @@ impl App {
             self.update_persisted_lyrics_status(&track.path, has_local_lyrics);
         }
         let state = self.ui.global::<State>();
+        self.lyrics_display_lines = lines.clone();
         state.set_lyrics_lines(ui_model(lines).into());
         state.set_has_lyrics(has_local_lyrics);
         state.set_lyrics_removed(lyrics_removed);
@@ -3061,6 +3106,7 @@ impl App {
             lines.push(LyricLineItem {
                 text: ss(&line.text),
                 has_words: !line.words.is_empty(),
+                selected: false,
                 backing: ss(&line.backing),
                 translation: ss(&line.translation),
                 romanization: ss(&line.romanization),
@@ -3076,6 +3122,7 @@ impl App {
         }
         self.lyrics_doc = Some(doc);
         let state = self.ui.global::<State>();
+        self.lyrics_display_lines = lines.clone();
         state.set_lyrics_lines(ui_model(lines).into());
         state.set_has_lyrics(true);
         state.set_lyrics_removed(false);

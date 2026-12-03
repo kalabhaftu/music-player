@@ -68,7 +68,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
         y: 0px;
         z: 10;
         width: 100%;
-        height: root.width <= 600px ? 52px : 60px;
+        height: root.show-lyrics && State.immersive-lyrics-maximized ? 72px : (root.width <= 600px ? 52px : 60px);
         opacity: State.immersive-lyrics-maximized || bg-ta.has-hover || fs-ta.has-hover || close-ta.has-hover ? 1.0 : 0.0;
         animate opacity { duration: Palette.motion-fast; }
 
@@ -86,8 +86,8 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 spacing: 12px;
                 alignment: start;
                 if State.current-has-cover : Rectangle {
-                    width: 40px;
-                    height: 40px;
+                    width: 52px;
+                    height: 52px;
                     border-radius: 7px;
                     clip: true;
                     Image {
@@ -378,7 +378,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                         IcBtn {
                             width: 40px;
                             height: 40px;
-                            icon: @image-url("../../assets/icons/compress.svg");
+                            icon: @image-url("../../assets/icons/restore-lyrics.svg");
                             icon-size: 15px;
                             tint: root.fg-secondary;
                             hover-tint: root.fg-primary;
@@ -516,6 +516,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             Text { text: State.current-time; color: root.fg-subtle; font-size: 12px; vertical-alignment: center; }
                             PlayerSlider {
                                 horizontal-stretch: 1;
+                                wave-style: State.seekbar-style == "Wave";
                                 commit-on-release: true;
                                 minimum: 0.0;
                                 maximum: 1.0;
@@ -539,6 +540,11 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             width: 100%;
                             spacing: 12px;
                             alignment: space-between;
+
+                            if root.v2-layout && State.has-track : Rectangle {
+                                width: 40px;
+                                height: 40px;
+                            }
 
                             VerticalLayout {
                                 horizontal-stretch: 1;
@@ -573,7 +579,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 }
                             }
 
-                            if State.has-track && !root.v2-layout : VerticalLayout {
+                            if State.has-track : VerticalLayout {
                                 alignment: center;
                                 IcBtn {
                                     icon: State.current-favorite ? @image-url("../../assets/icons/heart-filled.svg") : @image-url("../../assets/icons/heart.svg");
@@ -628,7 +634,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 spacing: 4px;
                                 alignment: end;
                                 IcBtn {
-                                    icon: @image-url("../../assets/icons/expand.svg");
+                                    icon: @image-url("../../assets/icons/maximize-lyrics.svg");
                                     icon-size: 16px;
                                     tint: root.fg-secondary;
                                     hover-tint: root.fg-primary;
@@ -816,7 +822,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             }
                             LyricsMenuButton { }
                             IcBtn {
-                                icon: @image-url("../../assets/icons/expand.svg");
+                                icon: @image-url("../../assets/icons/maximize-lyrics.svg");
                                 icon-size: 15px;
                                 tint: root.fg-secondary;
                                 hover-tint: root.fg-primary;
@@ -917,6 +923,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                 }
                 PlayerSlider {
                     width: 100%;
+                    wave-style: State.seekbar-style == "Wave";
                     commit-on-release: true;
                     minimum: 0.0;
                     maximum: 1.0;
@@ -970,7 +977,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             source: State.is-playing ? @image-url("../../assets/icons/pause.svg") : @image-url("../../assets/icons/play.svg");
                             width: 28px;
                             height: 28px;
-                            x: (parent.width - self.width) / 2 + (State.is-playing ? 0px : 2px);
+                            x: (parent.width - self.width) / 2 + (State.is-playing ? 0px : -2px);
                             y: (parent.height - self.height) / 2;
                             colorize: root.v2-adaptive ? State.art-background : #161714;
                         }

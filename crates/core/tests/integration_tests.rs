@@ -348,6 +348,38 @@ fn test_swapped_lyrics_fallback_validation() {
 }
 
 #[test]
+fn explicit_plain_lyrics_beat_censored_synced_lyrics() {
+    use music_player_core::lyrics::{select_lyrics_match, LyricsSearchResult};
+
+    let censored_timed = LyricsSearchResult {
+        id: 1,
+        track_name: "Example Song".into(),
+        artist_name: "Example Artist".into(),
+        duration: 180.0,
+        synced_lyrics: Some("[00:05.00]The b**** came back".into()),
+        ..Default::default()
+    };
+    let explicit_plain = LyricsSearchResult {
+        id: 2,
+        track_name: "Example Song".into(),
+        artist_name: "Example Artist".into(),
+        duration: 180.0,
+        plain_lyrics: Some("The bitch came back".into()),
+        ..Default::default()
+    };
+
+    let selected = select_lyrics_match(
+        "Example Song",
+        "Example Artist",
+        180.0,
+        &[censored_timed, explicit_plain],
+    )
+    .expect("one valid lyrics result should be selected");
+    assert_eq!(selected.result.id, 2);
+    assert!(!selected.timed);
+}
+
+#[test]
 fn test_tag_editor_backup_history() {
     use music_player_core::metadata::TagEditor;
     use music_player_core::models::TagEdit;
