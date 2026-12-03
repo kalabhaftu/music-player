@@ -191,6 +191,15 @@ export component SearchView inherits Rectangle {
                                 height: 100%;
                                 mouse-cursor: pointer;
                                 clicked => { Actions.search(term, "all"); }
+                                scroll-event(event) => {
+                                    let delta = event.delta-x != 0px ? event.delta-x : event.delta-y;
+                                    let maximum = max(0px, recent-flick.content-width - recent-flick.width);
+                                    if (delta != 0px && maximum > 0px) {
+                                        recent-flick.content-x = max(-maximum, min(0px, recent-flick.content-x - delta));
+                                        return accept;
+                                    }
+                                    reject
+                                }
                                 HorizontalLayout {
                                     height: 100%;
                                     spacing: 5px;
@@ -226,6 +235,15 @@ export component SearchView inherits Rectangle {
                                     close-area := TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => { Actions.remove-recent-search(term); }
+                                        scroll-event(event) => {
+                                            let delta = event.delta-x != 0px ? event.delta-x : event.delta-y;
+                                            let maximum = max(0px, recent-flick.content-width - recent-flick.width);
+                                            if (delta != 0px && maximum > 0px) {
+                                                recent-flick.content-x = max(-maximum, min(0px, recent-flick.content-x - delta));
+                                                return accept;
+                                            }
+                                            reject
+                                        }
                                     }
                                     Text {
                                         width: 100%;
