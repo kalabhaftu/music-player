@@ -61,14 +61,17 @@ When artwork is missing, player surfaces use the Music Player headphones fallbac
 ## 2. Window & Layout Geometry
 
 - **Main Window (`AppWindow` in `crates/app/ui/appwindow.slint`):**
-  - Preferred size: `1024px × 640px`; minimum size: `720px × 500px`.
+  - Preferred size: `1280px × 800px`; minimum size: `720px × 500px`. Saved normal sizes are restored up to `2160px × 1440px`; unavailable monitor placements are clamped back into the nearest work area. The mini player defaults to `320px × 392px` and saves its own size and placement.
   - Standard native OS frame in normal browsing; frameless (`no-frame: true`) with custom `FramelessWindowChrome` only when `State.immersive-player-open` is active.
+  - On ultrawide windows, the library view is centered in a `1680px` maximum content area. Grid views add columns as space grows instead of stretching cards; immersive content keeps its own narrower `1440px` cap.
 - **Left Navigation Rail (`shell/sidebar.slint`):**
   - `NavEntryRow`: `38px` item height (`65px` when preceded by a `27px` section header), `8px` border radius, `12px` horizontal padding, `13px` icon-to-label spacing.
   - Section headers: `10px`, weight `700`, `letter-spacing: 1.1px`, `Palette.muted-2`.
 - **Bottom Player Bar (`shell/player_bar.slint`):**
   - Fixed `88px` height with a `1px` `Palette.border` top hairline.
   - Centered transport column: `clamp(240px, State.window-width * 0.38 * 1px, 480px)`; secondary controls (such as Shuffle) yield gracefully at `window-width <= 650px`.
+  - Seek bars use the `Standard` style by default. The optional `Wave` style draws a flowing played segment into a circular thumb while keeping the unplayed track straight; it applies to the main, mini, and immersive playback seek bars, not settings sliders.
+  - The A–B loop button is visible by default, can be hidden in Playback settings, and also yields automatically when the player bar is narrow.
 - **Right Contextual Panel (`shell/right_panel.slint`):**
   - Hosts **Queue** (`QueueRow`: `52px` height, `6px` radius) and **Track Info** (`InfoRow`: `34px` height, `9px` label / `11px` value).
 - **Content Grid Spacing:**
@@ -99,6 +102,8 @@ Albums are presented in Albums, EPs, Singles, and Unknown sections using recogni
 Appearance settings select either the classic immersive layout or V2 independently from the artwork background setting. The wide V2 layout places artwork, seek bar, and centered metadata at left with larger, left-aligned lyrics at right; narrow layouts use the compact stacked arrangement. The lyrics pane has an **Expand lyrics** control that switches to a focused full-width lyric view with cover and track details in its header. A **Player** control returns to the player view; the inward-corners icon or `Esc` restores the split lyrics panel. The top-right outward-corners control still toggles window fullscreen independently. Both layouts keep one active line crisp and soften surrounding timed lines as focus moves.
 
 The lyrics three-dot menu groups **Find lyrics**, **Edit lyrics**, provider choice, and display style. Provider and style choices in this menu apply only until the lyrics view closes; reopening uses the persisted Playback defaults. Changing the Playback default provider refreshes the current track immediately. Automatic lookup tries the chosen provider first and then available fallback sources. Transient HTTPS failures retry on a background worker; failed active-track and upcoming-queue lookups retry with increasing backoff. Session-only provider results stay in memory and do not replace the saved provider's lyrics cache. Word-by-word highlighting uses enhanced LRC word timing, with line timing used for other lyrics. The optional lyrics.ovh provider is disclosed in Playback settings and is disabled by default.
+
+When lyrics are untimed, the lyrics pane advances slowly while playback runs and pauses when the listener scrolls manually; the resume control restarts the gradual scroll. The share action enters line-selection mode, previews the selected-line count, and renders a local 4:5 PNG using the current track artwork and accent. Switching tracks clears the share selection. Saving an LRC offset rewrites one canonical offset header while keeping enhanced word timing intact. Provider ranking prefers explicit results across sources and falls back to censored matches only when no explicit result is available.
 
 The **Find lyrics** dialog has its own provider selector, initialized from the active lyrics provider each time it opens. LRCLIB can show a list of line-synced/plain results; other catalogs can return a best match with enhanced per-word timing. Result badges distinguish **WORD SYNC**, **LINE SYNC**, and **PLAIN**, so the user can see which formats support word highlighting before saving. A provider that only publishes line timings cannot be converted into real word timings by the player.
 

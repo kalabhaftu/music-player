@@ -12,7 +12,7 @@
   <a href="https://github.com/kalabhaftu/music-player/releases/latest">Download for Windows</a> ·
   <a href="docs/index.html">User Guide</a> ·
   <a href="docs/developer.html">Developer Docs</a> ·
-  <a href="CHANGELOG.md">Changelog (v2.1.0)</a>
+  <a href="CHANGELOG.md">Changelog (v2.2.0)</a>
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
 
 | Implementation | Path | Status | Stack |
 | :--- | :--- | :--- | :--- |
-| **Rust Native App** | [`crates/`](crates/) & [`Cargo.toml`](Cargo.toml) | **Primary (v2.1.0)** | Rust + Slint UI + LibVLC + SQLite |
+| **Rust Native App** | [`crates/`](crates/) & [`Cargo.toml`](Cargo.toml) | **Primary (v2.2.0)** | Rust + Slint UI + LibVLC + SQLite |
 | **WebUI Desktop App** | [`legacy/src/MusicPlayer.App/`](legacy/src/MusicPlayer.App/) | **Retired / Archived** *(see [ARCHIVE_NOTICE.md](legacy/src/MusicPlayer.App/ARCHIVE_NOTICE.md))* | C# / WinUI 3 + WebView2 + Vanilla JS |
 | **Avalonia Native UI** | [`legacy/src/MusicPlayer.Desktop/`](legacy/src/MusicPlayer.Desktop/) | **Experimental Reference** *(see [AVALONIA_UI_AUDIT.md](legacy/AVALONIA_UI_AUDIT.md))* | C# / Avalonia 11.2 XAML MVVM |
 | **Shared .NET Core** | [`legacy/src/MusicPlayer.Core/`](legacy/src/MusicPlayer.Core/) | **Legacy Shared Library** | .NET 10 library shared by both C# apps |
