@@ -776,6 +776,32 @@ fn glyph_contains(glyph: IconGlyph, x: f64, y: f64) -> bool {
         let c = side(x, y, cx, cy, ax, ay);
         (a >= 0.0 && b >= 0.0 && c >= 0.0) || (a <= 0.0 && b <= 0.0 && c <= 0.0)
     }
+    fn polygon(x: f64, y: f64, points: &[(f64, f64)]) -> bool {
+        let mut inside = false;
+        let mut previous = points.len() - 1;
+        for index in 0..points.len() {
+            let (xi, yi) = points[index];
+            let (xj, yj) = points[previous];
+            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+                inside = !inside;
+            }
+            previous = index;
+        }
+        inside
+    }
+    fn stroke_segment(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64, width: f64) -> bool {
+        let dx = bx - ax;
+        let dy = by - ay;
+        let length_squared = dx * dx + dy * dy;
+        let t = if length_squared == 0.0 {
+            0.0
+        } else {
+            (((x - ax) * dx + (y - ay) * dy) / length_squared).clamp(0.0, 1.0)
+        };
+        let nearest_x = ax + t * dx;
+        let nearest_y = ay + t * dy;
+        (x - nearest_x).powi(2) + (y - nearest_y).powi(2) <= (width / 2.0).powi(2)
+    }
     match glyph {
         IconGlyph::Play => triangle(x, y, 8.0, 5.0, 8.0, 27.0, 27.0, 16.0),
         IconGlyph::Pause => rect(x, y, 7.0, 5.0, 13.0, 27.0) || rect(x, y, 19.0, 5.0, 25.0, 27.0),
@@ -790,26 +816,42 @@ fn glyph_contains(glyph: IconGlyph, x: f64, y: f64) -> bool {
                 || triangle(x, y, 7.0, 7.0, 7.0, 25.0, 19.0, 16.0)
         }
         IconGlyph::Favorite | IconGlyph::FavoriteFilled => {
-            let ellipse = |cx: f64, cy: f64, rx: f64, ry: f64| {
-                ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0
-            };
-            let outer = ellipse(10.5, 10.5, 7.0, 7.0)
-                || ellipse(21.5, 10.5, 7.0, 7.0)
-                || triangle(x, y, 4.0, 12.0, 28.0, 12.0, 16.0, 29.0);
+            let heart = [
+                (16.0, 29.0),
+                (4.0, 18.0),
+                (2.5, 14.0),
+                (2.5, 10.0),
+                (4.0, 6.5),
+                (7.0, 4.5),
+                (10.5, 4.5),
+                (13.5, 6.0),
+                (16.0, 9.0),
+                (18.5, 6.0),
+                (21.5, 4.5),
+                (25.0, 4.5),
+                (28.0, 6.5),
+                (29.5, 10.0),
+                (29.5, 14.0),
+                (28.0, 18.0),
+            ];
+            let outer = polygon(x, y, &heart);
             if glyph == IconGlyph::FavoriteFilled || !outer {
                 outer
             } else {
-                let inner = ellipse(11.0, 10.0, 4.0, 4.0)
-                    || ellipse(21.0, 10.0, 4.0, 4.0)
-                    || triangle(x, y, 9.0, 14.0, 23.0, 14.0, 16.0, 24.0);
-                !inner
+                let inner =
+                    heart.map(|(px, py)| (16.0 + (px - 16.0) * 0.78, 16.0 + (py - 16.0) * 0.78));
+                !polygon(x, y, &inner)
             }
         }
         IconGlyph::Repeat => {
-            rect(x, y, 7.0, 7.0, 23.0, 11.0)
-                || triangle(x, y, 22.0, 3.0, 29.0, 9.0, 22.0, 15.0)
-                || rect(x, y, 9.0, 21.0, 25.0, 25.0)
-                || triangle(x, y, 10.0, 17.0, 3.0, 23.0, 10.0, 29.0)
+            stroke_segment(x, y, 5.0, 14.0, 5.0, 12.0, 3.0)
+                || stroke_segment(x, y, 5.0, 12.0, 9.0, 8.0, 3.0)
+                || stroke_segment(x, y, 9.0, 8.0, 23.0, 8.0, 3.0)
+                || triangle(x, y, 22.0, 3.0, 29.0, 8.0, 22.0, 13.0)
+                || stroke_segment(x, y, 27.0, 18.0, 27.0, 20.0, 3.0)
+                || stroke_segment(x, y, 27.0, 20.0, 23.0, 24.0, 3.0)
+                || stroke_segment(x, y, 23.0, 24.0, 9.0, 24.0, 3.0)
+                || triangle(x, y, 10.0, 19.0, 3.0, 24.0, 10.0, 29.0)
         }
     }
 }

@@ -2,6 +2,10 @@ use crate::*;
 
 const GAPLESS_EDGE_FADE_MS: u64 = 40;
 
+thread_local! {
+    static LAST_AUTO_DJ_REFILL_ATTEMPT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
 impl App {
     // ---- Startup (port of MainWindow.LibraryScan.StartStartupScanAsync) ---
 
@@ -119,8 +123,8 @@ impl App {
             )
         } else {
             (
-                self.settings.int_or("window-width", 1024).clamp(720, 1440) as u32,
-                self.settings.int_or("window-height", 640).clamp(500, 920) as u32,
+                self.settings.int_or("window-width", 1280).clamp(720, 2160) as u32,
+                self.settings.int_or("window-height", 800).clamp(500, 1440) as u32,
             )
         };
         if mini {
@@ -654,7 +658,6 @@ impl App {
             }
         }
 
-        let automatic_next = self.coordinator.queue().next_index(true);
         let crossfade_ms = self.coordinator.crossfade_ms();
         let gapless_playback = self
             .settings
@@ -671,15 +674,34 @@ impl App {
             .settings
             .bool_or(music_player_core::settings::keys::AUTOPLAY_SIMILAR, true);
 
-        // Autoplay-similar: keep listening when the queue ends.
-        if automatic_next.is_none()
+        // Refill while a few songs are still queued, rather than waiting for
+        // the final track to approach its end. Throttle failed lookups so the
+        // playback clock never repeats the library query every 250 ms.
+        let upcoming_count = self
+            .coordinator
+            .queue()
+            .current_index()
+            .map(|index| {
+                self.coordinator
+                    .queue()
+                    .entries()
+                    .len()
+                    .saturating_sub(index + 1)
+            })
+            .unwrap_or_else(|| self.coordinator.queue().entries().len());
+        let refill_attempt_due = LAST_AUTO_DJ_REFILL_ATTEMPT.with(|last| {
+            last.get()
+                .is_none_or(|previous| previous.elapsed() >= Duration::from_secs(30))
+        });
+        if upcoming_count <= 3
+            && refill_attempt_due
             && self.engine.is_playing()
             && self.coordinator.queue().repeat_mode != RepeatMode::Track
             && self.coordinator.queue().repeat_a_ms().is_none()
             && autoplay
             && duration > 0
-            && duration.saturating_sub(position) <= 15000.max(crossfade_ms + 3000)
         {
+            LAST_AUTO_DJ_REFILL_ATTEMPT.with(|last| last.set(Some(Instant::now())));
             if let Some(current) = self.current.clone() {
                 let recommendations = self.smart_autoplay(&current, 10);
                 if !recommendations.is_empty() {
@@ -968,8 +990,8 @@ impl App {
     // ---- Settings / equalizer ----------------------------------------------
 
     pub(crate) fn set_setting(&mut self, name: &str, value: &str) {
-        let replay_gain_value = if name == "replay-gain-mode" {
-            Some(match value.to_ascii_lowercase().as_str() {
+        let value = match name {
+            "replay-gain-mode" => match value.to_ascii_lowercase().as_str() {
                 "off" => "Off",
                 "track" => "Track",
                 "album" => "Album",
@@ -980,11 +1002,31 @@ impl App {
                     );
                     return;
                 }
-            })
-        } else {
-            None
+            },
+            "seekbar-style" => match value.to_ascii_lowercase().as_str() {
+                "standard" => "Standard",
+                "wave" => "Wave",
+                _ => {
+                    self.show_notice(
+                        "Choose Standard or Wave for the seek bar style.",
+                        NoticeSeverity::Warning,
+                    );
+                    return;
+                }
+            },
+            "show-ab-repeat" => match value.to_ascii_lowercase().as_str() {
+                "true" => "true",
+                "false" => "false",
+                _ => {
+                    self.show_notice(
+                        "Choose whether the A–B repeat control is visible.",
+                        NoticeSeverity::Warning,
+                    );
+                    return;
+                }
+            },
+            _ => value,
         };
-        let value = replay_gain_value.unwrap_or(value);
         let lyrics_provider_changed =
             name == "lyrics-provider" && self.settings.raw(name).as_deref() != Some(value);
         let replay_gain_changed =

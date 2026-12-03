@@ -790,8 +790,8 @@ export component SettingsView inherits Rectangle {
                         }
                         row-sel-mode := SettingComboRow {
                             label: "Text selection color";
-                            description: "Follow the active theme accent or choose your own.";
-                            keywords: "highlight colour";
+                            description: "Choose the color used for selected text and the media drop target.";
+                            keywords: "highlight colour selected text copy paste";
                             search-query: root.search-query;
                             options: ["Follow theme", "Custom"];
                             value: State.selection-color-mode == "Theme" ? "Follow theme" : "Custom";
@@ -799,8 +799,8 @@ export component SettingsView inherits Rectangle {
                         }
                         row-sel-color := SettingColorRow {
                             label: "Custom selection color";
-                            description: "Used when text selection is set to Custom.";
-                            keywords: "highlight colour swatch";
+                            description: "Used for selected text and the media drop target when Custom is chosen.";
+                            keywords: "highlight colour swatch selected text";
                             search-query: root.search-query;
                             swatch: State.selection-color-value;
                             enabled: State.selection-color-mode == "Custom";
@@ -1061,11 +1061,28 @@ export component SettingsView inherits Rectangle {
                         Rectangle { height: 8px; }
                         row-autoplay := SettingSwitchRow {
                             label: "Auto DJ";
-                            description: "Keep the queue playing with varied tracks from your library when it reaches the end.";
+                            description: "Add varied tracks from your library when only a few songs remain in the queue.";
                             keywords: "autoplay auto dj similar radio queue end";
                             search-query: root.search-query;
                             checked: State.autoplay-similar;
                             toggled(value) => { Actions.set-setting("autoplay-similar", value ? "true" : "false"); }
+                        }
+                        row-seekbar-style := SettingComboRow {
+                            label: "Seek bar style";
+                            description: "Choose the standard progress bar or the flowing wave style for playback seek bars.";
+                            keywords: "seekbar seek bar progress wave wavy android player playback";
+                            search-query: root.search-query;
+                            options: ["Standard", "Wave"];
+                            value: State.seekbar-style;
+                            changed(value) => { Actions.set-setting("seekbar-style", value); }
+                        }
+                        row-ab-repeat := SettingSwitchRow {
+                            label: "Show A–B repeat button";
+                            description: "Keep the A–B loop control in the bottom player bar. It yields space on narrow windows.";
+                            keywords: "a-b repeat loop segment button player bar visibility";
+                            search-query: root.search-query;
+                            checked: State.show-ab-repeat;
+                            toggled(value) => { Actions.set-setting("show-ab-repeat", value ? "true" : "false"); }
                         }
                         row-sleep := SettingComboRow {
                             label: "Sleep timer";

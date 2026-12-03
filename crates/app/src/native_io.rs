@@ -1031,14 +1031,65 @@ pub fn save_window_placement(hwnd: isize, store: &music_player_core::LibraryStor
             let maximized = wp.showCmd == SW_SHOWMAXIMIZED as u32;
             let _ = store.set_setting("window-maximized", if maximized { "true" } else { "false" });
             let norm = wp.rcNormalPosition;
-            let width = (norm.right - norm.left).clamp(720, 1440);
-            let height = (norm.bottom - norm.top).clamp(500, 920);
+            let width = (norm.right - norm.left).clamp(720, 2160);
+            let height = (norm.bottom - norm.top).clamp(500, 1440);
             let _ = store.set_setting("window-pos-x", &norm.left.to_string());
             let _ = store.set_setting("window-pos-y", &norm.top.to_string());
             let _ = store.set_setting("window-pos-w", &width.to_string());
             let _ = store.set_setting("window-pos-h", &height.to_string());
         }
     }
+}
+
+#[cfg(windows)]
+unsafe fn fit_window_rect_to_nearest_monitor(
+    rect: &windows_sys::Win32::Foundation::RECT,
+    min_width: i32,
+    min_height: i32,
+    max_width: i32,
+    max_height: i32,
+) -> Option<windows_sys::Win32::Foundation::RECT> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+
+    let monitor = MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST);
+    if monitor.is_null() {
+        return None;
+    }
+
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if GetMonitorInfoW(monitor, &mut info) == 0 {
+        return None;
+    }
+
+    let area = info.rcWork;
+    let available_width = area.right.saturating_sub(area.left).max(1);
+    let available_height = area.bottom.saturating_sub(area.top).max(1);
+    let max_width = max_width.max(1).min(available_width);
+    let max_height = max_height.max(1).min(available_height);
+    let min_width = min_width.max(1).min(max_width);
+    let min_height = min_height.max(1).min(max_height);
+    let width = rect
+        .right
+        .saturating_sub(rect.left)
+        .clamp(min_width, max_width);
+    let height = rect
+        .bottom
+        .saturating_sub(rect.top)
+        .clamp(min_height, max_height);
+    let max_left = area.right.saturating_sub(width);
+    let max_top = area.bottom.saturating_sub(height);
+    let left = rect.left.clamp(area.left, max_left);
+    let top = rect.top.clamp(area.top, max_top);
+
+    Some(windows_sys::Win32::Foundation::RECT {
+        left,
+        top,
+        right: left.saturating_add(width),
+        bottom: top.saturating_add(height),
+    })
 }
 
 pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryStore) -> bool {
@@ -1049,10 +1100,8 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
     {
         unsafe {
             use windows_sys::Win32::Foundation::RECT;
-            use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                SetWindowPlacement, ShowWindow, WINDOWPLACEMENT, SW_SHOWMAXIMIZED,
-                SW_SHOWNORMAL,
+                SetWindowPlacement, ShowWindow, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
             };
 
             let x = store
@@ -1085,16 +1134,15 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
             let mut restored = false;
             if let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) {
                 if w >= 720 && h >= 500 {
-                    let width = w.clamp(720, 1440);
-                    let height = h.clamp(500, 920);
-                    let rect = RECT {
+                    let requested = RECT {
                         left: x,
                         top: y,
-                        right: x + width,
-                        bottom: y + height,
+                        right: x.saturating_add(w.clamp(720, 2160)),
+                        bottom: y.saturating_add(h.clamp(500, 1440)),
                     };
-                    let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONULL);
-                    if !monitor.is_null() {
+                    if let Some(rect) =
+                        fit_window_rect_to_nearest_monitor(&requested, 720, 500, 2160, 1440)
+                    {
                         let mut placement: WINDOWPLACEMENT = std::mem::zeroed();
                         placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
                         placement.showCmd = if is_maximized {
@@ -1150,8 +1198,9 @@ pub fn restore_mini_window_placement(hwnd: isize, store: &music_player_core::Lib
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        };
 
         let get = |key| {
             store
@@ -1163,20 +1212,21 @@ pub fn restore_mini_window_placement(hwnd: isize, store: &music_player_core::Lib
         if let (Some(x), Some(y)) = (get("mini-window-pos-x"), get("mini-window-pos-y")) {
             let width = get("mini-window-width").unwrap_or(320).clamp(320, 2000);
             let height = get("mini-window-height").unwrap_or(392).clamp(360, 1400);
-            let rect = RECT {
+            let requested = RECT {
                 left: x,
                 top: y,
-                right: x + width,
-                bottom: y + height,
+                right: x.saturating_add(width),
+                bottom: y.saturating_add(height),
             };
-            if !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_null() {
+            if let Some(rect) = fit_window_rect_to_nearest_monitor(&requested, 320, 360, 2000, 1400)
+            {
                 SetWindowPos(
                     hwnd as _,
                     std::ptr::null_mut(),
-                    x,
-                    y,
-                    width,
-                    height,
+                    rect.left,
+                    rect.top,
+                    rect.right.saturating_sub(rect.left),
+                    rect.bottom.saturating_sub(rect.top),
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
