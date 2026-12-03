@@ -245,6 +245,24 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 }
             });
     }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_toggle_lyrics_share_mode(move || a.borrow_mut().toggle_lyrics_share_mode());
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_toggle_lyrics_share_line(move |index| {
+                a.borrow_mut()
+                    .toggle_lyrics_share_line(index.max(0) as usize);
+            });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_export_lyrics_share_card(move || a.borrow_mut().export_lyrics_share_card());
+    }
 
     // Playlists.
     {

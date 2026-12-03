@@ -312,6 +312,16 @@ export component SyncedLyricsList inherits Rectangle {
         duration: Palette.motion-slow;
         easing: ease-out;
     }
+    untimed-scroll-timer := Timer {
+        interval: 50ms;
+        running: State.has-lyrics && !State.lyrics-timed && !State.lyrics-scroll-paused && root.height > 0px;
+        triggered => {
+            let max-neg = min(0px, flickable.height - col.preferred-height);
+            if (flickable.content-y > max-neg) {
+                flickable.content-y = max(max-neg, flickable.content-y - 0.65px);
+            }
+        }
+    }
     changed scroll-target => {
         if (!State.lyrics-scroll-paused) { flickable.content-y = root.scroll-target; }
     }
@@ -350,7 +360,7 @@ export component SyncedLyricsList inherits Rectangle {
         content-height: col.height;
 
         flicked => {
-            if (State.lyrics-timed && !State.lyrics-scroll-paused) {
+            if (!State.lyrics-scroll-paused) {
                 State.lyrics-scroll-paused = true;
                 Actions.lyrics-scroll-changed(true);
             }
@@ -370,7 +380,11 @@ export component SyncedLyricsList inherits Rectangle {
                 width: 100%;
                 height: line-inner.preferred-height;
                 border-radius: 12px;
-                background: line-ta.has-hover && State.lyrics-timed ? root.hover-bg : transparent;
+                background: line.selected
+                    ? Palette.selection.with-alpha(0.14)
+                    : (line-ta.has-hover && State.lyrics-timed ? root.hover-bg : transparent);
+                border-width: line.selected ? 1px : 0px;
+                border-color: Palette.selection.with-alpha(0.42);
                 animate background { duration: Palette.motion-fast; }
 
                 property <bool> is-current: index == State.lyrics-active-line;
@@ -400,9 +414,11 @@ export component SyncedLyricsList inherits Rectangle {
                 }
 
                 line-ta := TouchArea {
-                    mouse-cursor: State.lyrics-timed && State.seek-from-lyrics ? pointer : default;
+                    mouse-cursor: State.lyrics-share-mode || (State.lyrics-timed && State.seek-from-lyrics) ? pointer : default;
                     clicked => {
-                        if (State.lyrics-timed && State.seek-from-lyrics) {
+                        if (State.lyrics-share-mode) {
+                            Actions.toggle-lyrics-share-line(index);
+                        } else if (State.lyrics-timed && State.seek-from-lyrics) {
                             Actions.seek-to-lyric(index);
                         }
                     }
@@ -513,7 +529,7 @@ export component SyncedLyricsList inherits Rectangle {
         }
     }
 
-    if State.lyrics-scroll-paused && State.lyrics-timed : resume-btn := Rectangle {
+    if State.lyrics-scroll-paused : resume-btn := Rectangle {
         x: parent.width - 52px;
         y: parent.height - 52px;
         width: 38px;
@@ -547,7 +563,7 @@ export component SyncedLyricsList inherits Rectangle {
         }
 
         DelayedTooltip {
-            text: "Jump to current lyric";
+            text: State.lyrics-timed ? "Jump to current lyric" : "Resume slow lyrics scroll";
             active: resume-ta.has-hover;
             pressed: resume-ta.pressed;
             anchor-x: resume-ta.absolute-position.x;
@@ -569,6 +585,7 @@ export component PlayerSlider inherits Rectangle {
     in property <bool> scrollable: false;
     in property <bool> commit-on-release: false;
     in property <float> scroll-step: 0.0;
+    in property <bool> wave-style: false;
 
     property <bool> is-dragging: false;
     property <float> drag-value: 0.0;
@@ -633,14 +650,14 @@ export component PlayerSlider inherits Rectangle {
 
     // Track background (unfilled)
     Rectangle {
-        y: (parent.height - 4px) / 2;
-        height: 4px;
+        y: (parent.height - (root.wave-style ? 2px : 4px)) / 2;
+        height: root.wave-style ? 2px : 4px;
         width: parent.width;
         border-radius: 99px;
         background: root.track-color;
 
         // Filled progress portion
-        Rectangle {
+        if !root.wave-style : Rectangle {
             x: 0px;
             y: 0px;
             height: 4px;
@@ -651,15 +668,32 @@ export component PlayerSlider inherits Rectangle {
         }
     }
 
+    // The alternate listening style keeps the inactive line straight while
+    // the played section follows the Android-inspired flowing wave.
+    if root.wave-style : Rectangle {
+        x: 0px;
+        y: (parent.height - 16px) / 2;
+        width: parent.width * clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
+        height: 16px;
+        clip: true;
+        Image {
+            source: @image-url("../assets/icons/seekbar-wave.svg");
+            width: root.width;
+            height: 16px;
+            image-fit: ImageFit.fill;
+            colorize: area.has-hover || area.pressed ? State.accent : root.fill-color;
+        }
+    }
+
     // Thumb dot
     Rectangle {
         x: clamp(parent.width * clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0) - self.width / 2, 0px, parent.width - self.width);
         y: (parent.height - self.height) / 2;
-        width: 8px;
-        height: 8px;
-        border-radius: 4px;
+        width: root.wave-style ? 10px : 8px;
+        height: self.width;
+        border-radius: self.width / 2;
         background: area.pressed ? State.accent : root.thumb-color;
-        opacity: area.has-hover || area.pressed ? 1.0 : 0.0;
+        opacity: root.wave-style || area.has-hover || area.pressed ? 1.0 : 0.0;
         animate opacity { duration: Palette.motion-fast; }
     }
 }
@@ -1964,9 +1998,7 @@ export component HeroDetail inherits Rectangle {
     min-height: 230px;
     border-radius: 12px;
     clip: true;
-    background: State.transparent-window
-        ? Palette.raised
-        : (Palette.is-light ? Palette.panel : #0e100e);
+    background: State.transparent-window ? Palette.raised : Palette.main;
     animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 
     // Blurred artwork backdrop behind the hero card (like immersive player & WebUI)
@@ -1977,14 +2009,14 @@ export component HeroDetail inherits Rectangle {
         width: parent.width * 1.25;
         height: parent.height * 1.45;
         image-fit: ImageFit.cover;
-        opacity: Palette.is-light ? 0.14 : 0.26;
+        opacity: Palette.is-light ? 0.18 : 0.30;
     }
     if !root.has-cover : Rectangle {
         width: 100%;
         height: 100%;
         background: State.transparent-window
-            ? @linear-gradient(135deg, State.accent.with-alpha(0.16) 0%, transparent 65%)
-            : @linear-gradient(135deg, State.accent.with-alpha(0.24) 0%, (Palette.is-light ? #e4e8e3 : #151815) 60%, (Palette.is-light ? #dde2dc : #0e100e) 100%);
+            ? @linear-gradient(135deg, Palette.main.with-alpha(0.72) 0%, Palette.raised.with-alpha(0.52) 65%, transparent 100%)
+            : @linear-gradient(135deg, Palette.main 0%, Palette.panel 60%, Palette.raised 100%);
     }
 
     // Gradient overlay to keep text fully legible and contrast crisp
@@ -1992,9 +2024,9 @@ export component HeroDetail inherits Rectangle {
         width: 100%;
         height: 100%;
         background: @linear-gradient(90deg,
-            (Palette.is-light ? #ffffffea : #0e100ef2) 0%,
-            (Palette.is-light ? #ffffffd0 : #0e100ec0) 50%,
-            (Palette.is-light ? #ffffff98 : #0e100e70) 100%
+            Palette.canvas.with-alpha(0.96) 0%,
+            Palette.main.with-alpha(0.84) 52%,
+            Palette.panel.with-alpha(0.62) 100%
         );
     }
 
@@ -2002,7 +2034,10 @@ export component HeroDetail inherits Rectangle {
     Rectangle {
         width: 100%;
         height: 100%;
-        background: @linear-gradient(110deg, State.accent.with-alpha(0.18) 0%, transparent 60%);
+        background: @linear-gradient(110deg,
+            (State.artwork-palette ? State.accent.with-alpha(0.20) : Palette.panel.with-alpha(0.12)) 0%,
+            transparent 62%
+        );
     }
 
     // 1px subtle border

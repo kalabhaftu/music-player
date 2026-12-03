@@ -1,5 +1,6 @@
 use super::lrclib::{
-    normalize_query, urlencoding, LrclibSearchClient, LyricsMatch, LyricsSearchResult,
+    is_censored_lyrics, normalize_query, urlencoding, LrclibSearchClient, LyricsMatch,
+    LyricsSearchResult,
 };
 use super::{display_plain_lyrics, http, ovh, parse_lyrics, serialize_document};
 use crate::models::{LyricsDocument, LyricsLine, LyricsWord, Track};
@@ -325,27 +326,54 @@ pub fn has_word_timing(raw: &str) -> bool {
     parse_lyrics(raw).has_word_timing()
 }
 
-fn prefer_word_timed_fallback(
+fn prefer_match_fallback(
     client: &mut LrclibSearchClient,
     track: &Track,
     excluded: &[&str],
     primary: Option<LyricsMatch>,
+    prefer_word_timing: bool,
 ) -> Result<Option<LyricsMatch>, String> {
-    if primary
-        .as_ref()
-        .is_some_and(|matched| has_word_timing(&matched.raw))
-    {
+    if primary.as_ref().is_some_and(|matched| {
+        !is_censored_lyrics(&matched.raw) && (!prefer_word_timing || has_word_timing(&matched.raw))
+    }) {
         return Ok(primary);
     }
 
     match search_lokal_fallback(client, track, excluded) {
-        Ok(Some(fallback)) if primary.is_none() || has_word_timing(&fallback.raw) => {
+        Ok(Some(fallback))
+            if primary
+                .as_ref()
+                .is_none_or(|current| is_better_match(&fallback, current, prefer_word_timing)) =>
+        {
             Ok(Some(fallback))
         }
         Ok(_) => Ok(primary),
         Err(_) if primary.is_some() => Ok(primary),
         Err(error) => Err(error),
     }
+}
+
+fn is_better_match(
+    candidate: &LyricsMatch,
+    current: &LyricsMatch,
+    prefer_word_timing: bool,
+) -> bool {
+    let candidate_explicit = !is_censored_lyrics(&candidate.raw);
+    let current_explicit = !is_censored_lyrics(&current.raw);
+    if candidate_explicit != current_explicit {
+        return candidate_explicit;
+    }
+    if prefer_word_timing {
+        let candidate_word_timed = has_word_timing(&candidate.raw);
+        let current_word_timed = has_word_timing(&current.raw);
+        if candidate_word_timed != current_word_timed {
+            return candidate_word_timed;
+        }
+    }
+    if candidate.timed != current.timed {
+        return candidate.timed;
+    }
+    candidate.score > current.score
 }
 
 fn lyrics_plus(q: &Query) -> Option<String> {
@@ -725,7 +753,14 @@ fn search_lokal_fallback(
             } else {
                 0
             };
-            ((rating, std::cmp::Reverse(index)), result)
+            (
+                (
+                    !is_censored_lyrics(&result.raw),
+                    rating,
+                    std::cmp::Reverse(index),
+                ),
+                result,
+            )
         })
         .max_by_key(|(rank, _)| *rank)
         .map(|(_, result)| result);
@@ -770,55 +805,38 @@ pub fn search_with_timing_preference(
     };
     if profile == "LRCLIB" {
         let primary = lrclib(client).ok().flatten();
-        return if prefer_word_timing {
-            prefer_word_timed_fallback(client, track, &["LRCLIB"], primary)
-        } else if primary.is_some() {
-            Ok(primary)
-        } else {
-            search_lokal_fallback(client, track, &["LRCLIB"])
-        };
+        return prefer_match_fallback(client, track, &["LRCLIB"], primary, prefer_word_timing);
     }
     if profile == "lyrics.ovh" {
         let primary = ovh::search(&track.title, &track.artist).ok().flatten();
-        return if prefer_word_timing {
-            prefer_word_timed_fallback(client, track, &["lyrics.ovh"], primary)
-        } else if primary.is_some() {
-            Ok(primary)
-        } else {
-            search_lokal_fallback(client, track, &["lyrics.ovh"])
-        };
+        return prefer_match_fallback(client, track, &["lyrics.ovh"], primary, prefer_word_timing);
     }
     if profile == "LRCLIB + lyrics.ovh" {
         let primary = lrclib(client).ok().flatten();
-        if primary
-            .as_ref()
-            .is_some_and(|matched| !prefer_word_timing || has_word_timing(&matched.raw))
-        {
+        if primary.as_ref().is_some_and(|matched| {
+            !is_censored_lyrics(&matched.raw)
+                && (!prefer_word_timing || has_word_timing(&matched.raw))
+        }) {
             return Ok(primary);
         }
-        let secondary = if primary.is_none() {
-            ovh::search(&track.title, &track.artist).ok().flatten()
-        } else {
-            None
+        let secondary = ovh::search(&track.title, &track.artist).ok().flatten();
+        let combined = match (primary, secondary) {
+            (Some(primary), Some(secondary)) => {
+                if is_better_match(&secondary, &primary, prefer_word_timing) {
+                    Some(secondary)
+                } else {
+                    Some(primary)
+                }
+            }
+            (primary, secondary) => primary.or(secondary),
         };
-        if secondary
-            .as_ref()
-            .is_some_and(|matched| !prefer_word_timing || has_word_timing(&matched.raw))
-        {
-            return Ok(secondary);
-        }
-        return if prefer_word_timing {
-            prefer_word_timed_fallback(
-                client,
-                track,
-                &["LRCLIB", "lyrics.ovh"],
-                primary.or(secondary),
-            )
-        } else if let Some(primary) = primary.or(secondary) {
-            Ok(Some(primary))
-        } else {
-            search_lokal_fallback(client, track, &["LRCLIB", "lyrics.ovh"])
-        };
+        return prefer_match_fallback(
+            client,
+            track,
+            &["LRCLIB", "lyrics.ovh"],
+            combined,
+            prefer_word_timing,
+        );
     }
     let (title, artist) = normalize_query(&track.title, &track.artist);
     if title.is_empty() || artist.is_empty() {
@@ -835,11 +853,13 @@ pub fn search_with_timing_preference(
     };
     if profile != "Lokal providers" {
         if let Some(result) = lookup(profile, &q) {
-            return if prefer_word_timing {
-                prefer_word_timed_fallback(client, track, &[profile], Some(result))
-            } else {
-                Ok(Some(result))
-            };
+            return prefer_match_fallback(
+                client,
+                track,
+                &[profile],
+                Some(result),
+                prefer_word_timing,
+            );
         }
         return search_lokal_fallback(client, track, &[profile]);
     }

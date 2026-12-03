@@ -1373,15 +1373,13 @@ impl App {
             return;
         };
         let state = self.ui.global::<State>();
-        let mut text = state.get_edit_lyrics_text().to_string();
+        let text = state.get_edit_lyrics_text().to_string();
         let offset: i64 = state
             .get_edit_lyrics_offset()
             .to_string()
             .parse()
             .unwrap_or(0);
-        if offset != 0 {
-            text = format!("[offset:{}]\n{}", offset, text);
-        }
+        let text = music_player_core::lyrics::apply_lyrics_offset(&text, offset);
         let sidecar = state.get_edit_lyrics_sidecar();
         self.settings.set_raw(
             music_player_core::settings::keys::LYRICS_STORAGE_MODE,
@@ -1404,6 +1402,90 @@ impl App {
         }
         self.close_modal();
         self.show_notice("Lyrics saved.", NoticeSeverity::Success);
+    }
+
+    pub(crate) fn export_lyrics_share_card(&mut self) {
+        let Some(track) = self.current.clone() else {
+            self.show_notice(
+                "Play a song before sharing lyrics.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        };
+        let quote_lines: Vec<String> = self
+            .lyrics_display_lines
+            .iter()
+            .filter(|line| line.selected)
+            .map(|line| line.text.to_string())
+            .collect();
+        if quote_lines.is_empty() {
+            self.show_notice(
+                "Select lyric lines to create a share card.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
+
+        let safe_title: String = track
+            .title
+            .chars()
+            .map(|character| {
+                if matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                ) || character.is_control()
+                {
+                    '_'
+                } else {
+                    character
+                }
+            })
+            .collect();
+        let default_name = format!("{} - Lyrics.png", safe_title.trim().trim_end_matches('.'));
+        let Some(destination) = native_io::save_file(&default_name, "PNG image (*.png)|*.png")
+        else {
+            return;
+        };
+        let mut destination = PathBuf::from(destination);
+        if destination.extension().is_none() {
+            destination.set_extension("png");
+        }
+        let destination_label = destination.display().to_string();
+        let accent = self.ui.global::<State>().get_accent().to_argb_u8();
+        self.show_notice("Rendering lyric share card…", NoticeSeverity::Informational);
+        std::thread::spawn(move || {
+            let result = crate::lyrics_share::render_png(
+                &track,
+                &quote_lines,
+                [accent.red, accent.green, accent.blue],
+            )
+            .and_then(|png| std::fs::write(&destination, png).map_err(|error| error.to_string()));
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| match result {
+                    Ok(()) => {
+                        music_player_core::LocalAppLog::shared().info(
+                            "lyrics-share",
+                            &format!("Saved lyric share image to {destination_label}"),
+                        );
+                        app.show_notice(
+                            format!("Saved lyric card to {destination_label}"),
+                            NoticeSeverity::Success,
+                        );
+                    }
+                    Err(error) => {
+                        music_player_core::LocalAppLog::shared().error(
+                            "lyrics-share",
+                            &format!("Could not render or save the lyric share image: {error}"),
+                            None,
+                        );
+                        app.show_notice(
+                            format!("Could not save the lyric card: {error}"),
+                            NoticeSeverity::Error,
+                        );
+                    }
+                });
+            });
+        });
     }
 
     pub(crate) fn remove_lyrics(&mut self) {

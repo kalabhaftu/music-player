@@ -801,6 +801,25 @@ fn enhanced_lrc_preserves_word_timestamps_and_text() {
 }
 
 #[test]
+fn lyric_editor_applies_one_canonical_offset_without_changing_lrc_text() {
+    let raw = "[ar:Artist]\n[offset:100]\n[00:01.00]<00:01.000>Hello <00:01.250>world!\n";
+    let editable = music_player_core::lyrics::editable_lyrics(raw);
+    assert!(!editable.contains("[offset:"));
+
+    let updated = music_player_core::lyrics::apply_lyrics_offset(&editable, 325);
+    assert_eq!(updated.matches("[offset:").count(), 1);
+    assert!(updated.contains("[00:01.00]<00:01.000>Hello <00:01.250>world!"));
+    let parsed = music_player_core::lyrics::parse_lrc(&updated);
+    assert_eq!(parsed.offset_ms, 325);
+    assert_eq!(parsed.lines[0].text, "Hello world!");
+    assert_eq!(parsed.lines[0].words.len(), 2);
+
+    let reset = music_player_core::lyrics::apply_lyrics_offset(&updated, 0);
+    assert!(!reset.contains("[offset:"));
+    assert!(reset.contains("[00:01.00]<00:01.000>Hello <00:01.250>world!"));
+}
+
+#[test]
 fn word_timing_detection_rejects_line_only_lyrics() {
     assert!(!music_player_core::lyrics::providers::has_word_timing(
         "[00:01.00]Hello world"
