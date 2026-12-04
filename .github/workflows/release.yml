@@ -6,12 +6,18 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag or version to build as a draft release (e.g. v2.2.0)
+        description: Tag or version to build (e.g. v2.2.0; required for a signed release)
         required: false
         default: ''
+      create_signed_tag:
+        description: Create a Sigstore-signed tag from main and publish the release
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release-win-x64:
@@ -28,6 +34,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $refTag = if ('${{ github.event.inputs.tag }}' -ne '') { '${{ github.event.inputs.tag }}' } else { '${{ github.ref_name }}' }
+          $creatingSignedRelease = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.create_signed_tag }}' -eq 'true'
+          if ($creatingSignedRelease) {
+            if ('${{ github.ref }}' -ne 'refs/heads/main') { throw 'Signed release tags must be created from main.' }
+            if ($refTag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Signed release tags must begin with v: $refTag" }
+            $existingTag = git ls-remote --refs origin "refs/tags/$refTag"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not check whether the release tag already exists.' }
+            if (-not [string]::IsNullOrWhiteSpace(($existingTag -join ''))) { throw "Release tag already exists: $refTag" }
+          }
           $version = $refTag.TrimStart('v')
           if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
             throw "Invalid release version '$version' from ref '$refTag'."
@@ -35,6 +49,29 @@ jobs:
           & ./packaging/windows/Test-ReleaseMetadata.ps1 -ExpectedVersion $version
           "tag=$refTag" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           "version=$version" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Install gitsign and create or verify the release tag
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag)
+        shell: pwsh
+        env:
+          GITSIGN_TOKEN_PROVIDER: github-actions
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ steps.meta.outputs.tag }}'
+          $gitsignPath = Join-Path $env:RUNNER_TEMP 'gitsign.exe'
+          $gitsignUrl = 'https://github.com/sigstore/gitsign/releases/download/v0.18.0/gitsign_0.18.0_windows_amd64.exe'
+          curl.exe -fSL --retry 3 -o $gitsignPath $gitsignUrl
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download pinned gitsign.' }
+          $gitsignHash = (Get-FileHash -LiteralPath $gitsignPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($gitsignHash -ne 'e94d5e98377397253470b51810e75e1ac2fe1ce6d980848b55efbc393ec91cff') { throw 'Pinned gitsign SHA-256 validation failed.' }
+
+          git config --local gpg.x509.program $gitsignPath
+          git config --local gpg.format x509
+          if ('${{ github.event_name }}' -eq 'push') {
+            $identity = 'https://github.com/kalabhaftu/music-player/.github/workflows/release.yml@refs/heads/main'
+            & $gitsignPath verify-tag $tag "--certificate-identity=$identity" '--certificate-oidc-issuer=https://token.actions.githubusercontent.com'
+            if ($LASTEXITCODE -ne 0) { throw "Release tag did not verify against the repository's signed-release workflow: $tag" }
+          }
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -66,23 +103,65 @@ jobs:
       - name: Build release executable
         run: cargo build --release --bin music-player-app
 
-      - name: Build Inno Setup installer and portable ZIP
+      - name: Import and validate release signing certificate
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag)
         shell: pwsh
         env:
           SIGNING_PFX: ${{ secrets.MUSICPLAYER_SIGNING_PFX_BASE64 }}
           SIGNING_PASSWORD: ${{ secrets.MUSICPLAYER_SIGNING_PFX_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_PFX) -or [string]::IsNullOrWhiteSpace($env:SIGNING_PASSWORD)) {
+            throw 'Publishing requires both Windows release-signing secrets.'
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'music-player-signing.pfx'
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:SIGNING_PFX))
+          $publicPath = Join-Path $PWD 'packaging/windows/MusicPlayer-Signing.cer'
+          $publicCertificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicPath)
+          $thumbprint = $publicCertificate.Thumbprint
+          $certificate = $null
+          try {
+            $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+              $pfxPath,
+              $env:SIGNING_PASSWORD,
+              [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
+            )
+            $now = [DateTime]::UtcNow
+            if (-not $certificate.HasPrivateKey) { throw 'Release PFX has no private key.' }
+            if ($certificate.Subject -ne 'CN=Kalabhaftu') { throw 'Release PFX subject does not match the project signing identity.' }
+            if ($certificate.Thumbprint -ne $thumbprint) { throw 'Release PFX does not match the checked-in public signing certificate.' }
+            if ($certificate.NotBefore.ToUniversalTime() -gt $now -or $certificate.NotAfter.ToUniversalTime() -le $now) { throw 'Release signing certificate is outside its validity period.' }
+          } finally {
+            if ($certificate) { $certificate.Dispose() }
+            $publicCertificate.Dispose()
+          }
+          Import-Certificate -FilePath $publicPath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+          Import-Certificate -FilePath $publicPath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+          $securePassword = ConvertTo-SecureString $env:SIGNING_PASSWORD -AsPlainText -Force
+          Import-PfxCertificate -FilePath $pfxPath -Password $securePassword -CertStoreLocation 'Cert:\CurrentUser\My' | Out-Null
+          $storeCertificate = Get-Item "Cert:\CurrentUser\My\$thumbprint" -ErrorAction SilentlyContinue
+          if (-not $storeCertificate -or -not $storeCertificate.HasPrivateKey) { throw 'Release signing certificate was not imported into the runner certificate store.' }
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $signtool = Get-ChildItem -Path (Join-Path $sdkRoot '*/x64/signtool.exe') -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'Windows SDK signtool.exe was not found on the release runner.' }
+
+      - name: Build Inno Setup installer and portable ZIP
+        shell: pwsh
+        env:
+          REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag) }}
+        run: |
+          $ErrorActionPreference = 'Stop'
           $version = '${{ steps.meta.outputs.version }}'
           $outDir = Join-Path $PWD 'artifacts/release-assets'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-          $skipSigning = [string]::IsNullOrWhiteSpace($env:SIGNING_PFX)
+          $skipSigning = $env:REQUIRE_SIGNING -ne 'true'
           if ($skipSigning) {
             & ./packaging/windows/Build-LocalInstaller.ps1 -Version $version -SkipSigning
           } else {
             & ./packaging/windows/Build-LocalInstaller.ps1 -Version $version
           }
+          if ($LASTEXITCODE -ne 0) { throw 'Signed installer build failed.' }
 
           $setupSrc = Join-Path $PWD 'artifacts/local-installer/MusicPlayer-Setup-x64.exe'
           if (!(Test-Path $setupSrc)) { throw "Installer not found at $setupSrc" }
@@ -104,8 +183,62 @@ jobs:
             Pop-Location
           }
 
+      - name: Sign and verify release manifest
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag)
+        shell: pwsh
+        env:
+          SIGNING_PASSWORD: ${{ secrets.MUSICPLAYER_SIGNING_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.meta.outputs.version }}'
+          $outDir = Join-Path $PWD 'artifacts/release-assets'
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'music-player-signing.pfx'
+          & ./packaging/windows/Sign-ReleaseManifest.ps1 -ArtifactDirectory $outDir -Version $version -PfxPath $pfxPath -Password $env:SIGNING_PASSWORD
+          $manifestPath = Join-Path $outDir "MusicPlayer-$version-SHA256SUMS.txt"
+          & ./packaging/windows/Verify-MusicPlayer-ReleaseManifest.ps1 -ManifestPath $manifestPath
+
+      - name: Create and verify signed release tag
+        if: github.event_name == 'workflow_dispatch' && inputs.create_signed_tag
+        shell: pwsh
+        env:
+          GITSIGN_TOKEN_PROVIDER: github-actions
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ('${{ github.ref }}' -ne 'refs/heads/main') { throw 'Signed release tags must be created from main.' }
+          $tag = '${{ steps.meta.outputs.tag }}'
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Release tag must begin with v: $tag" }
+          $existingTag = git ls-remote --refs origin "refs/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check whether the release tag already exists.' }
+          if (-not [string]::IsNullOrWhiteSpace(($existingTag -join ''))) { throw "Release tag already exists: $tag" }
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -s $tag -m "Release $tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Sigstore tag signing failed.' }
+          git push origin "refs/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not push the signed release tag.' }
+          $gitsignPath = Join-Path $env:RUNNER_TEMP 'gitsign.exe'
+          $identity = 'https://github.com/kalabhaftu/music-player/.github/workflows/release.yml@refs/heads/main'
+          & $gitsignPath verify-tag $tag "--certificate-identity=$identity" '--certificate-oidc-issuer=https://token.actions.githubusercontent.com'
+          if ($LASTEXITCODE -ne 0) { throw "Release tag did not verify against the repository's signed-release workflow: $tag" }
+
+      - name: Remove release signing material
+        if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag))
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'music-player-signing.pfx'
+          Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+          $publicPath = Join-Path $PWD 'packaging/windows/MusicPlayer-Signing.cer'
+          if (Test-Path -LiteralPath $publicPath) {
+            $publicCertificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicPath)
+            $thumbprint = $publicCertificate.Thumbprint
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath "Cert:\LocalMachine\Root\$thumbprint" -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath "Cert:\LocalMachine\TrustedPeople\$thumbprint" -Force -ErrorAction SilentlyContinue
+            $publicCertificate.Dispose()
+          }
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,11 +261,17 @@ jobs:
           $assets = @(
             (Join-Path $outDir 'MusicPlayer-Setup-x64.exe'),
             (Join-Path $outDir 'MusicPlayer-Portable-win-x64.zip'),
-            (Join-Path $outDir 'SHA256SUMS.txt')
+            (Join-Path $outDir 'SHA256SUMS.txt'),
+            (Join-Path $outDir "MusicPlayer-$version-SHA256SUMS.txt"),
+            (Join-Path $outDir "MusicPlayer-$version-SHA256SUMS.txt.p7s"),
+            (Join-Path $outDir 'MusicPlayer-Signing.cer'),
+            (Join-Path $outDir 'SIGNING.md'),
+            (Join-Path $outDir 'Verify-MusicPlayer-ReleaseManifest.ps1')
           )
+          foreach ($asset in $assets) { if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Release asset was not generated: $asset" } }
           $isPrerelease = $version -match '-'
           if ($isPrerelease) {
-            gh release create $tag @assets --title "Music Player $tag" --notes-file $notesFile --prerelease
+            gh release create $tag @assets --title "Music Player $tag" --notes-file $notesFile --prerelease --verify-tag
           } else {
-            gh release create $tag @assets --title "Music Player $tag" --notes-file $notesFile
+            gh release create $tag @assets --title "Music Player $tag" --notes-file $notesFile --verify-tag
           }

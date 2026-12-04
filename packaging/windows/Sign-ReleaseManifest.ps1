@@ -47,7 +47,9 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SIGNING.md') -Destination $arti
 
 $candidateAssetNames = @(
     "MusicPlayer-$Version-x64-portable.zip",
+    'MusicPlayer-Portable-win-x64.zip',
     'MusicPlayer-Setup-x64.exe',
+    'SHA256SUMS.txt',
     'ThirdPartyNotices.md',
     'MusicPlayer-Signing.cer',
     'SIGNING.md',
