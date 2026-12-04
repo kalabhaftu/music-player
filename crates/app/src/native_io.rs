@@ -1022,21 +1022,23 @@ pub fn save_window_placement(hwnd: isize, store: &music_player_core::LibraryStor
     }
     #[cfg(windows)]
     unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowPlacement, SW_SHOWMAXIMIZED, WINDOWPLACEMENT,
-        };
-        let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
-        wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
-        if GetWindowPlacement(hwnd as _, &mut wp) != 0 {
-            let maximized = wp.showCmd == SW_SHOWMAXIMIZED as u32;
-            let _ = store.set_setting("window-maximized", if maximized { "true" } else { "false" });
-            let norm = wp.rcNormalPosition;
-            let width = (norm.right - norm.left).clamp(720, 2160);
-            let height = (norm.bottom - norm.top).clamp(500, 1440);
-            let _ = store.set_setting("window-pos-x", &norm.left.to_string());
-            let _ = store.set_setting("window-pos-y", &norm.top.to_string());
-            let _ = store.set_setting("window-pos-w", &width.to_string());
-            let _ = store.set_setting("window-pos-h", &height.to_string());
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsZoomed};
+        let maximized = IsZoomed(hwnd as _) != 0;
+        let _ = store.set_setting(
+            "window-maximized",
+            if maximized { "true" } else { "false" },
+        );
+        let _ = store.set_setting("window-placement-version", "2");
+        if !maximized {
+            let mut rect: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd as _, &mut rect) != 0 {
+                // Size is stored in logical pixels by the Slint resize callback.
+                // Keep only screen position here; Win32 placement rectangles
+                // are workspace-relative and physical-size based.
+                let _ = store.set_setting("window-pos-x", &rect.left.to_string());
+                let _ = store.set_setting("window-pos-y", &rect.top.to_string());
+            }
         }
     }
 }
@@ -1099,9 +1101,10 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
     #[cfg(windows)]
     {
         unsafe {
-            use windows_sys::Win32::Foundation::RECT;
+            use windows_sys::Win32::Foundation::{HWND, RECT};
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                SetWindowPlacement, ShowWindow, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
+                GetWindowRect, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER,
+                SW_SHOWMAXIMIZED,
             };
 
             let x = store
@@ -1114,16 +1117,12 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
                 .ok()
                 .flatten()
                 .and_then(|s| s.parse::<i32>().ok());
-            let w = store
-                .get_setting("window-pos-w")
+            let placement_v2 = store
+                .get_setting("window-placement-version")
                 .ok()
                 .flatten()
-                .and_then(|s| s.parse::<i32>().ok());
-            let h = store
-                .get_setting("window-pos-h")
-                .ok()
-                .flatten()
-                .and_then(|s| s.parse::<i32>().ok());
+                .as_deref()
+                == Some("2");
             let is_maximized = store
                 .get_setting("window-maximized")
                 .ok()
@@ -1131,36 +1130,45 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
                 .as_deref()
                 == Some("true");
 
-            let mut restored = false;
-            if let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) {
-                if w >= 720 && h >= 500 {
-                    let requested = RECT {
-                        left: x,
-                        top: y,
-                        right: x.saturating_add(w.clamp(720, 2160)),
-                        bottom: y.saturating_add(h.clamp(500, 1440)),
-                    };
-                    if let Some(rect) =
-                        fit_window_rect_to_nearest_monitor(&requested, 720, 500, 2160, 1440)
-                    {
-                        let mut placement: WINDOWPLACEMENT = std::mem::zeroed();
-                        placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
-                        placement.showCmd = if is_maximized {
-                            SW_SHOWMAXIMIZED as u32
-                        } else {
-                            SW_SHOWNORMAL as u32
-                        };
-                        placement.rcNormalPosition = rect;
-                        restored = SetWindowPlacement(hwnd as _, &placement) != 0;
-                    }
+            let mut current: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd as HWND, &mut current) == 0 {
+                return false;
+            }
+            let width = current.right.saturating_sub(current.left).max(1);
+            let height = current.bottom.saturating_sub(current.top).max(1);
+            // Older builds saved workspace-relative offsets and mixed physical
+            // dimensions into Slint's logical size. Center once when migrating
+            // so a bad legacy position cannot strand the window off-screen.
+            let restore_saved_position = placement_v2 && x.is_some() && y.is_some();
+            let left = if restore_saved_position { x.unwrap() } else { current.left };
+            let top = if restore_saved_position { y.unwrap() } else { current.top };
+            let requested = RECT {
+                left,
+                top,
+                right: left.saturating_add(width),
+                bottom: top.saturating_add(height),
+            };
+            let mut target = fit_window_rect_to_nearest_monitor(&requested, 1, 1, 2160, 1440)
+                .unwrap_or(requested);
+            if !restore_saved_position {
+                if let Some(centered) = center_rect_on_nearest_monitor(&target) {
+                    target = centered;
                 }
             }
-
-            if is_maximized && !restored {
+            let moved = SetWindowPos(
+                hwnd as HWND,
+                std::ptr::null_mut(),
+                target.left,
+                target.top,
+                target.right.saturating_sub(target.left),
+                target.bottom.saturating_sub(target.top),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            ) != 0;
+            let _ = store.set_setting("window-placement-version", "2");
+            if is_maximized {
                 ShowWindow(hwnd as _, SW_SHOWMAXIMIZED);
-                restored = true;
             }
-            restored
+            moved
         }
     }
     #[cfg(not(windows))]
@@ -1170,23 +1178,48 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
     }
 }
 
+#[cfg(windows)]
+unsafe fn center_rect_on_nearest_monitor(
+    rect: &windows_sys::Win32::Foundation::RECT,
+) -> Option<windows_sys::Win32::Foundation::RECT> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    let monitor = MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST);
+    if monitor.is_null() {
+        return None;
+    }
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if GetMonitorInfoW(monitor, &mut info) == 0 {
+        return None;
+    }
+    let area = info.rcWork;
+    let width = rect.right.saturating_sub(rect.left).max(1);
+    let height = rect.bottom.saturating_sub(rect.top).max(1);
+    let left = area.left + area.right.saturating_sub(area.left).saturating_sub(width).max(0) / 2;
+    let top = area.top + area.bottom.saturating_sub(area.top).saturating_sub(height).max(0) / 2;
+    Some(windows_sys::Win32::Foundation::RECT {
+        left,
+        top,
+        right: left.saturating_add(width),
+        bottom: top.saturating_add(height),
+    })
+}
+
 pub fn save_mini_window_placement(hwnd: isize, store: &music_player_core::LibraryStore) {
     if hwnd == 0 {
         return;
     }
     #[cfg(windows)]
     unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};
-        let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
-        wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
-        if GetWindowPlacement(hwnd as _, &mut wp) != 0 {
-            let norm = wp.rcNormalPosition;
-            let width = (norm.right - norm.left).max(320);
-            let height = (norm.bottom - norm.top).max(360);
-            let _ = store.set_setting("mini-window-pos-x", &norm.left.to_string());
-            let _ = store.set_setting("mini-window-pos-y", &norm.top.to_string());
-            let _ = store.set_setting("mini-window-width", &width.to_string());
-            let _ = store.set_setting("mini-window-height", &height.to_string());
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        let mut rect: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd as _, &mut rect) != 0 {
+            let _ = store.set_setting("mini-window-pos-x", &rect.left.to_string());
+            let _ = store.set_setting("mini-window-pos-y", &rect.top.to_string());
+            let _ = store.set_setting("mini-window-placement-version", "2");
         }
     }
 }
@@ -1197,9 +1230,9 @@ pub fn restore_mini_window_placement(hwnd: isize, store: &music_player_core::Lib
     }
     #[cfg(windows)]
     unsafe {
-        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Foundation::{HWND, RECT};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+            GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
         };
 
         let get = |key| {
@@ -1209,28 +1242,46 @@ pub fn restore_mini_window_placement(hwnd: isize, store: &music_player_core::Lib
                 .flatten()
                 .and_then(|value| value.parse::<i32>().ok())
         };
-        if let (Some(x), Some(y)) = (get("mini-window-pos-x"), get("mini-window-pos-y")) {
-            let width = get("mini-window-width").unwrap_or(320).clamp(320, 2000);
-            let height = get("mini-window-height").unwrap_or(392).clamp(360, 1400);
-            let requested = RECT {
-                left: x,
-                top: y,
-                right: x.saturating_add(width),
-                bottom: y.saturating_add(height),
-            };
-            if let Some(rect) = fit_window_rect_to_nearest_monitor(&requested, 320, 360, 2000, 1400)
-            {
-                SetWindowPos(
-                    hwnd as _,
-                    std::ptr::null_mut(),
-                    rect.left,
-                    rect.top,
-                    rect.right.saturating_sub(rect.left),
-                    rect.bottom.saturating_sub(rect.top),
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
+        let mut current: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd as HWND, &mut current) == 0 {
+            return;
+        }
+        let width = current.right.saturating_sub(current.left).max(1);
+        let height = current.bottom.saturating_sub(current.top).max(1);
+        let placement_v2 = store
+            .get_setting("mini-window-placement-version")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("2");
+        let saved_x = get("mini-window-pos-x");
+        let saved_y = get("mini-window-pos-y");
+        let restore_saved_position = placement_v2 && saved_x.is_some() && saved_y.is_some();
+        let left = if restore_saved_position { saved_x.unwrap() } else { current.left };
+        let top = if restore_saved_position { saved_y.unwrap() } else { current.top };
+        let requested = RECT {
+            left,
+            top,
+            right: left.saturating_add(width),
+            bottom: top.saturating_add(height),
+        };
+        let mut target = fit_window_rect_to_nearest_monitor(&requested, 1, 1, 1600, 1200)
+            .unwrap_or(requested);
+        if !restore_saved_position {
+            if let Some(centered) = center_rect_on_nearest_monitor(&target) {
+                target = centered;
             }
         }
+        let _ = SetWindowPos(
+            hwnd as HWND,
+            std::ptr::null_mut(),
+            target.left,
+            target.top,
+            target.right.saturating_sub(target.left),
+            target.bottom.saturating_sub(target.top),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        let _ = store.set_setting("mini-window-placement-version", "2");
     }
 }
 

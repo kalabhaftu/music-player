@@ -59,11 +59,12 @@ fn serialize_document(document: &LyricsDocument) -> Option<String> {
 
 /// A portable text format for editing a provider's structured result.
 pub fn editable_lyrics(raw: &str) -> String {
-    if let Some(value) = raw.strip_prefix(DOCUMENT_MARKER) {
-        let formatted = serde_json::from_str(value)
-            .map(|document| format_lrc(&document))
-            .unwrap_or_default();
-        return without_offset_metadata(&formatted);
+    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+    if raw.starts_with(DOCUMENT_MARKER) || trimmed.starts_with('<') {
+        let document = parse_lyrics(raw);
+        if !document.lines.is_empty() {
+            return without_offset_metadata(&format_lrc(&document));
+        }
     }
     without_offset_metadata(raw)
 }
@@ -71,6 +72,14 @@ pub fn editable_lyrics(raw: &str) -> String {
 /// Replaces any existing LRC offset tag while preserving the lyric lines and
 /// their timestamps exactly as entered in the editor.
 pub fn apply_lyrics_offset(raw: &str, offset_ms: i64) -> String {
+    let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+    if raw.starts_with(DOCUMENT_MARKER) || trimmed.starts_with('<') {
+        let mut document = parse_lyrics(raw);
+        if !document.lines.is_empty() {
+            document.offset_ms = offset_ms;
+            return format_lrc(&document);
+        }
+    }
     let body = without_offset_metadata(raw);
     if offset_ms == 0 {
         body

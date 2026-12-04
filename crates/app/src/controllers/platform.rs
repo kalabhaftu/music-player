@@ -118,7 +118,7 @@ impl App {
                     .int_or("mini-window-width", 320)
                     .clamp(320, 2000) as u32,
                 self.settings
-                    .int_or("mini-window-height", 392)
+                    .int_or("mini-window-height", 360)
                     .clamp(360, 1400) as u32,
             )
         } else {
@@ -127,15 +127,13 @@ impl App {
                 self.settings.int_or("window-height", 800).clamp(500, 1440) as u32,
             )
         };
+        self.ui
+            .window()
+            .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
         if mini {
-            self.ui
-                .window()
-                .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
             native_io::restore_mini_window_placement(hwnd, &self.store);
-        } else if !native_io::restore_window_placement(hwnd, &self.store) {
-            self.ui
-                .window()
-                .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
+        } else {
+            let _ = native_io::restore_window_placement(hwnd, &self.store);
         }
         self.ui.window().with_winit_window(|window| {
             window.set_window_level(if mini {
@@ -693,7 +691,7 @@ impl App {
             last.get()
                 .is_none_or(|previous| previous.elapsed() >= Duration::from_secs(30))
         });
-        if upcoming_count <= 3
+        if upcoming_count <= 5
             && refill_attempt_due
             && self.engine.is_playing()
             && self.coordinator.queue().repeat_mode != RepeatMode::Track

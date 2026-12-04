@@ -582,7 +582,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
                     .int_or("mini-window-width", 320)
                     .clamp(320, 2000) as f32,
                 app.settings
-                    .int_or("mini-window-height", 392)
+                    .int_or("mini-window-height", 360)
                     .clamp(360, 1400) as f32,
             )
         };
@@ -595,32 +595,20 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         // Restore a useful desktop size, leaving room for the library and the
         // now-playing pane. Keep larger saved sizes available for ultrawide screens.
         let store = &app.borrow().store;
+        // These settings are Slint logical pixels. Legacy window-pos-w/h
+        // values were physical Win32 pixels and enlarged the window at high DPI.
         let w = store
-            .get_setting("window-pos-w")
+            .get_setting("window-width")
             .ok()
             .flatten()
             .and_then(|s| s.parse::<u32>().ok())
-            .or_else(|| {
-                store
-                    .get_setting("window-width")
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.parse::<u32>().ok())
-            })
             .unwrap_or(1280)
             .clamp(720, 2160);
         let h = store
-            .get_setting("window-pos-h")
+            .get_setting("window-height")
             .ok()
             .flatten()
             .and_then(|s| s.parse::<u32>().ok())
-            .or_else(|| {
-                store
-                    .get_setting("window-height")
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.parse::<u32>().ok())
-            })
             .unwrap_or(800)
             .clamp(500, 1440);
         ui.window()
