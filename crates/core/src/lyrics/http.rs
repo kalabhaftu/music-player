@@ -135,7 +135,7 @@ pub fn get_with_headers(
     }
 
     for attempt in 0..=max_retries {
-        match get_once(url, user_agent, timeout, accept, bearer) {
+        match get_once(url, user_agent, timeout, accept, bearer, attempt > 0) {
             Ok(response) if retryable_status(response.status) && attempt < max_retries => {
                 let delay = retry_delay(attempt);
                 crate::log::LocalAppLog::shared().warning(
@@ -245,13 +245,19 @@ fn get_once(
     timeout: Duration,
     accept: &str,
     bearer: Option<&str>,
+    bypass_auto_proxy: bool,
 ) -> Result<HttpResponse, String> {
     let (host, path) = split_https_url(url)?;
     let agent = wide(user_agent);
+    let primary_access = if bypass_auto_proxy {
+        wh::WINHTTP_ACCESS_TYPE_NO_PROXY
+    } else {
+        wh::WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+    };
     let mut raw_session = unsafe {
         wh::WinHttpOpen(
             agent.as_ptr(),
-            wh::WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            primary_access,
             std::ptr::null(),
             std::ptr::null(),
             0,

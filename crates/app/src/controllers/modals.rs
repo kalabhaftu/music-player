@@ -535,6 +535,7 @@ impl App {
             "tags" => "Edit tags",
             "details" => "Track details",
             "find-lyrics" => "Find lyrics",
+            "share-lyrics" => "Share lyrics card",
             "edit-lyrics" => "Edit lyrics",
             "folders" => "Library folders",
             "exclusions" => "Scan exclusions",
@@ -1377,6 +1378,7 @@ impl App {
         let offset: i64 = state
             .get_edit_lyrics_offset()
             .to_string()
+            .trim()
             .parse()
             .unwrap_or(0);
         let text = music_player_core::lyrics::apply_lyrics_offset(&text, offset);
@@ -1402,6 +1404,32 @@ impl App {
         }
         self.close_modal();
         self.show_notice("Lyrics saved.", NoticeSeverity::Success);
+    }
+
+    pub(crate) fn open_share_lyrics_modal(&mut self) {
+        if self.current.is_none() {
+            self.show_notice(
+                "Play a song before sharing lyrics.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
+        let quote_lines: Vec<String> = self
+            .lyrics_display_lines
+            .iter()
+            .filter(|line| line.selected)
+            .map(|line| line.text.to_string())
+            .collect();
+        if quote_lines.is_empty() {
+            self.show_notice(
+                "Select lyric lines to create a share card.",
+                NoticeSeverity::Warning,
+            );
+            return;
+        }
+        let state = self.ui.global::<State>();
+        state.set_share_lyrics_preview(ss(quote_lines.join("\n")));
+        self.open_modal("share-lyrics");
     }
 
     pub(crate) fn export_lyrics_share_card(&mut self) {
@@ -1451,13 +1479,23 @@ impl App {
             destination.set_extension("png");
         }
         let destination_label = destination.display().to_string();
-        let accent = self.ui.global::<State>().get_accent().to_argb_u8();
+        let state = self.ui.global::<State>();
+        let accent = state.get_accent().to_argb_u8();
+        let theme = crate::lyrics_share::ShareCardTheme::from_label(
+            &state.get_share_lyrics_theme().to_string(),
+        );
+        let size = crate::lyrics_share::ShareCardSize::from_label(
+            &state.get_share_lyrics_size().to_string(),
+        );
+        self.close_modal();
         self.show_notice("Rendering lyric share card…", NoticeSeverity::Informational);
         std::thread::spawn(move || {
             let result = crate::lyrics_share::render_png(
                 &track,
                 &quote_lines,
                 [accent.red, accent.green, accent.blue],
+                theme,
+                size,
             )
             .and_then(|png| std::fs::write(&destination, png).map_err(|error| error.to_string()));
             let _ = slint::invoke_from_event_loop(move || {

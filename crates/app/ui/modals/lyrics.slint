@@ -1,5 +1,5 @@
 import { State, Actions } from "../state.slint";
-import { Palette, ActionBtn, CustomSelect } from "../widgets.slint";
+import { Palette, ActionBtn, CustomSelect, Chip } from "../widgets.slint";
 import { ScrollView } from "std-widgets.slint";
 import { ModalField, ModalInput, ModalTextArea, ModalFooterBar } from "common.slint";
 
@@ -319,6 +319,168 @@ export component EditLyricsModal inherits Rectangle {
                 label: "Save lyrics";
                 primary: true;
                 clicked => { Actions.save-lyrics-modal(); }
+            }
+        }
+    }
+}
+
+
+export component ShareLyricsModal inherits Rectangle {
+    property <bool> is-minimal: State.share-lyrics-theme == "Minimal";
+    property <bool> is-vibrant: State.share-lyrics-theme == "Vibrant";
+    property <bool> is-midnight: State.share-lyrics-theme == "Midnight";
+    property <color> card-bg: root.is-minimal
+        ? #f4f2ec
+        : (root.is-vibrant
+            ? State.accent
+            : (root.is-midnight ? #111312 : Palette.panel-2));
+    property <color> card-ink: root.is-minimal ? #141614 : (root.is-vibrant ? State.accent-ink : #ffffff);
+    property <color> card-sub: root.is-minimal ? #474d47 : (root.is-vibrant ? State.accent-ink.with-alpha(0.78) : #ffffffb8);
+    property <length> preview-w: State.share-lyrics-size == "Story (9:16)" ? 176px : (State.share-lyrics-size == "Square (1:1)" ? 248px : 224px);
+    property <length> preview-h: State.share-lyrics-size == "Story (9:16)" ? 312px : (State.share-lyrics-size == "Square (1:1)" ? 248px : 280px);
+
+    VerticalLayout {
+        spacing: 0px;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            padding: 16px;
+            spacing: 14px;
+
+            // Live styled preview
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: root.preview-w;
+                    height: root.preview-h;
+                    border-radius: 16px;
+                    background: root.card-bg;
+                    border-width: 1px;
+                    border-color: root.is-minimal ? #00000018 : #ffffff24;
+                    clip: true;
+                    animate width { duration: Palette.motion-fast; easing: ease-out; }
+                    animate height { duration: Palette.motion-fast; easing: ease-out; }
+                    animate background { duration: Palette.motion-fast; }
+
+                    if State.share-lyrics-theme == "Artwork" && State.current-has-cover : Image {
+                        source: State.current-cover;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: ImageFit.cover;
+                        opacity: 0.34;
+                    }
+                    if State.share-lyrics-theme == "Artwork" : Rectangle {
+                        width: 100%;
+                        height: 100%;
+                        background: @linear-gradient(160deg, #0d100ea6 0%, #0d100ed9 100%);
+                    }
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                border-radius: 6px;
+                                clip: true;
+                                background: Palette.panel-2;
+                                if State.current-has-cover : Image {
+                                    source: State.current-cover;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: ImageFit.cover;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                alignment: center;
+                                spacing: 1px;
+                                Text {
+                                    text: State.current-title;
+                                    color: root.card-ink;
+                                    font-size: 11px;
+                                    font-weight: 750;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: State.current-artist;
+                                    color: root.card-sub;
+                                    font-size: 9px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        Text {
+                            vertical-stretch: 1;
+                            text: State.share-lyrics-preview;
+                            color: root.card-ink;
+                            font-size: 13px;
+                            font-weight: 800;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: "Music Player";
+                            color: root.card-sub;
+                            font-size: 9px;
+                            font-weight: 700;
+                        }
+                    }
+                }
+            }
+
+            // Theme picker
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Card style";
+                    color: Palette.text;
+                    font-size: 11px;
+                    font-weight: 650;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Chip { label: "Artwork"; active: State.share-lyrics-theme == "Artwork"; clicked => { State.share-lyrics-theme = "Artwork"; } }
+                    Chip { label: "Vibrant"; active: State.share-lyrics-theme == "Vibrant"; clicked => { State.share-lyrics-theme = "Vibrant"; } }
+                    Chip { label: "Midnight"; active: State.share-lyrics-theme == "Midnight"; clicked => { State.share-lyrics-theme = "Midnight"; } }
+                    Chip { label: "Minimal"; active: State.share-lyrics-theme == "Minimal"; clicked => { State.share-lyrics-theme = "Minimal"; } }
+                }
+            }
+
+            // Aspect ratio / size picker
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Aspect ratio";
+                    color: Palette.text;
+                    font-size: 11px;
+                    font-weight: 650;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Chip { label: "Portrait (4:5)"; active: State.share-lyrics-size == "Portrait (4:5)"; clicked => { State.share-lyrics-size = "Portrait (4:5)"; } }
+                    Chip { label: "Square (1:1)"; active: State.share-lyrics-size == "Square (1:1)"; clicked => { State.share-lyrics-size = "Square (1:1)"; } }
+                    Chip { label: "Story (9:16)"; active: State.share-lyrics-size == "Story (9:16)"; clicked => { State.share-lyrics-size = "Story (9:16)"; } }
+                }
+            }
+        }
+
+        ModalFooterBar {
+            ActionBtn { label: "Cancel"; clicked => { Actions.close-modal(); } }
+            ActionBtn {
+                label: "Save PNG…";
+                primary: true;
+                clicked => { Actions.export-lyrics-share-card(); }
             }
         }
     }

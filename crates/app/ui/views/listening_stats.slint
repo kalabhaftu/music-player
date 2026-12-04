@@ -74,16 +74,19 @@ component ListeningTrackRow inherits Rectangle {
             font-size: 10px;
             vertical-alignment: center;
         }
-        Rectangle {
-            width: 24px;
-            height: 24px;
-            Image {
-                source: @image-url("../../assets/icons/play.svg");
-                width: 14px;
-                height: 14px;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                colorize: hit.has-hover ? State.accent : Palette.muted-2;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                Image {
+                    source: @image-url("../../assets/icons/play.svg");
+                    width: 14px;
+                    height: 14px;
+                    x: (parent.width - self.width) / 2 + 1px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: hit.has-hover ? State.accent : Palette.muted-2;
+                }
             }
         }
     }
@@ -152,6 +155,8 @@ component ListeningRankPanel inherits Rectangle {
                 border-radius: 2px;
                 background: Palette.raised;
                 Rectangle {
+                    x: 0px;
+                    y: 0px;
                     width: parent.width * entry.share;
                     height: 100%;
                     border-radius: 2px;

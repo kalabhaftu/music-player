@@ -263,6 +263,11 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         ui.global::<Actions>()
             .on_export_lyrics_share_card(move || a.borrow_mut().export_lyrics_share_card());
     }
+    {
+        let a = app.clone();
+        ui.global::<Actions>()
+            .on_open_share_lyrics_modal(move || a.borrow_mut().open_share_lyrics_modal());
+    }
 
     // Playlists.
     {

@@ -776,19 +776,6 @@ fn glyph_contains(glyph: IconGlyph, x: f64, y: f64) -> bool {
         let c = side(x, y, cx, cy, ax, ay);
         (a >= 0.0 && b >= 0.0 && c >= 0.0) || (a <= 0.0 && b <= 0.0 && c <= 0.0)
     }
-    fn polygon(x: f64, y: f64, points: &[(f64, f64)]) -> bool {
-        let mut inside = false;
-        let mut previous = points.len() - 1;
-        for index in 0..points.len() {
-            let (xi, yi) = points[index];
-            let (xj, yj) = points[previous];
-            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-                inside = !inside;
-            }
-            previous = index;
-        }
-        inside
-    }
     fn stroke_segment(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64, width: f64) -> bool {
         let dx = bx - ax;
         let dy = by - ay;
@@ -816,42 +803,56 @@ fn glyph_contains(glyph: IconGlyph, x: f64, y: f64) -> bool {
                 || triangle(x, y, 7.0, 7.0, 7.0, 25.0, 19.0, 16.0)
         }
         IconGlyph::Favorite | IconGlyph::FavoriteFilled => {
-            let heart = [
-                (16.0, 29.0),
-                (4.0, 18.0),
-                (2.5, 14.0),
-                (2.5, 10.0),
-                (4.0, 6.5),
-                (7.0, 4.5),
-                (10.5, 4.5),
-                (13.5, 6.0),
-                (16.0, 9.0),
-                (18.5, 6.0),
-                (21.5, 4.5),
-                (25.0, 4.5),
-                (28.0, 6.5),
-                (29.5, 10.0),
-                (29.5, 14.0),
-                (28.0, 18.0),
-            ];
-            let outer = polygon(x, y, &heart);
-            if glyph == IconGlyph::FavoriteFilled || !outer {
-                outer
+            // Exact Inigo Quilez 2D heart SDF for smooth lobes, crisp tip, and uniform outline.
+            let px = ((x - 16.0) / 22.0).abs();
+            let py = (27.5 - y) / 22.0;
+            let dist = if py + px > 1.0 {
+                let dx = px - 0.25;
+                let dy = py - 0.75;
+                (dx * dx + dy * dy).sqrt() - (2.0_f64).sqrt() / 4.0
             } else {
-                let inner =
-                    heart.map(|(px, py)| (16.0 + (px - 16.0) * 0.78, 16.0 + (py - 16.0) * 0.78));
-                !polygon(x, y, &inner)
+                let dx1 = px;
+                let dy1 = py - 1.0;
+                let d1 = dx1 * dx1 + dy1 * dy1;
+                let m = 0.5 * (px + py).max(0.0);
+                let dx2 = px - m;
+                let dy2 = py - m;
+                let d2 = dx2 * dx2 + dy2 * dy2;
+                let sign = if px - py < 0.0 { -1.0 } else { 1.0 };
+                d1.min(d2).sqrt() * sign
+            };
+            let px_dist = dist * 22.0;
+            if glyph == IconGlyph::FavoriteFilled {
+                px_dist <= 0.0
+            } else {
+                px_dist <= 0.0 && px_dist >= -2.5
             }
         }
         IconGlyph::Repeat => {
-            stroke_segment(x, y, 5.0, 14.0, 5.0, 12.0, 3.0)
-                || stroke_segment(x, y, 5.0, 12.0, 9.0, 8.0, 3.0)
-                || stroke_segment(x, y, 9.0, 8.0, 23.0, 8.0, 3.0)
-                || triangle(x, y, 22.0, 3.0, 29.0, 8.0, 22.0, 13.0)
-                || stroke_segment(x, y, 27.0, 18.0, 27.0, 20.0, 3.0)
-                || stroke_segment(x, y, 27.0, 20.0, 23.0, 24.0, 3.0)
-                || stroke_segment(x, y, 23.0, 24.0, 9.0, 24.0, 3.0)
-                || triangle(x, y, 10.0, 19.0, 3.0, 24.0, 10.0, 29.0)
+            // Smooth rounded-corner repeat loop with crisp chevrons matching repeat.svg.
+            let stroke = 2.6;
+            let half = stroke / 2.0;
+            let arc = |cx: f64, cy: f64, r: f64, qx: f64, qy: f64| -> bool {
+                let dx = x - cx;
+                let dy = y - cy;
+                if dx * qx < 0.0 || dy * qy < 0.0 {
+                    return false;
+                }
+                let d = (dx * dx + dy * dy).sqrt();
+                (d - r).abs() <= half
+            };
+            // Top loop: left stem -> rounded top-left corner -> top bar -> right chevron
+            stroke_segment(x, y, 5.5, 14.5, 5.5, 13.0, stroke)
+                || arc(10.0, 13.0, 4.5, -1.0, -1.0)
+                || stroke_segment(x, y, 10.0, 8.5, 25.0, 8.5, stroke)
+                || stroke_segment(x, y, 21.5, 4.5, 25.5, 8.5, stroke)
+                || stroke_segment(x, y, 21.5, 12.5, 25.5, 8.5, stroke)
+                // Bottom loop: right stem -> rounded bottom-right corner -> bottom bar -> left chevron
+                || stroke_segment(x, y, 26.5, 17.5, 26.5, 19.0, stroke)
+                || arc(22.0, 19.0, 4.5, 1.0, 1.0)
+                || stroke_segment(x, y, 22.0, 23.5, 7.0, 23.5, stroke)
+                || stroke_segment(x, y, 10.5, 19.5, 6.5, 23.5, stroke)
+                || stroke_segment(x, y, 10.5, 27.5, 6.5, 23.5, stroke)
         }
     }
 }

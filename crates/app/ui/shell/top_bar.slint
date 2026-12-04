@@ -388,6 +388,7 @@ export component ToolsMenuOverlay inherits Rectangle {
         menu-col := VerticalLayout {
             padding: 6px;
             spacing: 2px;
+            ToolMenuRow { label: "Listening stats"; icon: @image-url("../../assets/icons/trending.svg"); clicked => { Actions.set-view("Listening Stats", "", "", ""); State.tools-menu-open = false; } }
             ToolMenuRow { label: "Settings"; icon: @image-url("../../assets/icons/settings.svg"); clicked => { Actions.open-settings(); State.tools-menu-open = false; } }
             ToolMenuRow { label: "Scan library"; icon: @image-url("../../assets/icons/refresh.svg"); clicked => { Actions.scan-library(); State.tools-menu-open = false; } }
             ToolMenuRow { label: "Shortcuts & help"; icon: @image-url("../../assets/icons/spark.svg"); clicked => { Actions.open-modal("help"); State.tools-menu-open = false; } }

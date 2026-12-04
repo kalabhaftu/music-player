@@ -159,7 +159,7 @@ export component PlayerBar inherits Rectangle {
 
         HorizontalLayout {
             width: 100%;
-            height: 18px;
+            height: State.seekbar-style == "Wave" ? 22px : 18px;
             spacing: State.window-width <= 650 ? 6px : 10px;
 
             Text {

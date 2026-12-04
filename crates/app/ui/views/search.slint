@@ -170,6 +170,21 @@ export component SearchView inherits Rectangle {
                 content-width: max(self.width, recent-row.preferred-width);
                 content-height: 32px;
 
+                // Full-strip wheel handler so scrolling over gaps or chips scrolls horizontally
+                TouchArea {
+                    width: parent.content-width;
+                    height: 100%;
+                    scroll-event(event) => {
+                        let delta = event.delta-x != 0px ? event.delta-x : event.delta-y;
+                        let maximum = max(0px, recent-flick.content-width - recent-flick.width);
+                        if (delta != 0px && maximum > 0px) {
+                            recent-flick.content-x = max(-maximum, min(0px, recent-flick.content-x + delta));
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+
                 recent-row := HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
@@ -195,7 +210,7 @@ export component SearchView inherits Rectangle {
                                     let delta = event.delta-x != 0px ? event.delta-x : event.delta-y;
                                     let maximum = max(0px, recent-flick.content-width - recent-flick.width);
                                     if (delta != 0px && maximum > 0px) {
-                                        recent-flick.content-x = max(-maximum, min(0px, recent-flick.content-x - delta));
+                                        recent-flick.content-x = max(-maximum, min(0px, recent-flick.content-x + delta));
                                         return accept;
                                     }
                                     reject
@@ -239,7 +254,7 @@ export component SearchView inherits Rectangle {
                                             let delta = event.delta-x != 0px ? event.delta-x : event.delta-y;
                                             let maximum = max(0px, recent-flick.content-width - recent-flick.width);
                                             if (delta != 0px && maximum > 0px) {
-                                                recent-flick.content-x = max(-maximum, min(0px, recent-flick.content-x - delta));
+                                                recent-flick.content-x = max(-maximum, min(0px, recent-flick.content-x + delta));
                                                 return accept;
                                             }
                                             reject

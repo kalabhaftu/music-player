@@ -1366,18 +1366,11 @@ impl App {
                 source: ss("Serial-ATA/lofty-rs"),
             },
             AboutComponentItem {
-                name: ss("rusqlite + SQLite"),
-                description: ss("Local SQLite WAL library database"),
-                version: ss("0.38.0 (bundled SQLite)"),
-                license: ss("MIT / Public domain"),
-                source: ss("rusqlite"),
-            },
-            AboutComponentItem {
-                name: ss("image"),
-                description: ss("Artwork decoding and PNG/JPEG processing"),
-                version: ss("0.25.10"),
-                license: ss("MIT OR Apache-2.0"),
-                source: ss("image-rs"),
+                name: ss("SQLite"),
+                description: ss("Local library database engine"),
+                version: ss("Bundled"),
+                license: ss("Public domain"),
+                source: ss("sqlite.org"),
             },
         ];
         let state = self.ui.global::<State>();

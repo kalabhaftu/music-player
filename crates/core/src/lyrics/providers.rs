@@ -339,7 +339,7 @@ fn prefer_match_fallback(
         return Ok(primary);
     }
 
-    match search_lokal_fallback(client, track, excluded) {
+    match search_lokal_fallback(client, track, excluded, prefer_word_timing) {
         Ok(Some(fallback))
             if primary
                 .as_ref()
@@ -360,15 +360,18 @@ fn is_better_match(
 ) -> bool {
     let candidate_explicit = !is_censored_lyrics(&candidate.raw);
     let current_explicit = !is_censored_lyrics(&current.raw);
-    if candidate_explicit != current_explicit {
-        return candidate_explicit;
-    }
     if prefer_word_timing {
+        // In Word-by-Word mode, never throw away word-timed lyrics just to fall
+        // back to line-only/plain lyrics; prefer explicit word-timed first, then
+        // censored word-timed, then explicit synced/plain.
         let candidate_word_timed = has_word_timing(&candidate.raw);
         let current_word_timed = has_word_timing(&current.raw);
         if candidate_word_timed != current_word_timed {
             return candidate_word_timed;
         }
+    }
+    if candidate_explicit != current_explicit {
+        return candidate_explicit;
     }
     if candidate.timed != current.timed {
         return candidate.timed;
@@ -676,6 +679,7 @@ fn search_lokal_fallback(
     client: &mut LrclibSearchClient,
     track: &Track,
     excluded: &[&str],
+    prefer_word_timing: bool,
 ) -> Result<Option<LyricsMatch>, String> {
     let (title, artist) = normalize_query(&track.title, &track.artist);
     if title.is_empty() || artist.is_empty() {
@@ -746,19 +750,27 @@ fn search_lokal_fallback(
         .into_iter()
         .enumerate()
         .map(|(index, result)| {
-            let rating = if has_word_timing(&result.raw) {
+            let explicit = !is_censored_lyrics(&result.raw);
+            let word_timed = has_word_timing(&result.raw);
+            let rating = if word_timed {
                 2
             } else if result.timed {
                 1
             } else {
                 0
             };
+            // When Word-by-Word mode is active, keep word-timed results ahead of
+            // line-only/plain results while still preferring explicit over censored
+            // within word-timed providers (and within line/plain providers).
+            let primary_tier = if prefer_word_timing && word_timed {
+                if explicit { 4 } else { 3 }
+            } else if explicit {
+                2
+            } else {
+                1
+            };
             (
-                (
-                    !is_censored_lyrics(&result.raw),
-                    rating,
-                    std::cmp::Reverse(index),
-                ),
+                (primary_tier, rating, std::cmp::Reverse(index)),
                 result,
             )
         })
@@ -861,7 +873,7 @@ pub fn search_with_timing_preference(
                 prefer_word_timing,
             );
         }
-        return search_lokal_fallback(client, track, &[profile]);
+        return search_lokal_fallback(client, track, &[profile], prefer_word_timing);
     }
-    search_lokal_fallback(client, track, &[])
+    search_lokal_fallback(client, track, &[], prefer_word_timing)
 }

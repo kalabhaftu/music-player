@@ -307,21 +307,29 @@ export component SyncedLyricsList inherits Rectangle {
     property <length> active-line-h: 0px;
     property <int> scroll-seq: State.lyrics-scroll-nonce * 100000 + State.lyrics-active-line;
 
+    property <float> untimed-progress: State.progress;
     property <length> scroll-target: 0px;
     animate scroll-target {
-        // Timed lyrics use the navigation motion preference. Plain lyrics use
-        // a steady functional scroll so Off mode does not turn them into jumps.
-        duration: State.lyrics-timed ? Palette.motion-slow : 200ms;
+        duration: State.lyrics-timed ? Palette.motion-slow : 420ms;
         easing: State.lyrics-timed ? ease-out : linear;
     }
-    untimed-scroll-timer := Timer {
-        interval: 200ms;
-        running: State.has-lyrics && !State.lyrics-timed && !State.lyrics-scroll-paused && root.height > 0px;
-        triggered => {
-            let max-neg = min(0px, flickable.height - col.preferred-height);
-            if (flickable.content-y > max-neg) {
-                root.scroll-target = max(max-neg, root.scroll-target - 1.2px);
-            }
+    function sync-untimed-scroll() {
+        if (!State.has-lyrics || State.lyrics-timed || State.lyrics-scroll-paused || root.height <= 0px) {
+            return;
+        }
+        let max-neg = min(0px, flickable.height - col.preferred-height);
+        if (max-neg >= 0px) {
+            root.scroll-target = 0px;
+            return;
+        }
+        // Lead-in (6%) for song intro and lead-out (8%) for outro, smoothly
+        // proportional to playback progress with frame-synced interpolation.
+        let p = clamp((State.progress - 0.06) / 0.86, 0.0, 1.0);
+        root.scroll-target = max-neg * p;
+    }
+    changed untimed-progress => {
+        if (!State.lyrics-timed && (State.is-playing || State.progress == 0.0)) {
+            root.sync-untimed-scroll();
         }
     }
     changed scroll-target => {
@@ -350,8 +358,14 @@ export component SyncedLyricsList inherits Rectangle {
     }
 
     changed active-line-y => { root.scroll-to-active(); }
-    changed scroll-seq => { root.scroll-to-active(); }
-    changed height => { root.scroll-to-active(); }
+    changed scroll-seq => {
+        if (State.lyrics-timed) { root.scroll-to-active(); }
+        else { root.sync-untimed-scroll(); }
+    }
+    changed height => {
+        if (State.lyrics-timed) { root.scroll-to-active(); }
+        else { root.sync-untimed-scroll(); }
+    }
 
     clip: true;
 
@@ -560,9 +574,6 @@ export component SyncedLyricsList inherits Rectangle {
             mouse-cursor: pointer;
             clicked => {
                 State.lyrics-scroll-paused = false;
-                if (!State.lyrics-timed) {
-                    root.scroll-target = flickable.content-y;
-                }
                 Actions.lyrics-scroll-changed(false);
                 root.scroll-to-active();
             }
@@ -596,22 +607,21 @@ export component PlayerSlider inherits Rectangle {
     property <bool> is-dragging: false;
     property <float> drag-value: 0.0;
     property <float> current-val: is-dragging ? drag-value : value;
-    property <int> wave-phase: 0;
-
-    wave-animation := Timer {
-        interval: 16ms;
-        running: root.wave-style && State.is-playing;
-        triggered => {
-            root.wave-phase = root.wave-phase >= 127 ? 0 : root.wave-phase + 1;
-        }
-    }
 
     callback changed(float);
     callback preview(float);
     callback finished(float);
     callback scrolled(PointerScrollEvent) -> EventResult;
 
-    height: 16px;
+    property <float> progress-frac: clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
+    property <float> wave-amp: root.wave-style && State.is-playing ? 1.0 : 0.0;
+    animate wave-amp { duration: 250ms; easing: ease-in-out; }
+    property <length> wave-length: 32px;
+    property <length> wave-offset: root.wave-style && State.is-playing
+        ? -(Math.mod(animation-tick() / 1ms, 950) / 950) * root.wave-length
+        : 0px;
+
+    height: root.wave-style ? 20px : 16px;
     min-width: 40px;
 
     area := TouchArea {
@@ -663,50 +673,145 @@ export component PlayerSlider inherits Rectangle {
         }
     }
 
-    // Track background (unfilled)
-    Rectangle {
-        y: (parent.height - (root.wave-style ? 2px : 4px)) / 2;
-        height: root.wave-style ? 2px : 4px;
+    // Standard straight track (normal mode)
+    if !root.wave-style : Rectangle {
+        y: (parent.height - 4px) / 2;
+        height: 4px;
         width: parent.width;
         border-radius: 99px;
         background: root.track-color;
 
-        // Filled progress portion
-        if !root.wave-style : Rectangle {
+        Rectangle {
             x: 0px;
             y: 0px;
             height: 4px;
-            width: parent.width * clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
+            width: parent.width * root.progress-frac;
             border-radius: 99px;
             background: area.has-hover || area.pressed ? State.accent : root.fill-color;
             animate background { duration: Palette.motion-fast; }
         }
     }
 
-    // The alternate listening style keeps the inactive line straight while
-    // the played section follows the Android-inspired flowing wave.
+    // Android-inspired wavy seekbar: inactive portion stays a crisp straight line
+    // to the right of the thumb, while the played portion flows as a smooth wave.
+    if root.wave-style : Rectangle {
+        x: parent.width * root.progress-frac;
+        y: (parent.height - 2.5px) / 2;
+        width: max(0px, parent.width - self.x);
+        height: 2.5px;
+        border-radius: 1.25px;
+        background: root.track-color;
+    }
+
     if root.wave-style : Rectangle {
         x: 0px;
-        y: (parent.height - 16px) / 2;
-        width: parent.width * clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
-        height: 16px;
+        y: (parent.height - 20px) / 2;
+        width: parent.width * root.progress-frac;
+        height: 20px;
         clip: true;
+
         Path {
-            x: -root.wave-phase * 1px;
-            width: 2048px;
-            height: 16px;
-            commands: "M 0 8 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0 c 16 -4 48 -4 64 0 c 16 4 48 4 64 0";
-            fill: transparent;
+            x: root.wave-offset;
+            y: 0px;
+            width: 1280px;
+            height: 20px;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 1280;
+            viewbox-height: 20;
             stroke: area.has-hover || area.pressed ? State.accent : root.fill-color;
-            stroke-width: 4px;
+            stroke-width: 2.5px;
+            fill: transparent;
+
+            MoveTo { x: 0; y: 10; }
+            QuadraticTo { control-x: 8; control-y: 10 - root.wave-amp * 5.2; x: 16; y: 10; }
+            QuadraticTo { control-x: 24; control-y: 10 + root.wave-amp * 5.2; x: 32; y: 10; }
+            QuadraticTo { control-x: 40; control-y: 10 - root.wave-amp * 5.2; x: 48; y: 10; }
+            QuadraticTo { control-x: 56; control-y: 10 + root.wave-amp * 5.2; x: 64; y: 10; }
+            QuadraticTo { control-x: 72; control-y: 10 - root.wave-amp * 5.2; x: 80; y: 10; }
+            QuadraticTo { control-x: 88; control-y: 10 + root.wave-amp * 5.2; x: 96; y: 10; }
+            QuadraticTo { control-x: 104; control-y: 10 - root.wave-amp * 5.2; x: 112; y: 10; }
+            QuadraticTo { control-x: 120; control-y: 10 + root.wave-amp * 5.2; x: 128; y: 10; }
+            QuadraticTo { control-x: 136; control-y: 10 - root.wave-amp * 5.2; x: 144; y: 10; }
+            QuadraticTo { control-x: 152; control-y: 10 + root.wave-amp * 5.2; x: 160; y: 10; }
+            QuadraticTo { control-x: 168; control-y: 10 - root.wave-amp * 5.2; x: 176; y: 10; }
+            QuadraticTo { control-x: 184; control-y: 10 + root.wave-amp * 5.2; x: 192; y: 10; }
+            QuadraticTo { control-x: 200; control-y: 10 - root.wave-amp * 5.2; x: 208; y: 10; }
+            QuadraticTo { control-x: 216; control-y: 10 + root.wave-amp * 5.2; x: 224; y: 10; }
+            QuadraticTo { control-x: 232; control-y: 10 - root.wave-amp * 5.2; x: 240; y: 10; }
+            QuadraticTo { control-x: 248; control-y: 10 + root.wave-amp * 5.2; x: 256; y: 10; }
+            QuadraticTo { control-x: 264; control-y: 10 - root.wave-amp * 5.2; x: 272; y: 10; }
+            QuadraticTo { control-x: 280; control-y: 10 + root.wave-amp * 5.2; x: 288; y: 10; }
+            QuadraticTo { control-x: 296; control-y: 10 - root.wave-amp * 5.2; x: 304; y: 10; }
+            QuadraticTo { control-x: 312; control-y: 10 + root.wave-amp * 5.2; x: 320; y: 10; }
+            QuadraticTo { control-x: 328; control-y: 10 - root.wave-amp * 5.2; x: 336; y: 10; }
+            QuadraticTo { control-x: 344; control-y: 10 + root.wave-amp * 5.2; x: 352; y: 10; }
+            QuadraticTo { control-x: 360; control-y: 10 - root.wave-amp * 5.2; x: 368; y: 10; }
+            QuadraticTo { control-x: 376; control-y: 10 + root.wave-amp * 5.2; x: 384; y: 10; }
+            QuadraticTo { control-x: 392; control-y: 10 - root.wave-amp * 5.2; x: 400; y: 10; }
+            QuadraticTo { control-x: 408; control-y: 10 + root.wave-amp * 5.2; x: 416; y: 10; }
+            QuadraticTo { control-x: 424; control-y: 10 - root.wave-amp * 5.2; x: 432; y: 10; }
+            QuadraticTo { control-x: 440; control-y: 10 + root.wave-amp * 5.2; x: 448; y: 10; }
+            QuadraticTo { control-x: 456; control-y: 10 - root.wave-amp * 5.2; x: 464; y: 10; }
+            QuadraticTo { control-x: 472; control-y: 10 + root.wave-amp * 5.2; x: 480; y: 10; }
+            QuadraticTo { control-x: 488; control-y: 10 - root.wave-amp * 5.2; x: 496; y: 10; }
+            QuadraticTo { control-x: 504; control-y: 10 + root.wave-amp * 5.2; x: 512; y: 10; }
+            QuadraticTo { control-x: 520; control-y: 10 - root.wave-amp * 5.2; x: 528; y: 10; }
+            QuadraticTo { control-x: 536; control-y: 10 + root.wave-amp * 5.2; x: 544; y: 10; }
+            QuadraticTo { control-x: 552; control-y: 10 - root.wave-amp * 5.2; x: 560; y: 10; }
+            QuadraticTo { control-x: 568; control-y: 10 + root.wave-amp * 5.2; x: 576; y: 10; }
+            QuadraticTo { control-x: 584; control-y: 10 - root.wave-amp * 5.2; x: 592; y: 10; }
+            QuadraticTo { control-x: 600; control-y: 10 + root.wave-amp * 5.2; x: 608; y: 10; }
+            QuadraticTo { control-x: 616; control-y: 10 - root.wave-amp * 5.2; x: 624; y: 10; }
+            QuadraticTo { control-x: 632; control-y: 10 + root.wave-amp * 5.2; x: 640; y: 10; }
+            QuadraticTo { control-x: 648; control-y: 10 - root.wave-amp * 5.2; x: 656; y: 10; }
+            QuadraticTo { control-x: 664; control-y: 10 + root.wave-amp * 5.2; x: 672; y: 10; }
+            QuadraticTo { control-x: 680; control-y: 10 - root.wave-amp * 5.2; x: 688; y: 10; }
+            QuadraticTo { control-x: 696; control-y: 10 + root.wave-amp * 5.2; x: 704; y: 10; }
+            QuadraticTo { control-x: 712; control-y: 10 - root.wave-amp * 5.2; x: 720; y: 10; }
+            QuadraticTo { control-x: 728; control-y: 10 + root.wave-amp * 5.2; x: 736; y: 10; }
+            QuadraticTo { control-x: 744; control-y: 10 - root.wave-amp * 5.2; x: 752; y: 10; }
+            QuadraticTo { control-x: 760; control-y: 10 + root.wave-amp * 5.2; x: 768; y: 10; }
+            QuadraticTo { control-x: 776; control-y: 10 - root.wave-amp * 5.2; x: 784; y: 10; }
+            QuadraticTo { control-x: 792; control-y: 10 + root.wave-amp * 5.2; x: 800; y: 10; }
+            QuadraticTo { control-x: 808; control-y: 10 - root.wave-amp * 5.2; x: 816; y: 10; }
+            QuadraticTo { control-x: 824; control-y: 10 + root.wave-amp * 5.2; x: 832; y: 10; }
+            QuadraticTo { control-x: 840; control-y: 10 - root.wave-amp * 5.2; x: 848; y: 10; }
+            QuadraticTo { control-x: 856; control-y: 10 + root.wave-amp * 5.2; x: 864; y: 10; }
+            QuadraticTo { control-x: 872; control-y: 10 - root.wave-amp * 5.2; x: 880; y: 10; }
+            QuadraticTo { control-x: 888; control-y: 10 + root.wave-amp * 5.2; x: 896; y: 10; }
+            QuadraticTo { control-x: 904; control-y: 10 - root.wave-amp * 5.2; x: 912; y: 10; }
+            QuadraticTo { control-x: 920; control-y: 10 + root.wave-amp * 5.2; x: 928; y: 10; }
+            QuadraticTo { control-x: 936; control-y: 10 - root.wave-amp * 5.2; x: 944; y: 10; }
+            QuadraticTo { control-x: 952; control-y: 10 + root.wave-amp * 5.2; x: 960; y: 10; }
+            QuadraticTo { control-x: 968; control-y: 10 - root.wave-amp * 5.2; x: 976; y: 10; }
+            QuadraticTo { control-x: 984; control-y: 10 + root.wave-amp * 5.2; x: 992; y: 10; }
+            QuadraticTo { control-x: 1000; control-y: 10 - root.wave-amp * 5.2; x: 1008; y: 10; }
+            QuadraticTo { control-x: 1016; control-y: 10 + root.wave-amp * 5.2; x: 1024; y: 10; }
+            QuadraticTo { control-x: 1032; control-y: 10 - root.wave-amp * 5.2; x: 1040; y: 10; }
+            QuadraticTo { control-x: 1048; control-y: 10 + root.wave-amp * 5.2; x: 1056; y: 10; }
+            QuadraticTo { control-x: 1064; control-y: 10 - root.wave-amp * 5.2; x: 1072; y: 10; }
+            QuadraticTo { control-x: 1080; control-y: 10 + root.wave-amp * 5.2; x: 1088; y: 10; }
+            QuadraticTo { control-x: 1096; control-y: 10 - root.wave-amp * 5.2; x: 1104; y: 10; }
+            QuadraticTo { control-x: 1112; control-y: 10 + root.wave-amp * 5.2; x: 1120; y: 10; }
+            QuadraticTo { control-x: 1128; control-y: 10 - root.wave-amp * 5.2; x: 1136; y: 10; }
+            QuadraticTo { control-x: 1144; control-y: 10 + root.wave-amp * 5.2; x: 1152; y: 10; }
+            QuadraticTo { control-x: 1160; control-y: 10 - root.wave-amp * 5.2; x: 1168; y: 10; }
+            QuadraticTo { control-x: 1176; control-y: 10 + root.wave-amp * 5.2; x: 1184; y: 10; }
+            QuadraticTo { control-x: 1192; control-y: 10 - root.wave-amp * 5.2; x: 1200; y: 10; }
+            QuadraticTo { control-x: 1208; control-y: 10 + root.wave-amp * 5.2; x: 1216; y: 10; }
+            QuadraticTo { control-x: 1224; control-y: 10 - root.wave-amp * 5.2; x: 1232; y: 10; }
+            QuadraticTo { control-x: 1240; control-y: 10 + root.wave-amp * 5.2; x: 1248; y: 10; }
+            QuadraticTo { control-x: 1256; control-y: 10 - root.wave-amp * 5.2; x: 1264; y: 10; }
+            QuadraticTo { control-x: 1272; control-y: 10 + root.wave-amp * 5.2; x: 1280; y: 10; }
         }
     }
 
     // Thumb dot
     Rectangle {
-        x: clamp(parent.width * clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0) - self.width / 2, 0px, parent.width - self.width);
+        x: clamp(parent.width * root.progress-frac - self.width / 2, 0px, parent.width - self.width);
         y: (parent.height - self.height) / 2;
-        width: root.wave-style ? 10px : 8px;
+        width: root.wave-style ? 12px : 8px;
         height: self.width;
         border-radius: self.width / 2;
         background: area.pressed ? State.accent : root.thumb-color;
@@ -1015,7 +1120,7 @@ component LyricsMenuRow inherits Rectangle {
 
 export component LyricsMenuButton inherits Rectangle {
     property <bool> is-open: menu.is-open;
-    property <length> menu-height: 192px;
+    property <length> menu-height: State.has-lyrics ? 228px : 192px;
 
     width: 34px;
     height: 34px;
@@ -1072,6 +1177,11 @@ export component LyricsMenuButton inherits Rectangle {
                     label: "Edit lyrics";
                     icon: @image-url("../assets/icons/tag.svg");
                     clicked => { menu.close(); Actions.open-edit-lyrics(); }
+                }
+                if State.has-lyrics : LyricsMenuRow {
+                    label: State.lyrics-share-mode ? "Cancel lyric selection" : "Share lyrics";
+                    icon: State.lyrics-share-mode ? @image-url("../assets/icons/close.svg") : @image-url("../assets/icons/share.svg");
+                    clicked => { menu.close(); Actions.toggle-lyrics-share-mode(); }
                 }
                 Rectangle { height: 1px; background: Palette.border; }
                 HorizontalLayout {
@@ -1160,13 +1270,16 @@ export component ActionBtn inherits Rectangle {
                 colorize: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger ? #ff5b74 : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff)));
             }
         }
-        Text {
-            text: root.label;
-            color: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger ? #ff5b74 : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff)));
-            font-size: 11px;
-            font-weight: 700;
-            vertical-alignment: center;
-            horizontal-alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: root.label;
+                color: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger ? #ff5b74 : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff)));
+                font-size: 11px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
         }
     }
 }
@@ -2018,42 +2131,35 @@ export component HeroDetail inherits Rectangle {
     background: State.transparent-window ? Palette.raised : Palette.main;
     animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 
-    // Blurred artwork backdrop behind the hero card (like immersive player & WebUI)
+    // Soft atmospheric backdrop that harmonizes with Dark, Light, Artwork-Adaptive, and Transparent themes
     if root.has-cover : Image {
         source: root.cover;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: parent.width * 1.25;
-        height: parent.height * 1.45;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
         image-fit: ImageFit.cover;
-        opacity: Palette.is-light ? 0.12 : 0.18;
+        opacity: Palette.is-light ? 0.10 : 0.16;
     }
-    if !root.has-cover : Rectangle {
-        width: 100%;
-        height: 100%;
-        background: State.transparent-window
-            ? @linear-gradient(135deg, Palette.main.with-alpha(0.72) 0%, Palette.raised.with-alpha(0.52) 65%, transparent 100%)
-            : @linear-gradient(135deg, Palette.main 0%, Palette.panel 60%, Palette.raised 100%);
-    }
-
-    // Gradient overlay to keep text fully legible and contrast crisp
-    if !State.transparent-window : Rectangle {
-        width: 100%;
-        height: 100%;
-        background: @linear-gradient(90deg,
-            Palette.canvas.with-alpha(0.98) 0%,
-            Palette.main.with-alpha(0.94) 58%,
-            Palette.panel.with-alpha(0.86) 100%
-        );
-    }
-
-    // Accent wash
     Rectangle {
         width: 100%;
         height: 100%;
-        background: @linear-gradient(110deg,
-            (State.artwork-palette ? State.accent.with-alpha(0.08) : Palette.panel.with-alpha(0.08)) 0%,
-            transparent 62%
+        background: State.transparent-window
+            ? @linear-gradient(160deg, Palette.panel.with-alpha(0.72) 0%, Palette.main.with-alpha(0.86) 100%)
+            : @linear-gradient(165deg,
+                Palette.panel-2.with-alpha(0.78) 0%,
+                Palette.panel.with-alpha(0.88) 54%,
+                Palette.main.with-alpha(0.96) 100%
+            );
+    }
+
+    // Subtle theme-matched accent bloom from top-left behind the artwork
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(125deg,
+            State.accent.with-alpha(Palette.is-light ? 0.12 : 0.18) 0%,
+            transparent 58%
         );
     }
 

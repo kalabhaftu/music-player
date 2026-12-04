@@ -115,16 +115,16 @@ impl App {
         let size = if mini {
             (
                 self.settings
-                    .int_or("mini-window-width", 320)
-                    .clamp(320, 2000) as u32,
+                    .int_or("mini-window-width", 296)
+                    .clamp(280, 640) as u32,
                 self.settings
-                    .int_or("mini-window-height", 360)
-                    .clamp(360, 1400) as u32,
+                    .int_or("mini-window-height", 352)
+                    .clamp(332, 720) as u32,
             )
         } else {
             (
-                self.settings.int_or("window-width", 1280).clamp(720, 2160) as u32,
-                self.settings.int_or("window-height", 800).clamp(500, 1440) as u32,
+                self.settings.int_or("window-width", 1120).clamp(720, 1920) as u32,
+                self.settings.int_or("window-height", 700).clamp(500, 1200) as u32,
             )
         };
         self.ui
@@ -687,9 +687,14 @@ impl App {
                     .saturating_sub(index + 1)
             })
             .unwrap_or_else(|| self.coordinator.queue().entries().len());
+        let refill_cooldown = if upcoming_count <= 2 {
+            Duration::from_secs(8)
+        } else {
+            Duration::from_secs(20)
+        };
         let refill_attempt_due = LAST_AUTO_DJ_REFILL_ATTEMPT.with(|last| {
             last.get()
-                .is_none_or(|previous| previous.elapsed() >= Duration::from_secs(30))
+                .is_none_or(|previous| previous.elapsed() >= refill_cooldown)
         });
         if upcoming_count <= 5
             && refill_attempt_due

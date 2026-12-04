@@ -579,11 +579,11 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             let app = app.borrow();
             (
                 app.settings
-                    .int_or("mini-window-width", 320)
-                    .clamp(320, 2000) as f32,
+                    .int_or("mini-window-width", 296)
+                    .clamp(280, 640) as f32,
                 app.settings
-                    .int_or("mini-window-height", 360)
-                    .clamp(360, 1400) as f32,
+                    .int_or("mini-window-height", 352)
+                    .clamp(332, 720) as f32,
             )
         };
         ui.window()
@@ -602,15 +602,15 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             .ok()
             .flatten()
             .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(1280)
-            .clamp(720, 2160);
+            .unwrap_or(1120)
+            .clamp(720, 1920);
         let h = store
             .get_setting("window-height")
             .ok()
             .flatten()
             .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(800)
-            .clamp(500, 1440);
+            .unwrap_or(700)
+            .clamp(500, 1200);
         ui.window()
             .set_size(slint::LogicalSize::new(w as f32, h as f32));
         let state = ui.global::<State>();
@@ -635,6 +635,22 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.window().on_close_requested(move || {
             let mut app_ref = a.borrow_mut();
+            let close_hwnd = app_ref
+                .ui
+                .window()
+                .window_handle()
+                .window_handle()
+                .ok()
+                .and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            if app_ref.ui.global::<State>().get_mini_player_mode() {
+                native_io::save_mini_window_placement(close_hwnd, &app_ref.store);
+            } else {
+                native_io::save_window_placement(close_hwnd, &app_ref.store);
+            }
             let minimize_to_tray = app_ref.ui.global::<State>().get_minimize_to_tray();
             if minimize_to_tray && !app_ref.allow_quit && app_ref.os.is_some() {
                 app_ref.flush_pending_persistence();

@@ -22,7 +22,6 @@ const LATEST_STABLE_PATH: &str = "/kalabhaftu/music-player/releases/latest";
 const RELEASE_TAG_PATH_PREFIX: &str = "/kalabhaftu/music-player/releases/tag/";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(18);
 const RESPONSE_BODY_TIMEOUT: Duration = Duration::from_secs(24);
-const MAX_UPDATE_CHECK_RETRIES: u8 = 1;
 const UPDATE_RETRY_DELAY: Duration = Duration::from_millis(650);
 
 // ---------------------------------------------------------------------------
@@ -331,18 +330,18 @@ impl Response {
     }
 }
 
-fn open_session() -> Result<Handle, UpdateError> {
+fn open_session_with_proxy(access_type: u32) -> Result<Handle, UpdateError> {
     let agent = wide(&format!("MusicPlayer/{}", current_version()));
     let mut session = unsafe {
         wh::WinHttpOpen(
             agent.as_ptr(),
-            wh::WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            access_type,
             std::ptr::null(),
             std::ptr::null(),
             0,
         )
     };
-    if session.is_null() {
+    if session.is_null() && access_type != wh::WINHTTP_ACCESS_TYPE_DEFAULT_PROXY {
         session = unsafe {
             wh::WinHttpOpen(
                 agent.as_ptr(),
@@ -362,6 +361,10 @@ fn open_session() -> Result<Handle, UpdateError> {
         wh::WinHttpSetTimeouts(session.0, timeout, timeout, timeout, timeout);
     }
     Ok(session)
+}
+
+fn open_session() -> Result<Handle, UpdateError> {
+    open_session_with_proxy(wh::WINHTTP_ACCESS_TYPE_NO_PROXY)
 }
 
 fn query_u32(handle: *mut c_void, info: u32) -> Option<u32> {
@@ -1001,23 +1004,57 @@ pub fn get_latest(
     cached_release: Option<&Release>,
     channel_is_current: bool,
 ) -> Result<UpdateCheck, UpdateError> {
-    let mut retries = 0;
-    loop {
-        match get_latest_once(include_prerelease, etag, cached_release, channel_is_current) {
+    // Try direct HTTPS first (avoids 15-20s Windows WPAD auto-proxy hangs on
+    // home/mobile/VPN networks), then fall back to automatic system proxy.
+    let proxy_modes = [
+        wh::WINHTTP_ACCESS_TYPE_NO_PROXY,
+        wh::WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    ];
+    let mut last_error = None;
+    for (index, access_type) in proxy_modes.iter().copied().enumerate() {
+        match get_latest_once(
+            include_prerelease,
+            etag,
+            cached_release,
+            channel_is_current,
+            access_type,
+        ) {
             Ok(check) => return Ok(check),
             Err(error)
-                if retries < MAX_UPDATE_CHECK_RETRIES
-                    && matches!(
-                        error.kind,
-                        UpdateErrorKind::Timeout | UpdateErrorKind::Network
-                    ) =>
+                if matches!(
+                    error.kind,
+                    UpdateErrorKind::Timeout | UpdateErrorKind::Network
+                ) =>
             {
-                retries += 1;
-                std::thread::sleep(UPDATE_RETRY_DELAY * retries as u32);
+                last_error = Some(error);
+                if index + 1 < proxy_modes.len() {
+                    std::thread::sleep(UPDATE_RETRY_DELAY);
+                }
             }
             Err(error) => return Err(error),
         }
     }
+    // If api.github.com timed out or failed on the stable channel, try the
+    // lightweight github.com/releases/latest redirect before reporting offline.
+    if !include_prerelease {
+        for access_type in proxy_modes {
+            if let Ok(session) = open_session_with_proxy(access_type) {
+                if let Ok(release) = stable_release_from_redirect(&session) {
+                    return Ok(UpdateCheck {
+                        releases: release.iter().cloned().collect(),
+                        release,
+                        etag: None,
+                    });
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        UpdateError::new(
+            UpdateErrorKind::Network,
+            "Could not reach GitHub to check for updates.",
+        )
+    }))
 }
 
 fn get_latest_once(
@@ -1025,8 +1062,9 @@ fn get_latest_once(
     etag: Option<&str>,
     cached_release: Option<&Release>,
     channel_is_current: bool,
+    access_type: u32,
 ) -> Result<UpdateCheck, UpdateError> {
-    let session = open_session()?;
+    let session = open_session_with_proxy(access_type)?;
     let cached_eligible = channel_is_current && is_eligible(cached_release, include_prerelease);
     let conditional = cached_eligible && etag.map(|value| is_entity_tag(value)).unwrap_or(false);
 

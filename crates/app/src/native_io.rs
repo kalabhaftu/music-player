@@ -1023,7 +1023,10 @@ pub fn save_window_placement(hwnd: isize, store: &music_player_core::LibraryStor
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsZoomed};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, IsZoomed};
+        if IsIconic(hwnd as _) != 0 {
+            return;
+        }
         let maximized = IsZoomed(hwnd as _) != 0;
         let _ = store.set_setting(
             "window-maximized",
@@ -1148,7 +1151,7 @@ pub fn restore_window_placement(hwnd: isize, store: &music_player_core::LibraryS
                 right: left.saturating_add(width),
                 bottom: top.saturating_add(height),
             };
-            let mut target = fit_window_rect_to_nearest_monitor(&requested, 1, 1, 2160, 1440)
+            let mut target = fit_window_rect_to_nearest_monitor(&requested, 1, 1, 3840, 2160)
                 .unwrap_or(requested);
             if !restore_saved_position {
                 if let Some(centered) = center_rect_on_nearest_monitor(&target) {
@@ -1214,7 +1217,10 @@ pub fn save_mini_window_placement(hwnd: isize, store: &music_player_core::Librar
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
+        if IsIconic(hwnd as _) != 0 {
+            return;
+        }
         let mut rect: RECT = std::mem::zeroed();
         if GetWindowRect(hwnd as _, &mut rect) != 0 {
             let _ = store.set_setting("mini-window-pos-x", &rect.left.to_string());
