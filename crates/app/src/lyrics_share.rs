@@ -68,10 +68,6 @@ struct CardColors {
     primary_text: u32,
     secondary_text: u32,
     muted_text: u32,
-    surface_tint: [u8; 3],
-    surface_alpha: u8,
-    border_rgb: [u8; 3],
-    border_alpha: u8,
 }
 
 /// Renders a Spotify-inspired lyric card as a shareable PNG.
@@ -115,44 +111,18 @@ pub(crate) fn render_png(
     let mut card = make_background(cover.as_ref(), dominant, accent, theme, card_w, card_h);
     let palette = card_colors(theme, dominant);
 
-    // Outer card margin and inner Spotify-style floating card container.
-    let pad_x: u32 = 72;
-    let pad_y: u32 = match size {
-        ShareCardSize::Square => 72,
+    // Full-bleed card matching the live preview (no extra outer background frame).
+    let panel_x = 0u32;
+    let panel_y = 0u32;
+    let panel_w = card_w;
+    let panel_h = card_h;
+    let inner_x = 84u32;
+    let inner_y: u32 = match size {
+        ShareCardSize::Square => 84,
         ShareCardSize::Portrait => 96,
-        ShareCardSize::Story => 210,
+        ShareCardSize::Story => 140,
     };
-    let panel_x = pad_x;
-    let panel_y = pad_y;
-    let panel_w = card_w - pad_x * 2;
-    let panel_h = card_h - pad_y * 2;
-
-    if palette.surface_alpha > 0 {
-        draw_rounded_rect_fill(
-            &mut card,
-            panel_x,
-            panel_y,
-            panel_w,
-            panel_h,
-            40,
-            palette.surface_tint,
-            palette.surface_alpha,
-        );
-        draw_rounded_rect_border(
-            &mut card,
-            panel_x,
-            panel_y,
-            panel_w,
-            panel_h,
-            40,
-            palette.border_rgb,
-            palette.border_alpha,
-        );
-    }
-
-    let inner_x = panel_x + 64;
-    let inner_y = panel_y + 64;
-    let cover_size: u32 = 128;
+    let cover_size: u32 = 136;
 
     if let Some(cover) = cover {
         let cover_tile =
@@ -204,10 +174,6 @@ fn card_colors(theme: ShareCardTheme, dominant: [u8; 3]) -> CardColors {
             primary_text: 0xFF141614,
             secondary_text: 0xCC2C312C,
             muted_text: 0x99495149,
-            surface_tint: [252, 251, 248],
-            surface_alpha: 242,
-            border_rgb: [20, 22, 20],
-            border_alpha: 24,
         },
         ShareCardTheme::Vibrant => {
             let luma = 0.299 * dominant[0] as f32
@@ -218,29 +184,17 @@ fn card_colors(theme: ShareCardTheme, dominant: [u8; 3]) -> CardColors {
                 primary_text: if dark_ink { 0xFF111311 } else { 0xFFFFFFFF },
                 secondary_text: if dark_ink { 0xCC1E221E } else { 0xD8FFFFFF },
                 muted_text: if dark_ink { 0x992C302C } else { 0xA6FFFFFF },
-                surface_tint: [0, 0, 0],
-                surface_alpha: if dark_ink { 14 } else { 36 },
-                border_rgb: if dark_ink { [0, 0, 0] } else { [255, 255, 255] },
-                border_alpha: 36,
             }
         }
         ShareCardTheme::Midnight => CardColors {
             primary_text: 0xFFF7F8F5,
             secondary_text: 0xC8DCE0DA,
             muted_text: 0x8EB8BEB6,
-            surface_tint: [20, 23, 21],
-            surface_alpha: 210,
-            border_rgb: [255, 255, 255],
-            border_alpha: 30,
         },
         ShareCardTheme::Artwork => CardColors {
             primary_text: 0xFFFFFFFF,
             secondary_text: 0xD8EEF0EC,
             muted_text: 0x9AD8DCD6,
-            surface_tint: [14, 16, 15],
-            surface_alpha: 118,
-            border_rgb: [255, 255, 255],
-            border_alpha: 38,
         },
     }
 }
@@ -308,20 +262,19 @@ fn make_background(
             let mut bg = cover.map_or_else(
                 || RgbaImage::from_pixel(width, height, Rgba([22, 26, 24, 255])),
                 |cover| {
-                    let small =
-                        resize_crop_to_fill(cover, 180, (180 * height) / width, imageops::FilterType::Triangle);
-                    let blurred = imageops::blur(&small, 14.0);
+                    let filled =
+                        resize_crop_to_fill(cover, 420, (420 * height) / width, imageops::FilterType::Triangle);
+                    let blurred = imageops::blur(&filled, 2.4);
                     imageops::resize(&blurred, width, height, imageops::FilterType::Triangle)
                 },
             );
-            for (x, y, pixel) in bg.enumerate_pixels_mut() {
-                let fx = x as f32 / width as f32;
+            for (_x, y, pixel) in bg.enumerate_pixels_mut() {
                 let fy = y as f32 / height as f32;
-                // Gentle darken + subtle dominant tint so white text always pops cleanly.
-                let shade = (0.48 - fy * 0.18 - (fx - 0.5).abs() * 0.08).clamp(0.22, 0.52);
-                let r = (pixel.0[0] as f32 * shade + dominant[0] as f32 * 0.16).min(255.0);
-                let g = (pixel.0[1] as f32 * shade + dominant[1] as f32 * 0.16).min(255.0);
-                let b = (pixel.0[2] as f32 * shade + dominant[2] as f32 * 0.16).min(255.0);
+                // Preserve visible album artwork detail while keeping white lyrics crisp (matching preview).
+                let keep = (0.42 - fy * 0.20).clamp(0.18, 0.42);
+                let r = (pixel.0[0] as f32 * keep + 10.0 * (1.0 - keep)).min(255.0);
+                let g = (pixel.0[1] as f32 * keep + 12.0 * (1.0 - keep)).min(255.0);
+                let b = (pixel.0[2] as f32 * keep + 11.0 * (1.0 - keep)).min(255.0);
                 pixel.0 = [r as u8, g as u8, b as u8, 255];
             }
             bg
@@ -416,39 +369,6 @@ fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, r: f32) -> f32 {
     let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
     let inside = qx.max(qy).min(0.0);
     outside + inside - r
-}
-
-fn draw_rounded_rect_fill(
-    card: &mut RgbaImage,
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-    radius: u32,
-    color: [u8; 3],
-    alpha: u8,
-) {
-    let r = radius as f32;
-    let wf = w as f32;
-    let hf = h as f32;
-    for dy in 0..h {
-        let py = y + dy;
-        if py >= card.height() {
-            break;
-        }
-        for dx in 0..w {
-            let px = x + dx;
-            if px >= card.width() {
-                break;
-            }
-            let d = rounded_rect_sdf(dx as f32 + 0.5, dy as f32 + 0.5, wf, hf, r);
-            if d < 0.75 {
-                let cov = (0.75 - d).clamp(0.0, 1.0);
-                let a = (alpha as f32 * cov).round() as u8;
-                blend_rgb(card.get_pixel_mut(px, py), color, a);
-            }
-        }
-    }
 }
 
 fn draw_rounded_rect_border(
@@ -574,8 +494,8 @@ fn draw_text_layer(
     card: &mut RgbaImage,
     card_w: u32,
     card_h: u32,
-    panel_x: u32,
-    panel_y: u32,
+    _panel_x: u32,
+    _panel_y: u32,
     panel_w: u32,
     panel_h: u32,
     cover_size: u32,
@@ -666,13 +586,19 @@ fn draw_text_layer(
                 TextRenderingHintAntiAlias,
             ))?;
 
-            let inner_x = (panel_x + 64) as f32;
-            let inner_y = (panel_y + 64) as f32;
-            let inner_w = (panel_w - 128) as f32;
+            let inner_x = 84.0f32;
+            let inner_y: f32 = if panel_h >= 1800 {
+                140.0
+            } else if panel_h >= 1200 {
+                96.0
+            } else {
+                84.0
+            };
+            let inner_w = (panel_w as f32 - inner_x * 2.0).max(200.0);
 
             // Header metadata beside rounded artwork (cleanly spaced, never colliding)
-            let meta_x = inner_x + cover_size as f32 + 28.0;
-            let meta_w = (inner_w - cover_size as f32 - 28.0).max(200.0);
+            let meta_x = inner_x + cover_size as f32 + 30.0;
+            let meta_w = (inner_w - cover_size as f32 - 30.0).max(200.0);
             check(GdipSetStringFormatAlign(format, StringAlignmentNear))?;
             draw_string(
                 graphics,
@@ -682,7 +608,7 @@ fn draw_text_layer(
                 &display_title,
                 RectF {
                     X: meta_x,
-                    Y: inner_y + 18.0,
+                    Y: inner_y + 22.0,
                     Width: meta_w,
                     Height: 48.0,
                 },
@@ -695,16 +621,24 @@ fn draw_text_layer(
                 &display_artist,
                 RectF {
                     X: meta_x,
-                    Y: inner_y + 72.0,
+                    Y: inner_y + 78.0,
                     Width: meta_w,
                     Height: 38.0,
                 },
             )?;
 
-            // Main bold lyric quote block
-            let quote_top = inner_y + cover_size as f32 + 64.0;
-            let footer_y = (panel_y + panel_h - 92) as f32;
-            let quote_height = (footer_y - quote_top - 32.0).max(220.0);
+            // Vertically center the bold lyric quote block inside the middle canvas
+            let area_top = inner_y + cover_size as f32 + 56.0;
+            let footer_y = (panel_h as f32 - inner_y - 36.0).max(area_top + 220.0);
+            let avail_h = (footer_y - area_top - 40.0).max(220.0);
+            let chars_per_line = (inner_w / (quote_size * 0.56)).max(14.0);
+            let est_wrapped_lines: f32 = quote
+                .lines()
+                .map(|line| ((line.chars().count().max(1) as f32) / chars_per_line).ceil())
+                .sum();
+            let est_text_h = (est_wrapped_lines * quote_size * 1.38).min(avail_h);
+            let quote_top = area_top + ((avail_h - est_text_h) * 0.48).max(0.0);
+            let quote_height = (footer_y - quote_top - 24.0).max(200.0);
             let align = if line_count <= 2 && char_count <= 90 {
                 StringAlignmentCenter
             } else {

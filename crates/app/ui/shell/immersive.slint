@@ -425,7 +425,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                             }
                         }
                         if State.has-lyrics && State.lyrics-share-mode && State.lyrics-share-count > 0 : ActionBtn {
-                            label: "Share · {State.lyrics-share-count}";
+                            label: "Share · \{State.lyrics-share-count}";
                             primary: true;
                             clicked => { Actions.open-share-lyrics-modal(); }
                         }
@@ -656,7 +656,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                     clicked => { State.immersive-lyrics-maximized = true; }
                                 }
                                 if State.has-lyrics && State.lyrics-share-mode && State.lyrics-share-count > 0 : ActionBtn {
-                            label: "Share · {State.lyrics-share-count}";
+                            label: "Share · \{State.lyrics-share-count}";
                             primary: true;
                             clicked => { Actions.open-share-lyrics-modal(); }
                         }
@@ -844,7 +844,7 @@ export component ImmersivePlayerOverlay inherits Rectangle {
                                 horizontal-stretch: 1;
                             }
                             if State.has-lyrics && State.lyrics-share-mode && State.lyrics-share-count > 0 : ActionBtn {
-                            label: "Share · {State.lyrics-share-count}";
+                            label: "Share · \{State.lyrics-share-count}";
                             primary: true;
                             clicked => { Actions.open-share-lyrics-modal(); }
                         }

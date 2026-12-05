@@ -325,7 +325,7 @@ export component LyricsView inherits Rectangle {
                     clicked => { Actions.toggle-lyrics-share-mode(); }
                 }
                 if State.has-lyrics && State.lyrics-share-mode && State.lyrics-share-count > 0 : ActionBtn {
-                    label: "Share card · {State.lyrics-share-count}";
+                    label: "Share card · \{State.lyrics-share-count}";
                     icon: @image-url("../../assets/icons/share.svg");
                     primary: true;
                     clicked => { Actions.open-share-lyrics-modal(); }

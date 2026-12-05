@@ -396,7 +396,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                             app.invalidate_view_caches();
                             app.refresh_playlists();
                             app.show_notice(
-                                format!("Imported "{name}" ({count} tracks)."),
+                                format!("Imported \"{name}\" ({count} tracks)."),
                                 NoticeSeverity::Success,
                             );
                         }
