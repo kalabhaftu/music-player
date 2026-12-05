@@ -411,6 +411,7 @@ impl App {
         self.refresh_view();
     }
 
+    #[cfg(windows)]
     pub(crate) fn sync_titlebar_theme(
         &self,
         hwnd: isize,
@@ -513,6 +514,15 @@ impl App {
                 std::mem::size_of::<u32>() as u32,
             );
         }
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn sync_titlebar_theme(
+        &self,
+        _hwnd: isize,
+        _light: bool,
+        _custom_color: Option<(u8, u8, u8)>,
+    ) {
     }
 
     // ---- The 250 ms clock (port of MainWindow.Playback.Clock_Tick) ---------
