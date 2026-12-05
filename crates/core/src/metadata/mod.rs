@@ -23,7 +23,7 @@ pub use artwork::{
 pub use composite::HybridMetadataEngine;
 pub use dff::{dff_id3_payload, read_dff_duration_ms};
 pub use lofty_adapter::LoftyAdapter;
-pub use palette::{extract_palette, extract_palette_v2, ArtworkPalette, RgbColor};
+pub use palette::{extract_palette, extract_palette_from_color, extract_palette_v2, ArtworkPalette, RgbColor};
 pub use tag_editor::{
     backup_directory_stats, clean_stale_temp_files, clear_backup_directory,
     prune_backup_directory_to_bytes, TagEditor,

@@ -1,4 +1,4 @@
-use super::adaptive_theme::{extract_adaptive_theme, shift_surface_lightness, Rgb, ThemeConfig};
+use super::adaptive_theme::{extract_adaptive_theme, shift_surface_lightness, theme_from_color, Rgb, ThemeConfig};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -205,13 +205,7 @@ pub fn extract_palette(image_path: &Path) -> ArtworkPalette {
 /// Extracts an adaptive v2 palette from `image_path` matching the HTML adaptive
 /// sampler (64x64 center-cropped downsample, CIE Lab K-Means++, light/dark
 /// surface normalization, and WCAG contrast-solved primary/secondary/muted tokens).
-pub fn extract_palette_v2(image_path: &Path) -> ArtworkPalette {
-    let img = match image::open(image_path) {
-        Ok(i) => i.to_rgba8(),
-        Err(_) => return ArtworkPalette::default_dark(),
-    };
-    let (w, h) = img.dimensions();
-    let theme = extract_adaptive_theme(img.as_raw(), w, h, &ThemeConfig::default());
+fn palette_from_adaptive_theme(theme: super::adaptive_theme::AdaptiveTheme) -> ArtworkPalette {
     let bg = theme.background;
 
     let (sidebar, panel, raised, hover, control) = if theme.is_light {
@@ -246,4 +240,21 @@ pub fn extract_palette_v2(image_path: &Path) -> ArtworkPalette {
         text_muted: theme.muted.into(),
         is_light: theme.is_light,
     }
+}
+
+pub fn extract_palette_v2(image_path: &Path) -> ArtworkPalette {
+    let img = match image::open(image_path) {
+        Ok(i) => i.to_rgba8(),
+        Err(_) => return ArtworkPalette::default_dark(),
+    };
+    let (w, h) = img.dimensions();
+    let theme = extract_adaptive_theme(img.as_raw(), w, h, &ThemeConfig::default());
+    palette_from_adaptive_theme(theme)
+}
+
+/// Builds a full adaptive v2 UI palette from a user-selected solid background
+/// color, deriving layered surfaces and WCAG contrast-solved text/accent tokens.
+pub fn extract_palette_from_color(color: RgbColor) -> ArtworkPalette {
+    let theme = theme_from_color(Rgb::new(color.r, color.g, color.b), &ThemeConfig::default());
+    palette_from_adaptive_theme(theme)
 }

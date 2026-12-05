@@ -17,6 +17,7 @@ pub mod keys {
     pub const SHOW_PLAYBACK_VISUALIZER: &str = "show-playback-visualizer";
     pub const ACCENT_MANUAL: &str = "accent-manual";
     pub const ACCENT_COLOR: &str = "accent-color";
+    pub const SOLID_BG_COLOR: &str = "solid-bg-color";
     pub const SELECTION_COLOR_MODE: &str = "selection-color-mode";
     pub const SELECTION_COLOR: &str = "selection-color";
     pub const TRANSPARENT_WINDOW: &str = "transparent-window";
@@ -86,6 +87,7 @@ pub mod keys {
 
     pub const ROOT_SCOPE_V2: &str = "selected-music-folders-v2";
     pub const DEFAULT_ACCENT: &str = "#b7ff2d";
+    pub const DEFAULT_SOLID_BG: &str = "#1E242B";
 
     pub const DEFAULT_NAVIGATION_ORDER: [&str; 10] = [
         "Home",
@@ -233,7 +235,7 @@ impl PlayerSettings {
             }
             "accentMode" => {
                 let v = value.as_str().unwrap_or("Artwork");
-                if !matches!(v, "Native" | "Artwork" | "ArtworkV2") {
+                if !matches!(v, "Native" | "Artwork" | "ArtworkV2" | "Solid") {
                     return Err(format!("The setting '{}' is invalid.", name));
                 }
                 self.set_raw(keys::ACCENT_MODE, v);
@@ -306,7 +308,7 @@ impl PlayerSettings {
                 self.set_raw(key, &v);
                 key
             }
-            "accentColor" | "selectionColor" => {
+            "accentColor" | "selectionColor" | "solidBgColor" => {
                 let raw = value.as_str().unwrap_or("").trim();
                 let normalized = if raw.len() == 6 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
                     format!("#{raw}")
@@ -316,10 +318,10 @@ impl PlayerSettings {
                 if !is_hex_color(&normalized) {
                     return Err(format!("The setting '{}' is invalid.", name));
                 }
-                let key = if name == "accentColor" {
-                    keys::ACCENT_COLOR
-                } else {
-                    keys::SELECTION_COLOR
+                let key = match name {
+                    "accentColor" => keys::ACCENT_COLOR,
+                    "solidBgColor" => keys::SOLID_BG_COLOR,
+                    _ => keys::SELECTION_COLOR,
                 };
                 self.set_raw(key, &normalized);
                 key
@@ -475,6 +477,7 @@ impl PlayerSettings {
                     self.set_raw(keys::IMMERSIVE_LAYOUT, "Classic");
                     self.set_raw(keys::ACCENT_MANUAL, "false");
                     self.set_raw(keys::ACCENT_COLOR, keys::DEFAULT_ACCENT);
+                    self.set_raw(keys::SOLID_BG_COLOR, keys::DEFAULT_SOLID_BG);
                     self.set_raw(keys::SELECTION_COLOR_MODE, "Theme");
                     self.set_raw(keys::SELECTION_COLOR, keys::DEFAULT_ACCENT);
                     self.set_raw(keys::TRANSPARENT_WINDOW, "false");

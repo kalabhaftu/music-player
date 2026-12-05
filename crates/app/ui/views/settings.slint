@@ -527,8 +527,10 @@ export component SettingsView inherits Rectangle {
     property <string> watched-section: State.settings-section;
     property <string> search-query: State.view == "Settings" ? State.view-search : "";
     property <bool> has-any-match:
-        row-theme.is-match || row-accent.is-match || row-immersive-layout.is-match
-        || (State.accent-mode == "ArtworkV2" && row-immersive-bg.is-match)
+        row-theme.is-match || row-accent.is-match
+        || (State.accent-mode == "Solid" && row-solid-bg.is-match)
+        || row-immersive-layout.is-match
+        || ((State.accent-mode == "ArtworkV2" || State.accent-mode == "Solid") && row-immersive-bg.is-match)
         || row-custom-accent.is-match || row-accent-color.is-match
         || row-transparent.is-match || row-transparency.is-match || row-mini-on-open.is-match
         || row-motion.is-match || row-presets.is-match || row-indexed.is-match
@@ -565,8 +567,9 @@ export component SettingsView inherits Rectangle {
     function first-match-y() -> length {
         if (row-theme.is-match) { return appearance-section.y + row-theme.y; }
         if (row-accent.is-match) { return appearance-section.y + row-accent.y; }
+        if (State.accent-mode == "Solid" && row-solid-bg.is-match) { return appearance-section.y + row-solid-bg.y; }
         if (row-immersive-layout.is-match) { return appearance-section.y + row-immersive-layout.y; }
-        if (State.accent-mode == "ArtworkV2" && row-immersive-bg.is-match) { return appearance-section.y + row-immersive-bg.y; }
+        if ((State.accent-mode == "ArtworkV2" || State.accent-mode == "Solid") && row-immersive-bg.is-match) { return appearance-section.y + row-immersive-bg.y; }
         if (row-custom-accent.is-match) { return appearance-section.y + row-custom-accent.y; }
         if (row-accent-color.is-match) { return appearance-section.y + row-accent-color.y; }
         if (row-transparent.is-match) { return appearance-section.y + row-transparent.y; }
@@ -744,15 +747,111 @@ export component SettingsView inherits Rectangle {
                         }
                         row-accent := SettingComboRow {
                             label: "Accent style";
-                            description: State.transparent-window ? "Choose the accent for active controls; transparent surfaces stay neutral." : "Keep the Music Player lime or let album artwork color the interface (v2 also adapts text with WCAG contrast).";
-                            keywords: "color colour artwork theme palette v2 adaptive";
+                            description: State.transparent-window ? "Choose the accent for active controls; transparent surfaces stay neutral." : "Keep the Music Player lime, sample album artwork, or build an adaptive palette from a solid background color.";
+                            keywords: "color colour artwork theme palette v2 adaptive solid background";
                             search-query: root.search-query;
-                            options: ["Lime", "Album artwork", "Album artwork v2"];
-                            value: State.accent-mode == "Native" ? "Lime" : (State.accent-mode == "ArtworkV2" ? "Album artwork v2" : "Album artwork");
+                            options: ["Lime", "Album artwork", "Album artwork v2", "Solid color"];
+                            value: State.accent-mode == "Native" ? "Lime" : (State.accent-mode == "ArtworkV2" ? "Album artwork v2" : (State.accent-mode == "Solid" ? "Solid color" : "Album artwork"));
                             enabled: true;
                             changed(value) => {
-                                Actions.set-setting("accent-mode", value == "Lime" ? "Native" : (value == "Album artwork v2" ? "ArtworkV2" : "Artwork"));
+                                Actions.set-setting("accent-mode", value == "Lime" ? "Native" : (value == "Album artwork v2" ? "ArtworkV2" : (value == "Solid color" ? "Solid" : "Artwork")));
                             }
+                        }
+                        row-solid-bg := Rectangle {
+                            property <bool> is-match: root.search-query != "" && Actions.setting-matches("Solid background color hex palette swatch manual custom", root.search-query);
+                            visible: State.accent-mode == "Solid";
+                            height: State.accent-mode == "Solid" ? 64px : 0px;
+                            clip: true;
+                            border-radius: 8px;
+                            background: self.is-match ? State.accent.with-alpha(0.11) : transparent;
+                            border-width: self.is-match ? 1.5px : 0px;
+                            border-color: self.is-match ? State.accent : transparent;
+                            opacity: State.transparent-window ? 0.42 : (root.search-query == "" || self.is-match ? 1.0 : 0.45);
+                            HorizontalLayout {
+                                padding-left: row-solid-bg.is-match ? 12px : 0px;
+                                padding-right: row-solid-bg.is-match ? 8px : 0px;
+                                spacing: 14px;
+                                SettingRow {
+                                    label: "Background color";
+                                    description: State.transparent-window ? "Unavailable while Transparent window is enabled." : "Pick a swatch or enter any hex color to generate a matching WCAG palette.";
+                                    highlighted: row-solid-bg.is-match;
+                                    horizontal-stretch: 1;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 0;
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        alignment: end;
+                                        for swatch-hex in ["#141926", "#1E242B", "#14261D", "#2B141D", "#2B1D14", "#14345C", "#D9E4D8", "#E8DFD1"] : Rectangle {
+                                            width: 22px;
+                                            height: 22px;
+                                            border-radius: 11px;
+                                            border-width: State.solid-bg-color == swatch-hex ? 2px : 1px;
+                                            border-color: State.solid-bg-color == swatch-hex ? State.accent : Palette.border;
+                                            background: swatch-hex == "#141926" ? #141926
+                                                : (swatch-hex == "#1E242B" ? #1E242B
+                                                : (swatch-hex == "#14261D" ? #14261D
+                                                : (swatch-hex == "#2B141D" ? #2B141D
+                                                : (swatch-hex == "#2B1D14" ? #2B1D14
+                                                : (swatch-hex == "#14345C" ? #14345C
+                                                : (swatch-hex == "#D9E4D8" ? #D9E4D8 : #E8DFD1))))));
+                                            TouchArea {
+                                                enabled: !State.transparent-window;
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    solid-hex-input.text = swatch-hex;
+                                                    Actions.set-setting("solid-bg-color", swatch-hex);
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 96px;
+                                            height: 30px;
+                                            border-radius: 8px;
+                                            border-width: 1px;
+                                            border-color: solid-hex-input.has-focus ? State.accent : Palette.border;
+                                            background: Palette.panel-2;
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 6px;
+                                                spacing: 6px;
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 14px;
+                                                    height: 14px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    border-radius: 4px;
+                                                    border-width: 1px;
+                                                    border-color: Palette.border;
+                                                    background: State.solid-bg-color-value;
+                                                }
+                                                solid-hex-input := TextInput {
+                                                    horizontal-stretch: 1;
+                                                    text: State.solid-bg-color;
+                                                    color: Palette.text;
+                                                    font-size: 11px;
+                                                    vertical-alignment: center;
+                                                    single-line: true;
+                                                    enabled: !State.transparent-window;
+                                                    accepted => {
+                                                        Actions.set-setting("solid-bg-color", self.text);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        ActionBtn {
+                                            label: "Apply";
+                                            clicked => {
+                                                if (!State.transparent-window) {
+                                                    Actions.set-setting("solid-bg-color", solid-hex-input.text);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !row-solid-bg.is-match : Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
                         }
                         row-immersive-layout := SettingComboRow {
                             label: "Immersive player layout";
@@ -764,11 +863,11 @@ export component SettingsView inherits Rectangle {
                             changed(value) => { Actions.set-setting("immersive-layout", value); }
                         }
                         row-immersive-bg := SettingComboRow {
-                            visible: State.accent-mode == "ArtworkV2";
-                            height: State.accent-mode == "ArtworkV2" ? 54px : 0px;
+                            visible: State.accent-mode == "ArtworkV2" || State.accent-mode == "Solid";
+                            height: (State.accent-mode == "ArtworkV2" || State.accent-mode == "Solid") ? 54px : 0px;
                             clip: true;
                             label: "Immersive background";
-                            description: State.transparent-window ? "Unavailable while Transparent window is enabled." : "Use adaptive v2 colors or the blurred album artwork backdrop.";
+                            description: State.transparent-window ? "Unavailable while Transparent window is enabled." : "Use adaptive palette colors or the blurred album artwork backdrop.";
                             keywords: "immersive background blurred adaptive v2";
                             search-query: root.search-query;
                             options: ["Adaptive colors", "Blurred artwork"];

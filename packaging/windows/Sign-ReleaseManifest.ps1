@@ -22,38 +22,11 @@ $artifactRoot = (Resolve-Path -LiteralPath $ArtifactDirectory).Path
 $manifestName = "MusicPlayer-$Version-SHA256SUMS.txt"
 $manifestPath = Join-Path $artifactRoot $manifestName
 $signaturePath = "$manifestPath.p7s"
-$verifierName = 'Verify-MusicPlayer-ReleaseManifest.ps1'
-$verifierSource = Join-Path $PSScriptRoot $verifierName
-$verifierDestination = Join-Path $artifactRoot $verifierName
-
-if (-not (Test-Path -LiteralPath $verifierSource -PathType Leaf)) {
-    throw "Manifest verifier was not found: $verifierSource"
-}
-Copy-Item -LiteralPath $verifierSource -Destination $verifierDestination -Force
-
-# Sign the shipped verifier before computing its manifest hash.
-$publicCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $PSScriptRoot 'MusicPlayer-Signing.cer'))
-$signingCertificate = Get-Item "Cert:/CurrentUser/My/$($publicCertificate.Thumbprint)"
-$signature = Set-AuthenticodeSignature -FilePath $verifierDestination -Certificate $signingCertificate -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
-if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
-    $signature = Set-AuthenticodeSignature -FilePath $verifierDestination -Certificate $signingCertificate -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.sectigo.com'
-    if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
-        throw 'Release verifier signing or timestamp verification failed.'
-    }
-}
-
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'MusicPlayer-Signing.cer') -Destination $artifactRoot -Force
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SIGNING.md') -Destination $artifactRoot -Force
 
 $candidateAssetNames = @(
     "MusicPlayer-$Version-x64-portable.zip",
     'MusicPlayer-Portable-win-x64.zip',
-    'MusicPlayer-Setup-x64.exe',
-    'SHA256SUMS.txt',
-    'ThirdPartyNotices.md',
-    'MusicPlayer-Signing.cer',
-    'SIGNING.md',
-    $verifierName
+    'MusicPlayer-Setup-x64.exe'
 )
 
 $assetNames = @()

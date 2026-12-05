@@ -30,6 +30,7 @@ export component SyncedLyricsList inherits Rectangle {
     property <int> scroll-seq: State.lyrics-scroll-nonce * 100000 + State.lyrics-active-line;
 
     property <float> untimed-progress: State.progress;
+    property <length> untimed-content-h: col.preferred-height;
     property <length> scroll-target: 0px;
     animate scroll-target {
         duration: State.motion-style == "Off" ? (State.lyrics-timed ? 0ms : 250ms) : (State.lyrics-timed ? Palette.motion-slow : 420ms);
@@ -40,22 +41,31 @@ export component SyncedLyricsList inherits Rectangle {
             return;
         }
         let max-neg = min(0px, flickable.height - col.preferred-height);
-        if (max-neg >= 0px) {
-            root.scroll-target = 0px;
-            return;
+        let target = max-neg >= 0px
+            ? 0px
+            : max-neg * clamp((State.progress - 0.06) / 0.86, 0.0, 1.0);
+        if (target == root.scroll-target) {
+            flickable.content-y = target;
+        } else {
+            root.scroll-target = target;
         }
-        // Lead-in (6%) for song intro and lead-out (8%) for outro, smoothly
-        // proportional to playback progress with frame-synced interpolation.
-        let p = clamp((State.progress - 0.06) / 0.86, 0.0, 1.0);
-        root.scroll-target = max-neg * p;
     }
     changed untimed-progress => {
-        if (!State.lyrics-timed && (State.is-playing || State.progress == 0.0)) {
+        if (!State.lyrics-timed) {
+            root.sync-untimed-scroll();
+        }
+    }
+    changed untimed-content-h => {
+        if (!State.lyrics-timed) {
             root.sync-untimed-scroll();
         }
     }
     changed scroll-target => {
         if (!State.lyrics-scroll-paused) { flickable.content-y = root.scroll-target; }
+    }
+    init => {
+        if (State.lyrics-timed) { root.scroll-to-active(); }
+        else { root.sync-untimed-scroll(); }
     }
 
     function scroll-to-active() {
@@ -89,6 +99,8 @@ export component SyncedLyricsList inherits Rectangle {
         else { root.sync-untimed-scroll(); }
     }
 
+    min-height: 0px;
+    preferred-height: 0px;
     clip: true;
 
     flickable := Flickable {
@@ -297,7 +309,8 @@ export component SyncedLyricsList inherits Rectangle {
             clicked => {
                 State.lyrics-scroll-paused = false;
                 Actions.lyrics-scroll-changed(false);
-                root.scroll-to-active();
+                if (State.lyrics-timed) { root.scroll-to-active(); }
+                else { root.sync-untimed-scroll(); }
             }
         }
 

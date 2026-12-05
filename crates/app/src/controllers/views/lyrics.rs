@@ -542,6 +542,7 @@ impl App {
         state.set_lyrics_scroll_paused(false);
         state.set_lyrics_active_line(-1);
         state.set_lyrics_word_bytes(0);
+        state.set_lyrics_scroll_nonce(state.get_lyrics_scroll_nonce() + 1);
 
         // A provider selected from the lyrics menu is a session override. Keep
         // local lyrics visible as a fallback while that provider is queried,
@@ -739,8 +740,10 @@ impl App {
         state.set_lyrics_source(ss(&matched.source));
         state.set_lyrics_timed(matched.timed);
         state.set_lyrics_searching(false);
+        state.set_lyrics_scroll_paused(false);
         state.set_lyrics_active_line(-1);
         state.set_lyrics_word_bytes(0);
+        state.set_lyrics_scroll_nonce(state.get_lyrics_scroll_nonce() + 1);
         drop(state);
 
         if persist {
