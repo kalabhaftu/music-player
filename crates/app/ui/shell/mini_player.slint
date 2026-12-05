@@ -226,7 +226,7 @@ export component MiniPlayer inherits Rectangle {
                 PlayerSlider {
                     horizontal-stretch: 1;
                     min-width: 36px;
-                    height: 18px;
+                    height: State.seekbar-style == "Wave" ? 20px : 18px;
                     wave-style: State.seekbar-style == "Wave";
                     value: State.progress;
                     commit-on-release: true;

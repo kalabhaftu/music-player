@@ -4,6 +4,9 @@
 //! Everything runs on a dedicated native-message thread; commands are handed
 //! back to the Slint UI thread through a channel drained by the 250 ms clock.
 
+#[cfg(windows)]
+mod imp {
+
 use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -13,7 +16,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, SetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT,
+    CloseHandle, FreeLibrary, GetLastError, SetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM,
+    LRESULT, POINT,
     WPARAM,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryA};
@@ -704,6 +708,7 @@ unsafe fn enable_dark_mode_support(hwnd: HWND) {
         if let Some(flush) = flush_menu_themes {
             flush();
         }
+        FreeLibrary(uxtheme);
     }
 }
 
@@ -808,3 +813,92 @@ pub fn restore_window(hwnd: isize) {
 
 #[cfg(not(windows))]
 pub fn restore_window(_hwnd: isize) {}
+
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+mod imp {
+    use std::sync::mpsc::{self, Receiver, Sender};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MediaCommand {
+        Open,
+        UpdateAvailable,
+        Previous,
+        Play,
+        Pause,
+        PlayPause,
+        Next,
+        Favorite,
+        CycleRepeat,
+        Quit,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    pub struct TrayStatus {
+        pub title: String,
+        pub artist: String,
+        pub playing: bool,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct TrayNotification {
+        pub title: String,
+        pub message: String,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct ActivationPayload {
+        pub verb: String,
+        pub paths: Vec<String>,
+    }
+
+    pub fn parse_activation_args(args: &[String]) -> (String, Vec<String>) {
+        let mut verb = "play".to_string();
+        let mut paths = Vec::new();
+        for arg in args.iter().skip(1) {
+            if let Some(v) = arg.strip_prefix("--verb=") {
+                verb = v.to_lowercase();
+            } else if !arg.starts_with('-') {
+                paths.push(arg.clone());
+            }
+        }
+        (verb, paths)
+    }
+
+    pub fn write_activation_handoff(_args: &[String]) {}
+    pub fn poll_activations() -> Vec<ActivationPayload> {
+        Vec::new()
+    }
+    pub fn acquire_single_instance(_args: &[String]) -> bool {
+        true
+    }
+    pub fn release_single_instance() {}
+
+    pub struct OsIntegration {
+        commands: Receiver<MediaCommand>,
+        command_tx: Sender<MediaCommand>,
+    }
+
+    impl OsIntegration {
+        pub fn start() -> Option<Self> {
+            let (command_tx, commands) = mpsc::channel();
+            Some(Self { commands, command_tx })
+        }
+        pub fn try_command(&self) -> Option<MediaCommand> {
+            self.commands.try_recv().ok()
+        }
+        pub fn command_sender(&self) -> Sender<MediaCommand> {
+            self.command_tx.clone()
+        }
+        pub fn disable_media_key_hook(&self) {}
+        pub fn set_status(&self, _status: TrayStatus) {}
+        pub fn notify(&self, _notification: TrayNotification) -> bool {
+            false
+        }
+    }
+
+    pub fn restore_window(_hwnd: isize) {}
+}
+pub use imp::*;

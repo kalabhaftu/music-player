@@ -25,8 +25,8 @@ impl LibraryWriter {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA temp_store = MEMORY;
-             PRAGMA cache_size = -64000;
-             PRAGMA mmap_size = 268435456;
+             PRAGMA cache_size = -16000;
+             PRAGMA mmap_size = 134217728;
              PRAGMA busy_timeout = 5000;",
         )?;
         super::schema::initialize_schema(&initial_conn)?;

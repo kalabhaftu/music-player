@@ -32,9 +32,9 @@ export component ContentArea inherits Rectangle {
     }
 
     view-stage := Rectangle {
-        x: 0px;
+        width: min(parent.width, 1520px);
+        x: (parent.width - self.width) / 2;
         y: root.route-entering ? (State.motion-style == "Expressive" ? 10px : 4px) : 0px;
-        width: parent.width;
         height: parent.height;
         background: transparent;
         opacity: root.route-entering ? (State.motion-style == "Expressive" ? 0.0 : 0.78) : 1.0;

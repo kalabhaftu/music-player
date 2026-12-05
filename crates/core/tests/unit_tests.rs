@@ -848,3 +848,48 @@ fn ttml_preserves_word_timing_and_backing_voices() {
     assert_eq!(doc.lines[0].backing, "echo");
     assert_eq!(doc.lines[0].words[1].time_ms, 1500);
 }
+
+
+#[test]
+fn ttml_lyrics_offset_preserves_formatted_lines_without_xml_gibberish() {
+    let ttml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml">
+  <body>
+    <div>
+      <p begin="00:01.000" end="00:03.000">Hello world</p>
+      <p begin="00:04.500" end="00:06.000">Second line</p>
+    </div>
+  </body>
+</tt>"#;
+    let editable = music_player_core::lyrics::editable_lyrics(ttml);
+    assert!(!editable.contains("<tt"), "editable lyrics must not expose raw XML");
+    assert!(editable.contains("Hello world"));
+
+    let with_offset = music_player_core::lyrics::apply_lyrics_offset(ttml, 250);
+    assert!(with_offset.starts_with("[offset:250]
+"));
+    assert!(!with_offset.contains("<p "));
+
+    let parsed = music_player_core::lyrics::parse_lyrics(&with_offset);
+    assert_eq!(parsed.offset_ms, 250);
+    assert_eq!(parsed.lines.len(), 2);
+    assert_eq!(parsed.lines[0].text, "Hello world");
+
+    // Also recover gracefully if an existing file already had [offset:...] prepended before TTML.
+    let corrupted = format!("[offset:-150]
+{ttml}");
+    let recovered = music_player_core::lyrics::parse_lyrics(&corrupted);
+    assert_eq!(recovered.offset_ms, -150);
+    assert_eq!(recovered.lines.len(), 2);
+    assert_eq!(recovered.lines[0].text, "Hello world");
+}
+
+#[test]
+fn censored_lyrics_detector_catches_common_variants_across_formats() {
+    assert!(music_player_core::lyrics::is_censored_lyrics("[00:10.00]my ni**a made it"));
+    assert!(music_player_core::lyrics::is_censored_lyrics("what the fu** is going on"));
+    assert!(music_player_core::lyrics::is_censored_lyrics("she a bi**h for real"));
+    assert!(music_player_core::lyrics::is_censored_lyrics(r#"<tt><body><div><p begin="00:01.000">n***as in Paris</p></div></body></tt>"#));
+    assert!(!music_player_core::lyrics::is_censored_lyrics("Instrumental --- bridge"));
+    assert!(!music_player_core::lyrics::is_censored_lyrics("Explicit lyrics with normal words"));
+}

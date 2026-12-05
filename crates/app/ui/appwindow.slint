@@ -68,10 +68,10 @@ export component AppWindow inherits Window {
     title: State.current-title == "" ? "Music Player" : "\{State.current-title} — \{State.current-artist} | Music Player";
     icon: @image-url("../assets/MusicPlayer-dark.png");
     no-frame: State.immersive-player-open || root.immersive-close-pending || State.mini-player-mode;
-    min-width: State.mini-player-mode ? 320px : 720px;
-    min-height: State.mini-player-mode ? 360px : 500px;
-    preferred-width: State.mini-player-mode ? 320px : 1280px;
-    preferred-height: State.mini-player-mode ? 392px : 800px;
+    min-width: State.mini-player-mode ? 280px : 720px;
+    min-height: State.mini-player-mode ? 332px : 500px;
+    preferred-width: State.mini-player-mode ? 296px : 1120px;
+    preferred-height: State.mini-player-mode ? 352px : 700px;
     background: State.transparent-window ? #00000000 : Palette.canvas;
     animate background { duration: Palette.motion-slow; easing: ease-in-out; }
 

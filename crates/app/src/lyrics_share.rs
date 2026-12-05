@@ -1,10 +1,13 @@
-//! Local PNG rendering for selected lyric lines.
+//! Local Spotify-style PNG rendering for selected lyric lines.
 
+#[cfg(windows)]
 use std::ptr;
 
 use image::{imageops, ImageEncoder, Rgba, RgbaImage};
 use music_player_core::Track;
+#[cfg(windows)]
 use windows::core::{w, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Graphics::GdiPlus::{
     FlushIntentionSync, GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName,
     GdipCreateSolidFill, GdipCreateStringFormat, GdipDeleteBrush, GdipDeleteFont,
@@ -16,28 +19,83 @@ use windows::Win32::Graphics::GdiPlus::{
     TextRenderingHintAntiAlias, UnitPixel,
 };
 
-const CARD_WIDTH: u32 = 1080;
-const CARD_HEIGHT: u32 = 1350;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShareCardTheme {
+    Artwork,
+    Vibrant,
+    Midnight,
+    Minimal,
+}
 
-/// Renders an Instagram-style 4:5 lyric card as a shareable PNG.
+impl ShareCardTheme {
+    pub(crate) fn from_label(label: &str) -> Self {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "vibrant" => Self::Vibrant,
+            "midnight" => Self::Midnight,
+            "minimal" | "light" => Self::Minimal,
+            _ => Self::Artwork,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShareCardSize {
+    Portrait,
+    Square,
+    Story,
+}
+
+impl ShareCardSize {
+    pub(crate) fn from_label(label: &str) -> Self {
+        let lower = label.trim().to_ascii_lowercase();
+        if lower.contains("square") || lower.contains("1:1") {
+            Self::Square
+        } else if lower.contains("story") || lower.contains("9:16") {
+            Self::Story
+        } else {
+            Self::Portrait
+        }
+    }
+
+    pub(crate) fn dimensions(self) -> (u32, u32) {
+        match self {
+            Self::Portrait => (1080, 1350),
+            Self::Square => (1080, 1080),
+            Self::Story => (1080, 1920),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CardColors {
+    primary_text: u32,
+    secondary_text: u32,
+    muted_text: u32,
+}
+
+/// Renders a Spotify-inspired lyric card as a shareable PNG.
 pub(crate) fn render_png(
     track: &Track,
     quote_lines: &[String],
     accent: [u8; 3],
+    theme: ShareCardTheme,
+    size: ShareCardSize,
+    show_brand: bool,
 ) -> Result<Vec<u8>, String> {
-    let quote = quote_lines
+    let clean_lines: Vec<String> = quote_lines
         .iter()
-        .map(|line| line.trim())
+        .map(|line| line.trim().to_string())
         .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if quote.is_empty() {
+        .collect();
+    if clean_lines.is_empty() {
         return Err("Select at least one lyric line to share.".into());
     }
-    if quote.chars().count() > 480 {
+    let quote = clean_lines.join("\n");
+    if quote.chars().count() > 520 {
         return Err("Choose fewer lyric lines so the quote fits the share card.".into());
     }
 
+    let (card_w, card_h) = size.dimensions();
     let cover = track
         .artwork_path
         .as_deref()
@@ -49,60 +107,243 @@ pub(crate) fn render_png(
                 .ok()
                 .map(|image| image.to_rgba8())
         });
-    let mut card = make_background(cover.as_ref());
+
+    let dominant = cover
+        .as_ref()
+        .map(extract_vibrant_color)
+        .unwrap_or(accent);
+    let mut card = make_background(cover.as_ref(), dominant, accent, theme, card_w, card_h);
+    let palette = card_colors(theme, dominant);
+
+    // Full-bleed card matching the live preview (no extra outer background frame).
+    let panel_x = 0u32;
+    let panel_y = 0u32;
+    let panel_w = card_w;
+    let panel_h = card_h;
+    let inner_x = 84u32;
+    let inner_y: u32 = match size {
+        ShareCardSize::Square => 84,
+        ShareCardSize::Portrait => 96,
+        ShareCardSize::Story => 140,
+    };
+    let cover_size: u32 = 136;
+
     if let Some(cover) = cover {
-        let cover_tile = resize_crop_to_fill(&cover, 216, 216, imageops::FilterType::Lanczos3);
-        draw_cover_shadow(&mut card, 75, 98, 216);
-        imageops::overlay(&mut card, &cover_tile, 78, 94);
-        draw_cover_border(&mut card, 77, 93, 218);
+        let cover_tile =
+            resize_crop_to_fill(&cover, cover_size, cover_size, imageops::FilterType::Lanczos3);
+        draw_rounded_shadow(&mut card, inner_x, inner_y + 6, cover_size, cover_size, 22, 95);
+        overlay_rounded(&mut card, &cover_tile, inner_x, inner_y, 20);
+        draw_rounded_rect_border(
+            &mut card,
+            inner_x,
+            inner_y,
+            cover_size,
+            cover_size,
+            20,
+            [255, 255, 255],
+            55,
+        );
     }
-    draw_accent_rule(&mut card, accent);
 
     draw_text_layer(
         &mut card,
+        card_w,
+        card_h,
+        panel_x,
+        panel_y,
+        panel_w,
+        panel_h,
+        cover_size,
         &track.title,
         &track.artist,
-        &track.album,
         &quote,
-        accent,
+        palette,
+        show_brand,
     )?;
+
+    apply_rounded_corners(&mut card, 48);
 
     let mut output = Vec::new();
     image::codecs::png::PngEncoder::new(&mut output)
         .write_image(
             card.as_raw(),
-            CARD_WIDTH,
-            CARD_HEIGHT,
+            card_w,
+            card_h,
             image::ExtendedColorType::Rgba8,
         )
         .map_err(|error| format!("Could not encode the lyric card as PNG: {error}"))?;
     Ok(output)
 }
 
-fn make_background(cover: Option<&RgbaImage>) -> RgbaImage {
-    let mut background = cover.map_or_else(
-        || RgbaImage::from_pixel(CARD_WIDTH, CARD_HEIGHT, Rgba([18, 21, 23, 255])),
-        |cover| {
-            let fill = resize_crop_to_fill(
-                cover,
-                CARD_WIDTH,
-                CARD_HEIGHT,
-                imageops::FilterType::Triangle,
-            );
-            imageops::blur(&fill, 34.0)
+fn card_colors(theme: ShareCardTheme, dominant: [u8; 3]) -> CardColors {
+    match theme {
+        ShareCardTheme::Minimal => CardColors {
+            primary_text: 0xFF141614,
+            secondary_text: 0xCC2C312C,
+            muted_text: 0x99495149,
         },
-    );
-    for (x, y, pixel) in background.enumerate_pixels_mut() {
-        let vertical = y as f32 / CARD_HEIGHT as f32;
-        let vignette = 0.21 + vertical * 0.17;
-        let edge = ((x as f32 / CARD_WIDTH as f32 - 0.5).abs() * 0.10).min(0.08);
-        let keep = (vignette - edge).clamp(0.12, 0.34);
-        pixel.0[0] = (pixel.0[0] as f32 * keep).round() as u8;
-        pixel.0[1] = (pixel.0[1] as f32 * keep).round() as u8;
-        pixel.0[2] = (pixel.0[2] as f32 * keep).round() as u8;
-        pixel.0[3] = 255;
+        ShareCardTheme::Vibrant => {
+            let luma = 0.299 * dominant[0] as f32
+                + 0.587 * dominant[1] as f32
+                + 0.114 * dominant[2] as f32;
+            let dark_ink = luma > 178.0;
+            CardColors {
+                primary_text: if dark_ink { 0xFF111311 } else { 0xFFFFFFFF },
+                secondary_text: if dark_ink { 0xCC1E221E } else { 0xD8FFFFFF },
+                muted_text: if dark_ink { 0x992C302C } else { 0xA6FFFFFF },
+            }
+        }
+        ShareCardTheme::Midnight => CardColors {
+            primary_text: 0xFFF7F8F5,
+            secondary_text: 0xC8DCE0DA,
+            muted_text: 0x8EB8BEB6,
+        },
+        ShareCardTheme::Artwork => CardColors {
+            primary_text: 0xFFFFFFFF,
+            secondary_text: 0xD8EEF0EC,
+            muted_text: 0x9AD8DCD6,
+        },
     }
-    background
+}
+
+fn extract_vibrant_color(cover: &RgbaImage) -> [u8; 3] {
+    let small = imageops::resize(cover, 32, 32, imageops::FilterType::Triangle);
+    let mut best = [52u8, 92u8, 122u8];
+    let mut best_score = -1.0f32;
+    let mut sum_r = 0u64;
+    let mut sum_g = 0u64;
+    let mut sum_b = 0u64;
+    let mut count = 0u64;
+
+    for pixel in small.pixels() {
+        let r = pixel.0[0] as f32 / 255.0;
+        let g = pixel.0[1] as f32 / 255.0;
+        let b = pixel.0[2] as f32 / 255.0;
+        sum_r += pixel.0[0] as u64;
+        sum_g += pixel.0[1] as u64;
+        sum_b += pixel.0[2] as u64;
+        count += 1;
+
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let sat = if max > 0.001 { (max - min) / max } else { 0.0 };
+        let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        if luma < 0.14 || luma > 0.86 {
+            continue;
+        }
+        let luma_weight = 1.0 - (luma - 0.45).abs() * 1.4;
+        let score = sat * 1.6 + luma_weight.max(0.0);
+        if score > best_score {
+            best_score = score;
+            best = [pixel.0[0], pixel.0[1], pixel.0[2]];
+        }
+    }
+
+    if best_score < 0.25 && count > 0 {
+        let avg = [
+            (sum_r / count) as u8,
+            (sum_g / count) as u8,
+            (sum_b / count) as u8,
+        ];
+        // Lift very dark/monochrome covers slightly so the gradient still has depth.
+        [
+            avg[0].clamp(38, 175),
+            avg[1].clamp(42, 175),
+            avg[2].clamp(46, 185),
+        ]
+    } else {
+        best
+    }
+}
+
+fn make_background(
+    cover: Option<&RgbaImage>,
+    dominant: [u8; 3],
+    accent: [u8; 3],
+    theme: ShareCardTheme,
+    width: u32,
+    height: u32,
+) -> RgbaImage {
+    match theme {
+        ShareCardTheme::Artwork => {
+            let mut bg = cover.map_or_else(
+                || RgbaImage::from_pixel(width, height, Rgba([22, 26, 24, 255])),
+                |cover| {
+                    let filled =
+                        resize_crop_to_fill(cover, 420, (420 * height) / width, imageops::FilterType::Triangle);
+                    let blurred = imageops::blur(&filled, 2.4);
+                    imageops::resize(&blurred, width, height, imageops::FilterType::Triangle)
+                },
+            );
+            for (_x, y, pixel) in bg.enumerate_pixels_mut() {
+                let fy = y as f32 / height as f32;
+                // Preserve visible album artwork detail while keeping white lyrics crisp (matching preview).
+                let keep = (0.42 - fy * 0.20).clamp(0.18, 0.42);
+                let r = (pixel.0[0] as f32 * keep + 10.0 * (1.0 - keep)).min(255.0);
+                let g = (pixel.0[1] as f32 * keep + 12.0 * (1.0 - keep)).min(255.0);
+                let b = (pixel.0[2] as f32 * keep + 11.0 * (1.0 - keep)).min(255.0);
+                pixel.0 = [r as u8, g as u8, b as u8, 255];
+            }
+            bg
+        }
+        ShareCardTheme::Vibrant => {
+            let mut bg = RgbaImage::new(width, height);
+            let top = [
+                (dominant[0] as f32 * 1.08).min(235.0),
+                (dominant[1] as f32 * 1.08).min(235.0),
+                (dominant[2] as f32 * 1.08).min(235.0),
+            ];
+            let bot = [
+                (dominant[0] as f32 * 0.42).max(16.0),
+                (dominant[1] as f32 * 0.42).max(18.0),
+                (dominant[2] as f32 * 0.48).max(20.0),
+            ];
+            for (x, y, pixel) in bg.enumerate_pixels_mut() {
+                let fx = x as f32 / width as f32;
+                let fy = y as f32 / height as f32;
+                let t = (fy * 0.82 + fx * 0.18).clamp(0.0, 1.0);
+                let r = top[0] * (1.0 - t) + bot[0] * t;
+                let g = top[1] * (1.0 - t) + bot[1] * t;
+                let b = top[2] * (1.0 - t) + bot[2] * t;
+                pixel.0 = [r as u8, g as u8, b as u8, 255];
+            }
+            bg
+        }
+        ShareCardTheme::Midnight => {
+            let mut bg = RgbaImage::new(width, height);
+            let glow = [
+                (dominant[0] as u16 + accent[0] as u16) as f32 * 0.5,
+                (dominant[1] as u16 + accent[1] as u16) as f32 * 0.5,
+                (dominant[2] as u16 + accent[2] as u16) as f32 * 0.5,
+            ];
+            for (x, y, pixel) in bg.enumerate_pixels_mut() {
+                let fx = x as f32 / width as f32;
+                let fy = y as f32 / height as f32;
+                let dx = fx - 0.22;
+                let dy = fy - 0.16;
+                let radial = (1.0 - (dx * dx + dy * dy).sqrt() * 1.45).clamp(0.0, 1.0);
+                let aura = radial * radial * 0.34;
+                let r = (12.0 + glow[0] * aura).min(255.0);
+                let g = (14.0 + glow[1] * aura).min(255.0);
+                let b = (15.0 + glow[2] * aura).min(255.0);
+                pixel.0 = [r as u8, g as u8, b as u8, 255];
+            }
+            bg
+        }
+        ShareCardTheme::Minimal => {
+            let mut bg = RgbaImage::new(width, height);
+            for (x, y, pixel) in bg.enumerate_pixels_mut() {
+                let fx = x as f32 / width as f32;
+                let fy = y as f32 / height as f32;
+                let t = (fx * 0.35 + fy * 0.65).clamp(0.0, 1.0);
+                let r = (242.0 - t * 14.0 + dominant[0] as f32 * 0.03).min(250.0);
+                let g = (240.0 - t * 14.0 + dominant[1] as f32 * 0.03).min(248.0);
+                let b = (235.0 - t * 12.0 + dominant[2] as f32 * 0.03).min(244.0);
+                pixel.0 = [r as u8, g as u8, b as u8, 255];
+            }
+            bg
+        }
+    }
 }
 
 fn resize_crop_to_fill(
@@ -125,39 +366,107 @@ fn resize_crop_to_fill(
     imageops::crop_imm(&resized, left, top, width, height).to_image()
 }
 
-fn draw_cover_shadow(card: &mut RgbaImage, x: u32, y: u32, size: u32) {
-    for dy in 0..size {
-        for dx in 0..size {
-            let shadow = card.get_pixel_mut(x + dx + 3, y + dy + 7);
-            shadow.0[0] = (shadow.0[0] as u16 * 58 / 255) as u8;
-            shadow.0[1] = (shadow.0[1] as u16 * 58 / 255) as u8;
-            shadow.0[2] = (shadow.0[2] as u16 * 58 / 255) as u8;
+fn rounded_rect_sdf(px: f32, py: f32, w: f32, h: f32, r: f32) -> f32 {
+    let cx = px - w * 0.5;
+    let cy = py - h * 0.5;
+    let bx = w * 0.5 - r;
+    let by = h * 0.5 - r;
+    let qx = cx.abs() - bx;
+    let qy = cy.abs() - by;
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    let inside = qx.max(qy).min(0.0);
+    outside + inside - r
+}
+
+fn draw_rounded_rect_border(
+    card: &mut RgbaImage,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    radius: u32,
+    color: [u8; 3],
+    alpha: u8,
+) {
+    let r = radius as f32;
+    let wf = w as f32;
+    let hf = h as f32;
+    for dy in 0..h {
+        let py = y + dy;
+        if py >= card.height() {
+            break;
+        }
+        for dx in 0..w {
+            let px = x + dx;
+            if px >= card.width() {
+                break;
+            }
+            let d = rounded_rect_sdf(dx as f32 + 0.5, dy as f32 + 0.5, wf, hf, r);
+            if d > -1.75 && d < 0.75 {
+                let cov = (1.0 - (d + 0.5).abs()).clamp(0.0, 1.0);
+                let a = (alpha as f32 * cov).round() as u8;
+                blend_rgb(card.get_pixel_mut(px, py), color, a);
+            }
         }
     }
 }
 
-fn draw_cover_border(card: &mut RgbaImage, x: u32, y: u32, size: u32) {
-    for px in x..x + size {
-        blend_rgb(card.get_pixel_mut(px, y), [255, 255, 255], 80);
-        blend_rgb(card.get_pixel_mut(px, y + size - 1), [255, 255, 255], 80);
-    }
-    for py in y..y + size {
-        blend_rgb(card.get_pixel_mut(x, py), [255, 255, 255], 80);
-        blend_rgb(card.get_pixel_mut(x + size - 1, py), [255, 255, 255], 80);
+fn draw_rounded_shadow(
+    card: &mut RgbaImage,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    radius: u32,
+    max_alpha: u8,
+) {
+    let pad = 22i32;
+    let r = radius as f32;
+    let wf = w as f32;
+    let hf = h as f32;
+    for dy in -pad..(h as i32 + pad) {
+        let py = y as i32 + dy;
+        if py < 0 || py >= card.height() as i32 {
+            continue;
+        }
+        for dx in -pad..(w as i32 + pad) {
+            let px = x as i32 + dx;
+            if px < 0 || px >= card.width() as i32 {
+                continue;
+            }
+            let d = rounded_rect_sdf(dx as f32 + 0.5, dy as f32 + 0.5, wf, hf, r);
+            if d < pad as f32 {
+                let falloff = (1.0 - (d.max(0.0) / pad as f32)).clamp(0.0, 1.0);
+                let a = (max_alpha as f32 * falloff * falloff).round() as u8;
+                blend_rgb(card.get_pixel_mut(px as u32, py as u32), [0, 0, 0], a);
+            }
+        }
     }
 }
 
-fn draw_accent_rule(card: &mut RgbaImage, accent: [u8; 3]) {
-    for x in 80..1000 {
-        let fade = if x < 150 {
-            ((x - 80) * 255 / 70) as u8
-        } else if x > 930 {
-            ((1000 - x) * 255 / 70) as u8
-        } else {
-            255
-        };
-        for y in 390..393 {
-            blend_rgb(card.get_pixel_mut(x, y), accent, fade);
+fn overlay_rounded(card: &mut RgbaImage, tile: &RgbaImage, x: u32, y: u32, radius: u32) {
+    let w = tile.width();
+    let h = tile.height();
+    let wf = w as f32;
+    let hf = h as f32;
+    let r = radius as f32;
+    for dy in 0..h {
+        let py = y + dy;
+        if py >= card.height() {
+            break;
+        }
+        for dx in 0..w {
+            let px = x + dx;
+            if px >= card.width() {
+                break;
+            }
+            let d = rounded_rect_sdf(dx as f32 + 0.5, dy as f32 + 0.5, wf, hf, r);
+            if d < 0.75 {
+                let cov = (0.75 - d).clamp(0.0, 1.0);
+                let src = tile.get_pixel(dx, dy).0;
+                let a = (src[3] as f32 * cov).round() as u8;
+                blend_rgb(card.get_pixel_mut(px, py), [src[0], src[1], src[2]], a);
+            }
         }
     }
 }
@@ -171,17 +480,42 @@ fn blend_rgb(target: &mut Rgba<u8>, color: [u8; 3], alpha: u8) {
     target.0[3] = 255;
 }
 
+fn truncate_ellipsis(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let cut = max_chars.saturating_sub(1);
+    let mut out: String = trimmed.chars().take(cut).collect();
+    if let Some(space) = out.rfind(' ') {
+        if space > cut / 2 {
+            out.truncate(space);
+        }
+    }
+    let out = out.trim_end_matches([' ', ',', '-', '(', '[', '/']);
+    format!("{out}…")
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn draw_text_layer(
     card: &mut RgbaImage,
+    card_w: u32,
+    card_h: u32,
+    _panel_x: u32,
+    _panel_y: u32,
+    panel_w: u32,
+    panel_h: u32,
+    cover_size: u32,
     title: &str,
     artist: &str,
-    album: &str,
     quote: &str,
-    accent: [u8; 3],
+    palette: CardColors,
+    show_brand: bool,
 ) -> Result<(), String> {
-    let width = CARD_WIDTH as i32;
-    let height = CARD_HEIGHT as i32;
-    let text_pixels = vec![0u8; CARD_WIDTH as usize * CARD_HEIGHT as usize * 4];
+    let width = card_w as i32;
+    let height = card_h as i32;
+    let text_pixels = vec![0u8; card_w as usize * card_h as usize * 4];
     let mut token = 0usize;
     let input = GdiplusStartupInput {
         GdiplusVersion: 1,
@@ -192,12 +526,28 @@ fn draw_text_layer(
     let mut graphics: *mut GpGraphics = ptr::null_mut();
     let mut family: *mut GpFontFamily = ptr::null_mut();
     let mut title_font: *mut GpFont = ptr::null_mut();
+    let mut artist_font: *mut GpFont = ptr::null_mut();
     let mut body_font: *mut GpFont = ptr::null_mut();
-    let mut quiet_font: *mut GpFont = ptr::null_mut();
-    let mut white_brush: *mut GpSolidFill = ptr::null_mut();
+    let mut footer_font: *mut GpFont = ptr::null_mut();
+    let mut primary_brush: *mut GpSolidFill = ptr::null_mut();
+    let mut secondary_brush: *mut GpSolidFill = ptr::null_mut();
     let mut muted_brush: *mut GpSolidFill = ptr::null_mut();
-    let mut accent_brush: *mut GpSolidFill = ptr::null_mut();
     let mut format: *mut GpStringFormat = ptr::null_mut();
+
+    let display_title = truncate_ellipsis(title, 34);
+    let display_artist = truncate_ellipsis(artist, 42);
+
+    let line_count = quote.lines().count();
+    let char_count = quote.chars().count();
+    let quote_size = if char_count > 340 || line_count > 7 {
+        36.0
+    } else if char_count > 220 || line_count > 5 {
+        44.0
+    } else if char_count > 120 || line_count > 3 {
+        52.0
+    } else {
+        60.0
+    };
 
     let result = (|| -> Result<(), String> {
         check(startup_status)?;
@@ -220,125 +570,122 @@ fn draw_text_layer(
                 ptr::null_mut(),
                 &mut family,
             ))?;
-            check(GdipCreateFont(
-                family,
-                42.0,
-                1, // Bold
-                UnitPixel,
-                &mut title_font,
-            ))?;
-            let quote_size = if quote.chars().count() > 320 {
-                36.0
-            } else if quote.chars().count() > 180 {
-                42.0
-            } else {
-                50.0
-            };
+            check(GdipCreateFont(family, 34.0, 1, UnitPixel, &mut title_font))?;
+            check(GdipCreateFont(family, 25.0, 0, UnitPixel, &mut artist_font))?;
             check(GdipCreateFont(
                 family,
                 quote_size,
-                0,
+                1, // Bold Spotify-style lyrics
                 UnitPixel,
                 &mut body_font,
             ))?;
-            check(GdipCreateFont(family, 23.0, 0, UnitPixel, &mut quiet_font))?;
-            check(GdipCreateSolidFill(0xFFF7F8F5, &mut white_brush))?;
-            check(GdipCreateSolidFill(0xD7E3E5DE, &mut muted_brush))?;
-            let accent_argb = 0xFF00_0000
-                | ((accent[0] as u32) << 16)
-                | ((accent[1] as u32) << 8)
-                | accent[2] as u32;
-            check(GdipCreateSolidFill(accent_argb, &mut accent_brush))?;
+            check(GdipCreateFont(family, 22.0, 1, UnitPixel, &mut footer_font))?;
+            check(GdipCreateSolidFill(
+                palette.primary_text,
+                &mut primary_brush,
+            ))?;
+            check(GdipCreateSolidFill(
+                palette.secondary_text,
+                &mut secondary_brush,
+            ))?;
+            check(GdipCreateSolidFill(palette.muted_text, &mut muted_brush))?;
             check(GdipCreateStringFormat(0, 0, &mut format))?;
             check(GdipSetTextRenderingHint(
                 graphics,
                 TextRenderingHintAntiAlias,
             ))?;
 
+            let inner_x = 84.0f32;
+            let inner_y: f32 = if panel_h >= 1800 {
+                140.0
+            } else if panel_h >= 1200 {
+                96.0
+            } else {
+                84.0
+            };
+            let inner_w = (panel_w as f32 - inner_x * 2.0).max(200.0);
+
+            // Header metadata beside rounded artwork (cleanly spaced, never colliding)
+            let meta_x = inner_x + cover_size as f32 + 30.0;
+            let meta_w = (inner_w - cover_size as f32 - 30.0).max(200.0);
             check(GdipSetStringFormatAlign(format, StringAlignmentNear))?;
             draw_string(
                 graphics,
                 format,
-                accent_brush as *const GpBrush,
+                primary_brush as *const GpBrush,
                 title_font,
-                "LYRIC MOMENT",
+                &display_title,
                 RectF {
-                    X: 332.0,
-                    Y: 105.0,
-                    Width: 650.0,
-                    Height: 42.0,
+                    X: meta_x,
+                    Y: inner_y + 22.0,
+                    Width: meta_w,
+                    Height: 48.0,
                 },
             )?;
             draw_string(
                 graphics,
                 format,
-                white_brush as *const GpBrush,
-                title_font,
-                title,
+                secondary_brush as *const GpBrush,
+                artist_font,
+                &display_artist,
                 RectF {
-                    X: 332.0,
-                    Y: 150.0,
-                    Width: 670.0,
-                    Height: 104.0,
+                    X: meta_x,
+                    Y: inner_y + 78.0,
+                    Width: meta_w,
+                    Height: 38.0,
                 },
             )?;
+
+            // Vertically center the bold lyric quote block inside the middle canvas
+            let area_top = inner_y + cover_size as f32 + 56.0;
+            let footer_y = (panel_h as f32 - inner_y - 36.0).max(area_top + 220.0);
+            let avail_h = (footer_y - area_top - 40.0).max(220.0);
+            let chars_per_line = (inner_w / (quote_size * 0.56)).max(14.0);
+            let est_wrapped_lines: f32 = quote
+                .lines()
+                .map(|line| ((line.chars().count().max(1) as f32) / chars_per_line).ceil())
+                .sum();
+            let est_text_h = (est_wrapped_lines * quote_size * 1.38).min(avail_h);
+            let quote_top = area_top + ((avail_h - est_text_h) * 0.48).max(0.0);
+            let quote_height = (footer_y - quote_top - 24.0).max(200.0);
+            let align = if line_count <= 2 && char_count <= 90 {
+                StringAlignmentCenter
+            } else {
+                StringAlignmentNear
+            };
+            check(GdipSetStringFormatAlign(format, align))?;
             draw_string(
                 graphics,
                 format,
-                muted_brush as *const GpBrush,
-                quiet_font,
-                artist,
+                primary_brush as *const GpBrush,
+                body_font,
+                quote,
                 RectF {
-                    X: 334.0,
-                    Y: 270.0,
-                    Width: 660.0,
-                    Height: 40.0,
+                    X: inner_x,
+                    Y: quote_top,
+                    Width: inner_w,
+                    Height: quote_height,
                 },
             )?;
-            if !album.trim().is_empty() {
+
+            // Optional minimal footer mark
+            if show_brand {
+                check(GdipSetStringFormatAlign(format, StringAlignmentNear))?;
                 draw_string(
                     graphics,
                     format,
                     muted_brush as *const GpBrush,
-                    quiet_font,
-                    album,
+                    footer_font,
+                    "Music Player",
                     RectF {
-                        X: 334.0,
-                        Y: 312.0,
-                        Width: 660.0,
+                        X: inner_x,
+                        Y: footer_y,
+                        Width: inner_w,
                         Height: 36.0,
                     },
                 )?;
             }
 
-            check(GdipSetStringFormatAlign(format, StringAlignmentCenter))?;
-            draw_string(
-                graphics,
-                format,
-                white_brush as *const GpBrush,
-                body_font,
-                quote,
-                RectF {
-                    X: 92.0,
-                    Y: 500.0,
-                    Width: 896.0,
-                    Height: 590.0,
-                },
-            )?;
-            check(GdipSetStringFormatAlign(format, StringAlignmentNear))?;
-            draw_string(
-                graphics,
-                format,
-                muted_brush as *const GpBrush,
-                quiet_font,
-                "Shared from Music Player",
-                RectF {
-                    X: 82.0,
-                    Y: 1230.0,
-                    Width: 900.0,
-                    Height: 42.0,
-                },
-            )?;
             check(GdipFlush(graphics, FlushIntentionSync))?;
         }
         Ok(())
@@ -348,20 +695,23 @@ fn draw_text_layer(
         if !format.is_null() {
             GdipDeleteStringFormat(format);
         }
-        if !accent_brush.is_null() {
-            GdipDeleteBrush(accent_brush as *mut windows::Win32::Graphics::GdiPlus::GpBrush);
-        }
         if !muted_brush.is_null() {
-            GdipDeleteBrush(muted_brush as *mut windows::Win32::Graphics::GdiPlus::GpBrush);
+            GdipDeleteBrush(muted_brush as *mut GpBrush);
         }
-        if !white_brush.is_null() {
-            GdipDeleteBrush(white_brush as *mut windows::Win32::Graphics::GdiPlus::GpBrush);
+        if !secondary_brush.is_null() {
+            GdipDeleteBrush(secondary_brush as *mut GpBrush);
         }
-        if !quiet_font.is_null() {
-            GdipDeleteFont(quiet_font);
+        if !primary_brush.is_null() {
+            GdipDeleteBrush(primary_brush as *mut GpBrush);
+        }
+        if !footer_font.is_null() {
+            GdipDeleteFont(footer_font);
         }
         if !body_font.is_null() {
             GdipDeleteFont(body_font);
+        }
+        if !artist_font.is_null() {
+            GdipDeleteFont(artist_font);
         }
         if !title_font.is_null() {
             GdipDeleteFont(title_font);
@@ -395,6 +745,7 @@ fn draw_text_layer(
     Ok(())
 }
 
+#[cfg(windows)]
 fn draw_string(
     graphics: *mut GpGraphics,
     format: *mut GpStringFormat,
@@ -417,10 +768,174 @@ fn draw_string(
     }
 }
 
+#[cfg(windows)]
 fn check(status: Status) -> Result<(), String> {
     if status.0 == 0 {
         Ok(())
     } else {
         Err(format!("Windows text rendering failed ({})", status.0))
+    }
+}
+
+
+#[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)]
+fn draw_text_layer(
+    card: &mut RgbaImage,
+    _card_w: u32,
+    _card_h: u32,
+    _panel_x: u32,
+    _panel_y: u32,
+    panel_w: u32,
+    panel_h: u32,
+    cover_size: u32,
+    title: &str,
+    artist: &str,
+    quote: &str,
+    palette: CardColors,
+    show_brand: bool,
+) -> Result<(), String> {
+    use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+
+    let font_candidates: &[&str] = &[
+        // macOS
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        // Linux
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+    ];
+    let font_bytes = font_candidates
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .ok_or_else(|| "No system TrueType font found for lyric card rendering.".to_string())?;
+    let font = FontRef::try_from_slice(&font_bytes)
+        .map_err(|_| "Could not parse system font for lyric card rendering.".to_string())?;
+
+    let argb_to_rgba = |c: u32| -> [u8; 4] {
+        [
+            ((c >> 16) & 0xFF) as u8,
+            ((c >> 8) & 0xFF) as u8,
+            (c & 0xFF) as u8,
+            ((c >> 24) & 0xFF) as u8,
+        ]
+    };
+
+    let draw_line = |img: &mut RgbaImage, text: &str, x0: f32, y0: f32, size: f32, color: [u8; 4]| {
+        let scale = PxScale::from(size);
+        let scaled = font.as_scaled(scale);
+        let mut cursor_x = x0;
+        let baseline = y0 + scaled.ascent();
+        let mut prev: Option<ab_glyph::GlyphId> = None;
+        for ch in text.chars() {
+            let gid = font.glyph_id(ch);
+            if let Some(p) = prev {
+                cursor_x += scaled.kern(p, gid);
+            }
+            let glyph = gid.with_scale_and_position(scale, ab_glyph::point(cursor_x, baseline));
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, cov| {
+                    let px = bounds.min.x as i32 + gx as i32;
+                    let py = bounds.min.y as i32 + gy as i32;
+                    if px >= 0 && py >= 0 && (px as u32) < img.width() && (py as u32) < img.height() {
+                        let a = ((cov * color[3] as f32).round() as u32).min(255) as u8;
+                        blend_rgb(img.get_pixel_mut(px as u32, py as u32), [color[0], color[1], color[2]], a);
+                    }
+                });
+            }
+            cursor_x += scaled.h_advance(gid);
+            prev = Some(gid);
+        }
+    };
+
+    let inner_x = 84.0f32;
+    let inner_y: f32 = if panel_h >= 1800 { 140.0 } else if panel_h >= 1200 { 96.0 } else { 84.0 };
+    let inner_w = (panel_w as f32 - inner_x * 2.0).max(200.0);
+    let meta_x = inner_x + cover_size as f32 + 30.0;
+
+    let display_title = truncate_ellipsis(title, 34);
+    let display_artist = truncate_ellipsis(artist, 42);
+    draw_line(card, &display_title, meta_x, inner_y + 22.0, 34.0, argb_to_rgba(palette.primary_text));
+    draw_line(card, &display_artist, meta_x, inner_y + 78.0, 25.0, argb_to_rgba(palette.secondary_text));
+
+    let line_count = quote.lines().count();
+    let char_count = quote.chars().count();
+    let quote_size = if char_count > 340 || line_count > 7 {
+        36.0
+    } else if char_count > 220 || line_count > 5 {
+        44.0
+    } else if char_count > 120 || line_count > 3 {
+        52.0
+    } else {
+        60.0
+    };
+
+    // Word-wrap quote lines to fit inner_w cleanly
+    let max_chars = (inner_w / (quote_size * 0.56)).max(14.0) as usize;
+    let mut wrapped = Vec::new();
+    for raw_line in quote.lines() {
+        let mut current = String::new();
+        for word in raw_line.split_whitespace() {
+            if !current.is_empty() && current.chars().count() + 1 + word.chars().count() > max_chars {
+                wrapped.push(current);
+                current = word.to_string();
+            } else {
+                if !current.is_empty() {
+                    current.push(' ');
+                }
+                current.push_str(word);
+            }
+        }
+        if !current.is_empty() {
+            wrapped.push(current);
+        }
+    }
+
+    let area_top = inner_y + cover_size as f32 + 56.0;
+    let footer_y = (panel_h as f32 - inner_y - 36.0).max(area_top + 220.0);
+    let avail_h = (footer_y - area_top - 40.0).max(220.0);
+    let line_step = quote_size * 1.32;
+    let total_h = (wrapped.len() as f32 * line_step).min(avail_h);
+    let mut y = area_top + ((avail_h - total_h) * 0.48).max(0.0);
+    let ink = argb_to_rgba(palette.primary_text);
+    for line in wrapped {
+        if y + quote_size > footer_y - 16.0 {
+            break;
+        }
+        draw_line(card, &line, inner_x, y, quote_size, ink);
+        y += line_step;
+    }
+
+    if show_brand {
+        draw_line(card, "Music Player", inner_x, footer_y, 22.0, argb_to_rgba(palette.muted_text));
+    }
+    Ok(())
+}
+
+fn apply_rounded_corners(card: &mut RgbaImage, radius: u32) {
+    let width = card.width();
+    let height = card.height();
+    let w = width as f32;
+    let h = height as f32;
+    let r = radius as f32;
+    for (x, y, pixel) in card.enumerate_pixels_mut() {
+        // Fast skip for pixels away from the four corners.
+        if (x >= radius && x < width.saturating_sub(radius))
+            || (y >= radius && y < height.saturating_sub(radius))
+        {
+            continue;
+        }
+        let d = rounded_rect_sdf(x as f32 + 0.5, y as f32 + 0.5, w, h, r);
+        if d >= 0.75 {
+            pixel.0[3] = 0;
+        } else if d > -0.75 {
+            let cov = (0.75 - d) / 1.5;
+            pixel.0[3] = (pixel.0[3] as f32 * cov.clamp(0.0, 1.0)).round() as u8;
+        }
     }
 }

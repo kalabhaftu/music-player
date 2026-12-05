@@ -9,6 +9,8 @@ use std::rc::Rc;
 fn setting_search_aliases(token: &str) -> &'static [&'static str] {
     match token {
         "color" | "colour" => &["color", "colour"],
+        "highlight" => &["selection", "highlight"],
+        "selection" => &["highlight", "selection"],
         "loudness" | "normalize" | "normalise" | "normalization" | "normalisation" | "volume"
         | "leveling" | "level" => &[
             "replaygain",
@@ -52,10 +54,22 @@ fn setting_search_aliases(token: &str) -> &'static [&'static str] {
         "a-b" | "a–b" | "ab" | "loop" | "loops" | "marker" | "markers" => {
             &["a-b", "a–b", "ab", "repeat markers", "loop section"]
         }
-        "seekbar" | "seek-bar" | "progress" | "progress-bar" => {
-            &["seekbar", "seek bar", "progress bar", "track position"]
+        "seekbar" | "seek-bar" | "progress" | "progress-bar" | "wavy" | "wave" | "snake" | "squiggly" => {
+            &["seekbar", "seek bar", "progress bar", "wave", "wavy", "android"]
         }
-        "selection" | "highlight" => &["selection", "highlight", "text selection"],
+        "mini" | "miniplayer" | "compact" | "floating" => {
+            &["mini player", "compact", "floating", "always-on-top"]
+        }
+        "tray" | "minimize" | "notification" => {
+            &["tray", "notification area", "minimize", "background"]
+        }
+        "immersive" | "fullscreen" | "backdrop" => {
+            &["immersive", "backdrop", "blurred", "adaptive"]
+        }
+        "visualizer" | "visualiser" | "bars" | "spectrum" => &["visualizer", "bars", "animation"],
+        "duplicate" | "duplicates" | "dupe" | "dupes" => {
+            &["duplicate", "duplicates", "hide duplicates"]
+        }
         "startup" | "launch" | "cold-start" => &["startup", "launch", "start on login"],
         "transparent" | "acrylic" | "mica" | "glass" => {
             &["transparent", "transparency", "acrylic", "mica", "glass"]
@@ -70,18 +84,36 @@ fn setting_search_aliases(token: &str) -> &'static [&'static str] {
     }
 }
 
-/// Matches a settings query case-insensitively, with synonym-aware AND tokens.
+fn normalize_search_text(text: &str) -> String {
+    text.to_lowercase()
+        .replace(['–', '—', '-', '_', '/', ':'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Matches a settings query case-insensitively, with punctuation-insensitive
+/// normalization and synonym-aware AND tokens.
 pub(crate) fn setting_matches_query(haystack: &str, query: &str) -> bool {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return false;
     }
-    let h = haystack.to_lowercase();
+    let h_raw = haystack.to_lowercase();
+    let h_norm = normalize_search_text(haystack);
+    let h_compact = h_norm.replace(' ', "");
     q.split_whitespace().all(|token| {
-        h.contains(token)
+        let token_norm = normalize_search_text(token);
+        let token_compact = token_norm.replace(' ', "");
+        h_raw.contains(token)
+            || (!token_norm.is_empty() && h_norm.contains(&token_norm))
+            || (token_compact.len() >= 2 && h_compact.contains(&token_compact))
             || setting_search_aliases(token)
                 .iter()
-                .any(|alias| h.contains(alias))
+                .any(|alias| h_raw.contains(alias) || h_norm.contains(alias))
+            || setting_search_aliases(&token_compact)
+                .iter()
+                .any(|alias| h_raw.contains(alias) || h_norm.contains(alias))
     })
 }
 
@@ -126,6 +158,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
             if app.ui.global::<State>().get_mini_player_mode() {
                 let _ = app.store.set_setting("mini-window-width", &w.to_string());
                 let _ = app.store.set_setting("mini-window-height", &h.to_string());
+                native_io::save_mini_window_placement(hwnd, &app.store);
             } else {
                 let _ = app.store.set_setting("window-width", &w.to_string());
                 let _ = app.store.set_setting("window-height", &h.to_string());

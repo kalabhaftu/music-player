@@ -327,49 +327,25 @@ pub fn lyric_match_score(
     (coverage * 0.78 + precision * 0.22) * 0.78 + artist_score
 }
 
-/// Detects if lyrics contain censored profanity (e.g. `f***`, `b****`, `n****`, `s***`, `***`).
+/// Detects if lyrics contain censored profanity across plain, LRC, TTML, and
+/// structured JSON lyrics (e.g. `f***`, `fu**`, `b****`, `bi**h`, `n****`,
+/// `ni**a`, `sh*t`, `p***y`, `a**`, `***`, `[censored]`).
 pub fn is_censored_lyrics(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    if lower.contains("[censored]") || lower.contains("[bleep]") {
-        return true;
-    }
-    for word in lower.split_whitespace() {
-        let clean: String = word
-            .chars()
-            .filter(|c| c.is_alphabetic() || *c == '*' || *c == '-' || *c == '#' || *c == '_')
-            .collect();
-        if clean.contains('*') || clean.contains('#') || clean.contains('_') || clean.contains('-')
-        {
-            if clean.starts_with("f*")
-                || clean.starts_with("f-")
-                || clean.starts_with("f#")
-                || clean.starts_with("b*")
-                || clean.starts_with("b-")
-                || clean.starts_with("n*")
-                || clean.starts_with("n-")
-                || clean.starts_with("s*")
-                || clean.starts_with("s-")
-                || clean.starts_with("p*")
-                || clean.starts_with("c*")
-                || clean.starts_with("d*")
-                || clean.starts_with("a**")
-                || clean.contains("f**")
-                || clean.contains("f--")
-                || clean.contains("b**")
-                || clean.contains("b--")
-                || clean.contains("n**")
-                || clean.contains("sh*")
-                || clean == "***"
-                || clean == "****"
-                || clean == "*****"
-                || clean.contains("***")
-                || clean.contains("---")
-            {
-                return true;
-            }
-        }
-    }
-    false
+    static CENSORED_RE: OnceLock<Regex> = OnceLock::new();
+    let re = CENSORED_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:\[(?:censored|bleep|clean)\]|\b(?:n[i*]?\*{2,}\w*|n\*{1,}[a-z]*|f[u*]?\*{1,}[ck]\w*|f[u*]?\*{2,}\w*|f[-#]{2,}\w*|b[i*]?t?\*{2,}\w*|b\*{1,}tch\w*|b[-#]{2,}\w*|s[h*]?\*{1,}t\w*|s[h*]?\*{2,}\w*|p[u*]?\*{2,}y?\w*|a\*{2,}\w*|a\*s\b|c[u*]?\*{2,}\w*|d[i*]?\*{2,}k?\w*|m\*{2,}f\*{2,}\w*|wh\*{2,}e?s?\b)|\*{3,})",
+        )
+        .expect("valid censored lyrics regex")
+    });
+
+    let extracted = crate::lyrics::display_plain_lyrics(text);
+    let inspect = if extracted.trim().is_empty() {
+        text
+    } else {
+        extracted.as_str()
+    };
+    re.is_match(inspect)
 }
 
 pub fn select_lyrics_match(

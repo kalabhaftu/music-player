@@ -1,4 +1,4 @@
-name: Windows Release
+name: Cross-Platform Release
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag or version to build (e.g. v2.2.0; required for a signed release)
+        description: Tag or version to build (e.g. v2.3.0; required for a signed release)
         required: false
         default: ''
       create_signed_tag:
@@ -23,6 +23,9 @@ jobs:
   release-win-x64:
     name: Build & Package · Windows x64
     runs-on: windows-2022
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -275,3 +278,100 @@ jobs:
           } else {
             gh release create $tag @assets --title "Music Player $tag" --notes-file $notesFile --verify-tag
           }
+
+  release-macos:
+    name: Build & Package · macOS ${{ matrix.arch }} (Self-Signed)
+    needs: [release-win-x64]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - arch: x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Install VLC runtime for bundling
+        run: brew install --cask vlc
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }} --bin music-player-app
+      - name: Package self-signed .app and .dmg
+        run: |
+          chmod +x packaging/macos/package-macos.sh
+          ./packaging/macos/package-macos.sh \
+            "${{ needs.release-win-x64.outputs.version }}" \
+            "${{ matrix.arch }}" \
+            "target/${{ matrix.target }}/release/music-player-app" \
+            "artifacts/release-assets"
+      - name: Upload macOS workflow artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: music-player-macos-${{ matrix.arch }}
+          path: artifacts/release-assets/MusicPlayer-*-macos-${{ matrix.arch }}.dmg*
+          if-no-files-found: error
+      - name: Upload macOS assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.release-win-x64.outputs.tag }}"
+          VER="${{ needs.release-win-x64.outputs.version }}"
+          gh release upload "$TAG" \
+            "artifacts/release-assets/MusicPlayer-${VER}-macos-${{ matrix.arch }}.dmg" \
+            "artifacts/release-assets/MusicPlayer-${VER}-macos-${{ matrix.arch }}.dmg.sha256" \
+            --clobber
+
+  release-linux-x64:
+    name: Build & Package · Linux x86_64
+    needs: [release-win-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Linux build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libfontconfig1-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libgtk-3-dev libvlc-dev vlc file
+          curl -fSL --retry 3 -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary
+        run: cargo build --release --bin music-player-app
+      - name: Package Linux AppImage and tar.gz
+        run: |
+          chmod +x packaging/linux/package-linux.sh
+          ./packaging/linux/package-linux.sh \
+            "${{ needs.release-win-x64.outputs.version }}" \
+            "target/release/music-player-app" \
+            "artifacts/release-assets"
+      - name: Upload Linux workflow artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: music-player-linux-x86_64
+          path: artifacts/release-assets/MusicPlayer-*-linux-x86_64.*
+          if-no-files-found: error
+      - name: Upload Linux assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.release-win-x64.outputs.tag }}"
+          VER="${{ needs.release-win-x64.outputs.version }}"
+          gh release upload "$TAG" \
+            "artifacts/release-assets/MusicPlayer-${VER}-linux-x86_64.AppImage" \
+            "artifacts/release-assets/MusicPlayer-${VER}-linux-x86_64.AppImage.sha256" \
+            "artifacts/release-assets/MusicPlayer-${VER}-linux-x86_64.tar.gz" \
+            "artifacts/release-assets/MusicPlayer-${VER}-linux-x86_64.tar.gz.sha256" \
+            --clobber

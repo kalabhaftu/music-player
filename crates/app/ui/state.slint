@@ -214,6 +214,10 @@ export global State {
     in property <string> edit-lyrics-source-label: "";
     in-out property <string> edit-lyrics-text: "";
     in-out property <string> edit-lyrics-offset: "0";
+    in-out property <string> share-lyrics-theme: "Artwork";
+    in-out property <string> share-lyrics-size: "Portrait (4:5)";
+    in-out property <bool> share-lyrics-show-brand: true;
+    in property <string> share-lyrics-preview: "";
     in-out property <bool> edit-lyrics-sidecar: true;
 
     // ---- Audio / equalizer ----
@@ -290,6 +294,8 @@ export global State {
     in-out property <bool> hide-exact-duplicates: true;
     in-out property <bool> autoplay-similar: true;
     in-out property <string> sleep-timer-choice: "Off";
+    in property <string> sleep-timer-remaining: "";
+    in-out property <bool> show-playback-visualizer: true;
     in-out property <bool> auto-open-side-panel: true;
     in-out property <bool> auto-load-lyrics: true;
     in-out property <string> lyrics-provider: "LRCLIB";
@@ -490,6 +496,7 @@ export global Actions {
     callback lyrics-scroll-changed(bool); // user scrolled away / resumed
     callback toggle-lyrics-share-mode();
     callback toggle-lyrics-share-line(int);
+    callback open-share-lyrics-modal();
     callback export-lyrics-share-card();
     callback select-lyrics-session-provider(string);
     callback select-lyrics-session-style(string);

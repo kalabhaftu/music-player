@@ -14,19 +14,53 @@ pub use lrclib::{
 pub use parser::{format_lrc, parse_lrc, plain_text};
 pub use sidecar::{has_sidecar, read_sidecar, remove_sidecar, sidecar_path, write_sidecar};
 
-/// Parses synced text while allowing existing callers to handle plain text.
-pub fn parse_lyrics(raw: &str) -> LyricsDocument {
-    if raw
-        .trim_start_matches('\u{feff}')
+fn extract_leading_offset(raw: &str) -> (Option<i64>, String) {
+    let mut offset_ms = None;
+    let mut output = String::with_capacity(raw.len());
+    for line in raw.split_inclusive('\n') {
+        let content = line
+            .trim_start_matches('\u{feff}')
+            .trim_end_matches(['\r', '\n'])
+            .trim();
+        let parsed_offset = content
+            .strip_prefix('[')
+            .and_then(|tag| tag.strip_suffix(']'))
+            .and_then(|tag| tag.split_once(':'))
+            .filter(|(key, _)| key.eq_ignore_ascii_case("offset"))
+            .and_then(|(_, val)| val.trim().parse::<i64>().ok());
+        if let Some(ms) = parsed_offset {
+            offset_ms = Some(ms);
+        } else {
+            output.push_str(line);
+        }
+    }
+    (offset_ms, output)
+}
+
+fn is_ttml_payload(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}')
         .trim_start()
         .starts_with('<')
-    {
-        return ttml::parse_ttml(raw)
+}
+
+/// Parses synced text while allowing existing callers to handle plain text.
+pub fn parse_lyrics(raw: &str) -> LyricsDocument {
+    let (leading_offset, stripped) = extract_leading_offset(raw);
+    if is_ttml_payload(&stripped) {
+        let mut doc = ttml::parse_ttml(&stripped)
             .map(|(document, _)| document)
             .unwrap_or_default();
+        if let Some(ms) = leading_offset {
+            doc.offset_ms = ms;
+        }
+        return doc;
     }
-    if let Some(value) = raw.strip_prefix(DOCUMENT_MARKER) {
-        return serde_json::from_str(value).unwrap_or_default();
+    if let Some(value) = stripped.strip_prefix(DOCUMENT_MARKER) {
+        let mut doc: LyricsDocument = serde_json::from_str(value).unwrap_or_default();
+        if let Some(ms) = leading_offset {
+            doc.offset_ms = ms;
+        }
+        return doc;
     }
     let karaoke = parser::parse_karaoke_lrc(raw);
     if !karaoke.lines.is_empty() {
@@ -36,14 +70,22 @@ pub fn parse_lyrics(raw: &str) -> LyricsDocument {
 }
 
 pub fn display_plain_lyrics(raw: &str) -> String {
-    if raw
-        .trim_start_matches('\u{feff}')
-        .trim_start()
-        .starts_with('<')
-    {
-        return ttml::parse_ttml(raw)
+    let (_, stripped) = extract_leading_offset(raw);
+    if is_ttml_payload(&stripped) {
+        return ttml::parse_ttml(&stripped)
             .map(|(_, plain)| plain)
             .unwrap_or_default();
+    }
+    if let Some(value) = stripped.strip_prefix(DOCUMENT_MARKER) {
+        if let Ok(doc) = serde_json::from_str::<LyricsDocument>(value) {
+            return doc
+                .lines
+                .into_iter()
+                .map(|line| line.text)
+                .filter(|line| !line.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
     }
     plain_text(raw)
 }
@@ -59,7 +101,14 @@ fn serialize_document(document: &LyricsDocument) -> Option<String> {
 
 /// A portable text format for editing a provider's structured result.
 pub fn editable_lyrics(raw: &str) -> String {
-    if let Some(value) = raw.strip_prefix(DOCUMENT_MARKER) {
+    let (_, stripped) = extract_leading_offset(raw);
+    if is_ttml_payload(&stripped) {
+        let formatted = ttml::parse_ttml(&stripped)
+            .map(|(document, _)| format_lrc(&document))
+            .unwrap_or_default();
+        return without_offset_metadata(&formatted);
+    }
+    if let Some(value) = stripped.strip_prefix(DOCUMENT_MARKER) {
         let formatted = serde_json::from_str(value)
             .map(|document| format_lrc(&document))
             .unwrap_or_default();
@@ -69,9 +118,9 @@ pub fn editable_lyrics(raw: &str) -> String {
 }
 
 /// Replaces any existing LRC offset tag while preserving the lyric lines and
-/// their timestamps exactly as entered in the editor.
+/// their timestamps cleanly (converting structured TTML/JSON inputs to LRC).
 pub fn apply_lyrics_offset(raw: &str, offset_ms: i64) -> String {
-    let body = without_offset_metadata(raw);
+    let body = editable_lyrics(raw);
     if offset_ms == 0 {
         body
     } else if body.is_empty() {

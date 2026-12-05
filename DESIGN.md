@@ -61,7 +61,7 @@ When artwork is missing, player surfaces use the Music Player headphones fallbac
 ## 2. Window & Layout Geometry
 
 - **Main Window (`AppWindow` in `crates/app/ui/appwindow.slint`):**
-  - Preferred size: `1280px × 800px`; minimum size: `720px × 500px`. Saved normal sizes are restored up to `2160px × 1440px`; unavailable monitor placements are clamped back into the nearest work area. The mini player defaults to `320px × 392px` and saves its own size and placement.
+  - Preferred size: `1280px × 800px`; minimum size: `720px × 500px`. Saved normal sizes are logical pixels; saved screen positions are restored within the nearest work area, and legacy placements are centered once during migration. The mini player defaults to `320px × 360px` and saves its own logical size and screen position.
   - Standard native OS frame in normal browsing; frameless (`no-frame: true`) with custom `FramelessWindowChrome` only when `State.immersive-player-open` is active.
   - On ultrawide windows, the library view is centered in a `1680px` maximum content area. Grid views add columns as space grows instead of stretching cards; immersive content keeps its own narrower `1440px` cap.
 - **Left Navigation Rail (`shell/sidebar.slint`):**

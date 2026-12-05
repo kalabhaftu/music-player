@@ -1,3 +1,6 @@
+
+#[cfg(windows)]
+mod imp {
 use crate::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{CloseRequestResponse, ComponentHandle};
@@ -840,3 +843,37 @@ impl App {
         }
     }
 }
+
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use crate::*;
+
+    pub(crate) struct VideoHost {
+        pub(crate) repeat_current: bool,
+    }
+
+    impl VideoHost {
+        pub(crate) fn set_track(&self, _track: &Track, _speed: f32) {}
+    }
+
+    impl App {
+        pub(crate) fn ensure_video_window(&mut self, _track: &Track) -> isize {
+            0
+        }
+        pub(crate) fn schedule_video_surface_attach(&mut self, _video_path: String) {}
+        pub(crate) fn close_video_window(&mut self, _pause_video: bool) {}
+        pub(crate) fn sync_video_window(&self) {}
+        pub(crate) fn resize_video_host(&mut self) {}
+        pub(crate) fn set_video_fullscreen(&mut self, fullscreen: bool) {
+            let state = self.ui.global::<State>();
+            state.set_immersive_fullscreen(fullscreen);
+            drop(state);
+            self.ui.window().set_fullscreen(fullscreen);
+            self.sync_window_mode();
+            self.publish_appearance();
+        }
+    }
+}
+pub(crate) use imp::*;

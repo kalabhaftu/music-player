@@ -1,0 +1,461 @@
+import { State, Actions } from "../state.slint";
+import { LyricLineItem } from "../models.slint";
+import { Palette, DelayedTooltip } from "palette.slint";
+import { IcBtn, CustomSelect } from "controls.slint";
+
+export component SyncedLyricsList inherits Rectangle {
+    in property <bool> left-aligned: false;
+    in property <length> top-pad: 100px;
+    in property <length> bottom-pad: 220px;
+    in property <length> side-pad: 12px;
+    in property <length> max-line-width: 720px;
+    in property <length> active-font-size: 27px;
+    in property <length> inactive-font-size: 19px;
+    in property <int> active-font-weight: 800;
+    in property <int> inactive-font-weight: 600;
+    in property <length> active-pad-v: 14px;
+    in property <length> inactive-pad-v: 10px;
+    in property <color> active-color: Palette.text;
+    in property <color> inactive-color: Palette.muted;
+    in property <float> inactive-opacity: 0.42;
+    in property <length> inactive-blur: 0px;
+    in property <color> hover-bg: Palette.overlay;
+    in property <color> resume-bg: Palette.raised;
+
+    property <string> display-style: State.lyrics-session-style != "" ? State.lyrics-session-style : State.lyrics-style;
+    property <duration> lyric-transition: Palette.motion-slow;
+
+    property <length> active-line-y: -1px;
+    property <length> active-line-h: 0px;
+    property <int> scroll-seq: State.lyrics-scroll-nonce * 100000 + State.lyrics-active-line;
+
+    property <float> untimed-progress: State.progress;
+    property <length> scroll-target: 0px;
+    animate scroll-target {
+        duration: State.motion-style == "Off" ? (State.lyrics-timed ? 0ms : 250ms) : (State.lyrics-timed ? Palette.motion-slow : 420ms);
+        easing: State.lyrics-timed ? ease-out : linear;
+    }
+    function sync-untimed-scroll() {
+        if (!State.has-lyrics || State.lyrics-timed || State.lyrics-scroll-paused || root.height <= 0px) {
+            return;
+        }
+        let max-neg = min(0px, flickable.height - col.preferred-height);
+        if (max-neg >= 0px) {
+            root.scroll-target = 0px;
+            return;
+        }
+        // Lead-in (6%) for song intro and lead-out (8%) for outro, smoothly
+        // proportional to playback progress with frame-synced interpolation.
+        let p = clamp((State.progress - 0.06) / 0.86, 0.0, 1.0);
+        root.scroll-target = max-neg * p;
+    }
+    changed untimed-progress => {
+        if (!State.lyrics-timed && (State.is-playing || State.progress == 0.0)) {
+            root.sync-untimed-scroll();
+        }
+    }
+    changed scroll-target => {
+        if (!State.lyrics-scroll-paused) { flickable.content-y = root.scroll-target; }
+    }
+
+    function scroll-to-active() {
+        if (!State.lyrics-timed || State.lyrics-scroll-paused) {
+            return;
+        }
+        if (State.lyrics-active-line < 0) {
+            root.scroll-target = 0px;
+            return;
+        }
+        if (root.active-line-y < 0px) {
+            return;
+        }
+        let max-neg = min(0px, flickable.height - col.preferred-height);
+        let center-y = -(root.active-line-y + root.active-line-h / 2 - root.height / 2);
+        let target = max(max-neg, min(0px, center-y));
+        if (target == root.scroll-target) {
+            flickable.content-y = target;
+        } else {
+            root.scroll-target = target;
+        }
+    }
+
+    changed active-line-y => { root.scroll-to-active(); }
+    changed scroll-seq => {
+        if (State.lyrics-timed) { root.scroll-to-active(); }
+        else { root.sync-untimed-scroll(); }
+    }
+    changed height => {
+        if (State.lyrics-timed) { root.scroll-to-active(); }
+        else { root.sync-untimed-scroll(); }
+    }
+
+    clip: true;
+
+    flickable := Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: col.height;
+
+        flicked => {
+            if (!State.lyrics-scroll-paused) {
+                root.scroll-target = self.content-y;
+                State.lyrics-scroll-paused = true;
+                Actions.lyrics-scroll-changed(true);
+            }
+        }
+
+        col := VerticalLayout {
+            width: flickable.width;
+            height: self.preferred-height;
+            alignment: start;
+            padding-top: root.top-pad;
+            padding-bottom: root.bottom-pad;
+            padding-left: root.side-pad;
+            padding-right: root.side-pad;
+            spacing: 4px;
+
+            for line[index] in State.lyrics-lines : line-box := Rectangle {
+                width: 100%;
+                height: line-inner.preferred-height;
+                border-radius: 12px;
+                background: line.selected
+                    ? Palette.selection.with-alpha(0.14)
+                    : (line-ta.has-hover && State.lyrics-timed ? root.hover-bg : transparent);
+                border-width: line.selected ? 1px : 0px;
+                border-color: Palette.selection.with-alpha(0.42);
+                animate background { duration: Palette.motion-fast; }
+
+                property <bool> is-current: index == State.lyrics-active-line;
+                property <int> focus-distance: State.lyrics-active-line < 0 ? 999 : (index > State.lyrics-active-line ? index - State.lyrics-active-line : State.lyrics-active-line - index);
+                property <float> falloff-opacity: focus-distance == 999 ? root.inactive-opacity : (focus-distance == 1 ? max(root.inactive-opacity, 0.62) : (focus-distance == 2 ? max(root.inactive-opacity, 0.50) : (focus-distance == 3 ? max(root.inactive-opacity, 0.42) : root.inactive-opacity)));
+                property <length> line-blur: !State.lyrics-timed || State.lyrics-active-line < 0 || is-current || root.inactive-blur <= 0px
+                    ? 0px
+                    : (focus-distance == 1 ? min(root.inactive-blur, 0.8px) : (focus-distance == 2 ? min(root.inactive-blur, 1.2px) : (focus-distance == 3 ? min(root.inactive-blur, 1.8px) : root.inactive-blur)));
+                property <length> box-y: self.y;
+                changed is-current => {
+                    if (self.is-current && self.y > 0px) {
+                        root.active-line-y = self.y;
+                        root.active-line-h = self.height;
+                    }
+                }
+                changed box-y => {
+                    if (self.is-current) {
+                        root.active-line-y = self.y;
+                        root.active-line-h = self.height;
+                    }
+                }
+                init => {
+                    if (self.is-current && self.y > 0px) {
+                        root.active-line-y = self.y;
+                        root.active-line-h = self.height;
+                    }
+                }
+
+                line-ta := TouchArea {
+                    mouse-cursor: State.lyrics-share-mode || (State.lyrics-timed && State.seek-from-lyrics) ? pointer : default;
+                    clicked => {
+                        if (State.lyrics-share-mode) {
+                            Actions.toggle-lyrics-share-line(index);
+                        } else if (State.lyrics-timed && State.seek-from-lyrics) {
+                            Actions.seek-to-lyric(index);
+                        }
+                    }
+                }
+
+                line-inner := VerticalLayout {
+                    width: min(parent.width, root.max-line-width);
+                    x: max(0px, (parent.width - self.width) / 2);
+                    padding-top: line-box.is-current ? root.active-pad-v : root.inactive-pad-v;
+                    padding-bottom: line-box.is-current ? root.active-pad-v : root.inactive-pad-v;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    alignment: center;
+
+                    if !line-box.is-current || !line.has-words || root.display-style != "Word by word" : Rectangle {
+                        width: 100%;
+                        height: regular-text.preferred-height;
+                        clip: true;
+                        if !line-box.is-current && line-box.line-blur > 0px : Text {
+                            x: line-box.line-blur * 0.35;
+                            y: line-box.line-blur * 0.2;
+                            width: 100%;
+                            height: parent.height;
+                            text: line.text;
+                            color: root.inactive-color;
+                            opacity: line-box.falloff-opacity * 0.24;
+                            font-size: root.inactive-font-size;
+                            font-weight: root.inactive-font-weight;
+                            vertical-alignment: center;
+                            horizontal-alignment: root.left-aligned ? left : center;
+                            wrap: word-wrap;
+                            animate opacity { duration: root.lyric-transition; }
+                        }
+                        regular-text := Text {
+                            width: 100%;
+                            text: line.text;
+                            color: line-box.is-current ? root.active-color : root.inactive-color;
+                            opacity: line-box.is-current ? 1.0 : (line-ta.has-hover ? 0.9 : line-box.falloff-opacity);
+                            font-size: line-box.is-current ? root.active-font-size : root.inactive-font-size;
+                            font-weight: line-box.is-current ? root.active-font-weight : root.inactive-font-weight;
+                            vertical-alignment: center;
+                            horizontal-alignment: root.left-aligned ? left : center;
+                            wrap: word-wrap;
+                            animate color { duration: root.lyric-transition; }
+                            animate opacity { duration: root.lyric-transition; }
+                        }
+                    }
+                    if line-box.is-current && line.has-words && root.display-style == "Word by word" : Rectangle {
+                        width: 100%;
+                        height: word-measure.preferred-height;
+                        property <int> sung: State.lyrics-word-bytes;
+                        changed sung => { word-text.set-selection-offsets(0, self.sung); }
+                        init => { word-text.set-selection-offsets(0, self.sung); }
+                        word-measure := Text {
+                            width: 100%;
+                            text: line.text;
+                            font-size: root.active-font-size;
+                            font-weight: root.active-font-weight;
+                            horizontal-alignment: root.left-aligned ? left : center;
+                            wrap: word-wrap;
+                            opacity: 0;
+                        }
+                        word-text := TextInput {
+                            width: 100%;
+                            height: 100%;
+                            text: line.text;
+                            font-size: root.active-font-size;
+                            font-weight: root.active-font-weight;
+                            horizontal-alignment: root.left-aligned ? left : center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            single-line: false;
+                            enabled: false;
+                            color: root.inactive-color;
+                            selection-foreground-color: root.active-color;
+                            selection-background-color: transparent;
+                        }
+                    }
+                    if root.display-style == "Word by word" && line.backing != "" : Text {
+                        width: 100%;
+                        text: line.backing;
+                        color: line-box.is-current ? root.active-color : root.inactive-color;
+                        opacity: line-box.is-current ? 0.62 : root.inactive-opacity;
+                        font-size: root.inactive-font-size;
+                        horizontal-alignment: root.left-aligned ? left : center;
+                        wrap: word-wrap;
+                    }
+                    if root.display-style == "Word by word" && line.translation != "" : Text {
+                        width: 100%;
+                        text: line.translation;
+                        color: root.inactive-color;
+                        opacity: line-box.is-current ? 0.9 : root.inactive-opacity;
+                        font-size: root.inactive-font-size;
+                        horizontal-alignment: root.left-aligned ? left : center;
+                        wrap: word-wrap;
+                    }
+                    if root.display-style == "Word by word" && line.romanization != "" && line.romanization != line.translation : Text {
+                        width: 100%;
+                        text: line.romanization;
+                        color: root.inactive-color;
+                        opacity: line-box.is-current ? 0.72 : root.inactive-opacity;
+                        font-size: root.inactive-font-size;
+                        horizontal-alignment: root.left-aligned ? left : center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+
+    if State.lyrics-scroll-paused : resume-btn := Rectangle {
+        x: parent.width - 52px;
+        y: parent.height - 52px;
+        width: 38px;
+        height: 38px;
+        border-radius: 19px;
+        border-width: 1px;
+        border-color: resume-ta.has-hover ? State.accent : State.accent.with-alpha(0.55);
+        background: resume-ta.has-hover ? State.accent : root.resume-bg;
+        drop-shadow-offset-x: 0px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #00000073;
+        animate background { duration: Palette.motion-fast; }
+
+        Image {
+            source: @image-url("../../assets/icons/locate.svg");
+            width: 18px;
+            height: 18px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            colorize: resume-ta.has-hover ? Palette.accent-ink : State.accent;
+        }
+
+        resume-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                State.lyrics-scroll-paused = false;
+                Actions.lyrics-scroll-changed(false);
+                root.scroll-to-active();
+            }
+        }
+
+        DelayedTooltip {
+            text: State.lyrics-timed ? "Jump to current lyric" : "Resume slow lyrics scroll";
+            active: resume-ta.has-hover;
+            pressed: resume-ta.pressed;
+            anchor-x: resume-ta.absolute-position.x;
+            anchor-y: resume-ta.absolute-position.y;
+            anchor-width: resume-ta.width;
+            anchor-height: resume-ta.height;
+        }
+    }
+}
+
+
+component LyricsMenuRow inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    callback clicked();
+    height: 32px;
+    border-radius: 6px;
+    background: hit.has-hover ? Palette.hover : transparent;
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 8px;
+        spacing: 9px;
+        VerticalLayout {
+            width: 14px;
+            height: 32px;
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 14px;
+                height: 14px;
+                colorize: hit.has-hover ? Palette.text : Palette.muted;
+            }
+        }
+        Text {
+            text: root.label;
+            color: hit.has-hover ? Palette.text : Palette.text-subtle;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component LyricsMenuButton inherits Rectangle {
+    property <bool> is-open: menu.is-open;
+    property <length> menu-height: State.has-lyrics ? 228px : 192px;
+
+    width: 34px;
+    height: 34px;
+
+    IcBtn {
+        icon: @image-url("../../assets/icons/more.svg");
+        icon-size: 15px;
+        tint: Palette.muted;
+        hover-tint: Palette.text;
+        tooltip: "Lyrics options";
+        clicked => {
+            if root.is-open { menu.close(); }
+            else { menu.show(); }
+        }
+    }
+
+    menu := PopupWindow {
+        close-policy: PopupClosePolicy.close-on-click-outside;
+        x: max(12px - root.absolute-position.x, min(0px, (State.window-width * 1px - 12px) - (root.absolute-position.x + self.width)));
+        y: root.absolute-position.y + root.height + self.height + 8px > State.window-height * 1px
+            ? -(root.height + self.height + 8px)
+            : root.height + 4px;
+        width: 274px;
+        height: root.menu-height;
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Palette.border;
+            background: Palette.panel-3;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000058;
+            clip: true;
+
+            VerticalLayout {
+                padding: 7px;
+                spacing: 3px;
+                Text {
+                    text: "LYRICS";
+                    height: 17px;
+                    color: Palette.muted-2;
+                    font-size: 9px;
+                    font-weight: 750;
+                    letter-spacing: 1px;
+                    vertical-alignment: center;
+                }
+                LyricsMenuRow {
+                    label: "Find lyrics";
+                    icon: @image-url("../../assets/icons/search.svg");
+                    clicked => { menu.close(); Actions.open-find-lyrics(State.current-id); }
+                }
+                LyricsMenuRow {
+                    label: "Edit lyrics";
+                    icon: @image-url("../../assets/icons/tag.svg");
+                    clicked => { menu.close(); Actions.open-edit-lyrics(); }
+                }
+                if State.has-lyrics : LyricsMenuRow {
+                    label: State.lyrics-share-mode ? "Cancel lyric selection" : "Share lyrics";
+                    icon: State.lyrics-share-mode ? @image-url("../../assets/icons/close.svg") : @image-url("../../assets/icons/share.svg");
+                    clicked => { menu.close(); Actions.toggle-lyrics-share-mode(); }
+                }
+                Rectangle { height: 1px; background: Palette.border; }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    Text {
+                        text: "Provider";
+                        width: 55px;
+                        color: Palette.text-subtle;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                    CustomSelect {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        height: 30px;
+                        max-popup-height: 290px;
+                        options: ["LRCLIB", "LRCLIB + lyrics.ovh", "Lokal providers", "BiniLyrics", "BetterLyrics", "BetterLyrics Portato", "LyricsPlus", "Unison", "KuGou", "Spicy Lyrics", "lyrics.ovh"];
+                        current-value: State.lyrics-session-provider != "" ? State.lyrics-session-provider : State.lyrics-provider;
+                        selected(value) => { Actions.select-lyrics-session-provider(value); }
+                    }
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 8px;
+                    Text {
+                        text: "Display";
+                        width: 55px;
+                        color: Palette.text-subtle;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                    CustomSelect {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        height: 30px;
+                        options: ["Classic", "Word by word"];
+                        current-value: State.lyrics-session-style != "" ? State.lyrics-session-style : State.lyrics-style;
+                        selected(value) => { Actions.select-lyrics-session-style(value); }
+                    }
+                }
+            }
+        }
+    }
+}

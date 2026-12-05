@@ -1,7 +1,7 @@
 import { State, Actions } from "../state.slint";
 import { Palette, IcBtn } from "../widgets.slint";
 import { TagsModal, DetailsModal } from "tags.slint";
-import { FindLyricsModal, EditLyricsModal } from "lyrics.slint";
+import { FindLyricsModal, EditLyricsModal, ShareLyricsModal } from "lyrics.slint";
 import { FoldersModal, ExclusionsModal, LocationsModal } from "library.slint";
 import { AddToPlaylistModal, NameModal, SmartPlaylistModal } from "playlists.slint";
 import { ConfirmModal, RatingModal, ResetModal, UpdateModal } from "dialogs.slint";
@@ -40,6 +40,7 @@ export component ModalHost inherits Rectangle {
         State.modal == "edit-lyrics" ? min(680px, root.width - 36px) :
         State.modal == "details" ? min(660px, root.width - 36px) :
         State.modal == "help" ? min(620px, root.width - 36px) :
+        State.modal == "share-lyrics" ? min(520px, root.width - 36px) :
         State.modal == "find-lyrics" ? min(600px, root.width - 36px) :
         State.modal == "tags" ? min(600px, root.width - 36px) :
         State.modal == "folders" || State.modal == "exclusions" || State.modal == "duplicate-locations" ? min(580px, root.width - 36px) :
@@ -116,6 +117,7 @@ export component ModalHost inherits Rectangle {
             if State.modal == "details" : DetailsModal { vertical-stretch: 1; }
             if State.modal == "find-lyrics" : FindLyricsModal { vertical-stretch: 1; }
             if State.modal == "edit-lyrics" : EditLyricsModal { vertical-stretch: 1; }
+            if State.modal == "share-lyrics" : ShareLyricsModal { vertical-stretch: 1; }
             if State.modal == "folders" : FoldersModal { vertical-stretch: 1; }
             if State.modal == "exclusions" : ExclusionsModal { vertical-stretch: 1; }
             if State.modal == "add-to-playlist" : AddToPlaylistModal { vertical-stretch: 1; }

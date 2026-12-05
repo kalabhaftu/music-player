@@ -527,14 +527,18 @@ export component SettingsView inherits Rectangle {
     property <string> watched-section: State.settings-section;
     property <string> search-query: State.view == "Settings" ? State.view-search : "";
     property <bool> has-any-match:
-        row-theme.is-match || row-accent.is-match || row-custom-accent.is-match
-        || row-accent-color.is-match || row-sel-mode.is-match || row-sel-color.is-match
-        || row-transparent.is-match || row-transparency.is-match || row-motion.is-match
-        || row-presets.is-match || row-indexed.is-match || row-backups.is-match
-        || row-dupes.is-match || row-col-artwork.is-match || row-col-artist.is-match
-        || row-col-album.is-match || row-col-added.is-match || row-col-year.is-match
-        || row-col-duration.is-match || row-col-fav.is-match || row-autoplay.is-match
-        || row-sleep.is-match || row-replaygain.is-match || row-gapless.is-match || row-open-panel.is-match || row-auto-lyrics.is-match || row-lyrics-provider.is-match || row-lyrics-style.is-match || row-seek-lyrics.is-match
+        row-theme.is-match || row-accent.is-match || row-immersive-layout.is-match
+        || (State.accent-mode == "ArtworkV2" && row-immersive-bg.is-match)
+        || row-custom-accent.is-match || row-accent-color.is-match
+        || row-transparent.is-match || row-transparency.is-match || row-mini-on-open.is-match
+        || row-motion.is-match || row-presets.is-match || row-indexed.is-match
+        || row-backups.is-match || row-dupes.is-match || row-col-artwork.is-match
+        || row-col-artist.is-match || row-col-album.is-match || row-col-added.is-match
+        || row-col-year.is-match || row-col-duration.is-match || row-col-fav.is-match
+        || row-autoplay.is-match || row-seekbar-style.is-match || row-ab-repeat.is-match || row-visualizer.is-match
+        || row-sleep.is-match || row-replaygain.is-match || row-gapless.is-match
+        || row-drop-queue.is-match || row-open-panel.is-match || row-auto-lyrics.is-match
+        || row-lyrics-provider.is-match || row-lyrics-style.is-match || row-seek-lyrics.is-match
         || row-lyrics-storage.is-match || row-tray.is-match || row-nav-width.is-match
         || row-browse-width.is-match || row-nav-order.is-match || row-updates.is-match
         || row-version.is-match || row-privacy.is-match;
@@ -561,12 +565,13 @@ export component SettingsView inherits Rectangle {
     function first-match-y() -> length {
         if (row-theme.is-match) { return appearance-section.y + row-theme.y; }
         if (row-accent.is-match) { return appearance-section.y + row-accent.y; }
+        if (row-immersive-layout.is-match) { return appearance-section.y + row-immersive-layout.y; }
+        if (State.accent-mode == "ArtworkV2" && row-immersive-bg.is-match) { return appearance-section.y + row-immersive-bg.y; }
         if (row-custom-accent.is-match) { return appearance-section.y + row-custom-accent.y; }
         if (row-accent-color.is-match) { return appearance-section.y + row-accent-color.y; }
-        if (row-sel-mode.is-match) { return appearance-section.y + row-sel-mode.y; }
-        if (row-sel-color.is-match) { return appearance-section.y + row-sel-color.y; }
         if (row-transparent.is-match) { return appearance-section.y + row-transparent.y; }
         if (row-transparency.is-match) { return appearance-section.y + row-transparency.y; }
+        if (row-mini-on-open.is-match) { return appearance-section.y + row-mini-on-open.y; }
         if (row-motion.is-match) { return appearance-section.y + row-motion.y; }
         if (row-presets.is-match) { return appearance-section.y + row-presets.y; }
         if (row-indexed.is-match) { return library-section.y + row-indexed.y; }
@@ -583,9 +588,13 @@ export component SettingsView inherits Rectangle {
         if (row-browse-width.is-match) { return layout-section.y + row-browse-width.y; }
         if (row-nav-order.is-match) { return layout-section.y + row-nav-order.y; }
         if (row-autoplay.is-match) { return playback-section.y + row-autoplay.y; }
+        if (row-seekbar-style.is-match) { return playback-section.y + row-seekbar-style.y; }
+        if (row-ab-repeat.is-match) { return playback-section.y + row-ab-repeat.y; }
+        if (row-visualizer.is-match) { return playback-section.y + row-visualizer.y; }
         if (row-sleep.is-match) { return playback-section.y + row-sleep.y; }
         if (row-replaygain.is-match) { return playback-section.y + row-replaygain.y; }
         if (row-gapless.is-match) { return playback-section.y + row-gapless.y; }
+        if (row-drop-queue.is-match) { return playback-section.y + row-drop-queue.y; }
         if (row-open-panel.is-match) { return playback-section.y + row-open-panel.y; }
         if (row-auto-lyrics.is-match) { return playback-section.y + row-auto-lyrics.y; }
         if (row-lyrics-provider.is-match) { return playback-section.y + row-lyrics-provider.y; }
@@ -745,7 +754,7 @@ export component SettingsView inherits Rectangle {
                                 Actions.set-setting("accent-mode", value == "Lime" ? "Native" : (value == "Album artwork v2" ? "ArtworkV2" : "Artwork"));
                             }
                         }
-                        SettingComboRow {
+                        row-immersive-layout := SettingComboRow {
                             label: "Immersive player layout";
                             description: "Choose the classic player or a larger artwork and lyrics layout.";
                             keywords: "immersive player layout artwork lyrics v2";
@@ -754,7 +763,10 @@ export component SettingsView inherits Rectangle {
                             value: State.immersive-layout;
                             changed(value) => { Actions.set-setting("immersive-layout", value); }
                         }
-                        if State.accent-mode == "ArtworkV2" : SettingComboRow {
+                        row-immersive-bg := SettingComboRow {
+                            visible: State.accent-mode == "ArtworkV2";
+                            height: State.accent-mode == "ArtworkV2" ? 54px : 0px;
+                            clip: true;
                             label: "Immersive background";
                             description: State.transparent-window ? "Unavailable while Transparent window is enabled." : "Use adaptive v2 colors or the blurred album artwork backdrop.";
                             keywords: "immersive background blurred adaptive v2";
@@ -788,24 +800,6 @@ export component SettingsView inherits Rectangle {
                             enabled: State.accent-manual-enabled && (State.accent-mode != "ArtworkV2" || State.transparent-window);
                             setting: "accent-color";
                         }
-                        row-sel-mode := SettingComboRow {
-                            label: "Text selection color";
-                            description: "Choose the color used for selected text and the media drop target.";
-                            keywords: "highlight colour selected text copy paste";
-                            search-query: root.search-query;
-                            options: ["Follow theme", "Custom"];
-                            value: State.selection-color-mode == "Theme" ? "Follow theme" : "Custom";
-                            changed(value) => { Actions.set-setting("selection-color-mode", value == "Follow theme" ? "Theme" : "Custom"); }
-                        }
-                        row-sel-color := SettingColorRow {
-                            label: "Custom selection color";
-                            description: "Used for selected text and the media drop target when Custom is chosen.";
-                            keywords: "highlight colour swatch selected text";
-                            search-query: root.search-query;
-                            swatch: State.selection-color-value;
-                            enabled: State.selection-color-mode == "Custom";
-                            setting: "selection-color";
-                        }
                         row-transparent := SettingSwitchRow {
                             label: "Transparent window";
                             description: "Show Windows acrylic translucency behind the player. Off by default.";
@@ -825,7 +819,7 @@ export component SettingsView inherits Rectangle {
                             enabled: State.transparent-window;
                             setting: "window-transparency";
                         }
-                        SettingSwitchRow {
+                        row-mini-on-open := SettingSwitchRow {
                             label: "Open songs in mini player";
                             description: "Open audio files from Explorer in the compact, always-on-top player.";
                             keywords: "mini compact floating always-on-top explorer launch";
@@ -1084,12 +1078,20 @@ export component SettingsView inherits Rectangle {
                             checked: State.show-ab-repeat;
                             toggled(value) => { Actions.set-setting("show-ab-repeat", value ? "true" : "false"); }
                         }
+                        row-visualizer := SettingSwitchRow {
+                            label: "Show playback visualizer";
+                            description: "Display animated audio activity bars beside the playing track in the bottom bar.";
+                            keywords: "visualizer bars animation equalizer spectrum playing";
+                            search-query: root.search-query;
+                            checked: State.show-playback-visualizer;
+                            toggled(value) => { Actions.set-setting("show-playback-visualizer", value ? "true" : "false"); }
+                        }
                         row-sleep := SettingComboRow {
                             label: "Sleep timer";
                             description: "Pause playback after the selected time. The timer resets when the app closes.";
                             keywords: "sleep timer pause bedtime";
                             search-query: root.search-query;
-                            options: ["Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "90 minutes", "2 hours"];
+                            options: ["Off", "End of track", "5 minutes", "15 minutes", "30 minutes", "45 minutes", "1 hour", "90 minutes", "2 hours"];
                             value: State.sleep-timer-choice;
                             changed(value) => { Actions.set-sleep-timer(value); }
                         }
@@ -1110,7 +1112,7 @@ export component SettingsView inherits Rectangle {
                             checked: State.gapless-playback;
                             toggled(value) => { Actions.set-setting("gapless-playback", value ? "true" : "false"); }
                         }
-                        SettingComboRow {
+                        row-drop-queue := SettingComboRow {
                             label: "Files dropped into the queue";
                             description: "Choose whether the queue drop zone inserts files after the current song or at the end.";
                             keywords: "drag drop queue play next end files";

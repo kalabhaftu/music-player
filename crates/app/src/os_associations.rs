@@ -3,6 +3,9 @@
 //! Replaces external PowerShell scripts with direct Win32 Registry API calls
 //! (`RegCreateKeyExW`, `RegSetValueExW`, `RegDeleteTreeW`, `SHChangeNotify`).
 
+#[cfg(windows)]
+mod imp {
+
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
@@ -320,3 +323,20 @@ pub fn unregister_associations() -> Result<(), String> {
     notify_shell();
     Ok(())
 }
+
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+mod imp {
+    pub const SUPPORTED_EXTENSIONS: &[&str] = &[
+        ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff", ".alac",
+    ];
+    pub fn register_associations() -> Result<(), String> {
+        Ok(())
+    }
+    pub fn unregister_associations() -> Result<(), String> {
+        Ok(())
+    }
+}
+pub use imp::*;

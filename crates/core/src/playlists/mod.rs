@@ -53,27 +53,50 @@ pub fn import_m3u8(source: &Path, is_supported: impl Fn(&str) -> bool) -> std::i
     let base_dir = source.parent().map(|p| p.to_path_buf()).unwrap_or_default();
 
     let mut paths: Vec<String> = Vec::new();
-    for line in text.lines() {
+    for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim();
-        if line.is_empty() || line.starts_with("#") {
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
         let resolved = resolve_entry(line, &base_dir);
-        if is_supported(&resolved) && !paths.contains(&resolved) {
+        if is_supported(&resolved) && !paths.iter().any(|p| p.eq_ignore_ascii_case(&resolved)) {
             paths.push(resolved);
         }
     }
     Ok(paths)
 }
 
-fn resolve_entry(entry: &str, base_dir: &Path) -> String {
-    let candidate = Path::new(entry);
-    if candidate.is_absolute() {
-        entry.to_string()
-    } else {
-        let joined = base_dir.join(candidate);
-        joined.to_string_lossy().into_owned()
+fn decode_file_uri(entry: &str) -> Option<String> {
+    let rest = entry
+        .strip_prefix("file:///")
+        .or_else(|| entry.strip_prefix("FILE:///"))?;
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = u8::from_str_radix(&rest[i + 1..i + 3], 16) {
+                out.push(hex);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
     }
+    let decoded = String::from_utf8_lossy(&out).replace('/', "\\");
+    Some(decoded)
+}
+
+fn resolve_entry(entry: &str, base_dir: &Path) -> String {
+    let normalized = decode_file_uri(entry).unwrap_or_else(|| entry.to_string());
+    let candidate = Path::new(&normalized);
+    let raw = if candidate.is_absolute() {
+        normalized
+    } else {
+        base_dir.join(candidate).to_string_lossy().into_owned()
+    };
+    crate::normalize_windows_path_str(&raw)
 }
 
 /// Default playlist id generation mirrors the original's opaque ids.

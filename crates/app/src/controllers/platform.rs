@@ -115,27 +115,25 @@ impl App {
         let size = if mini {
             (
                 self.settings
-                    .int_or("mini-window-width", 320)
-                    .clamp(320, 2000) as u32,
+                    .int_or("mini-window-width", 296)
+                    .clamp(280, 640) as u32,
                 self.settings
-                    .int_or("mini-window-height", 392)
-                    .clamp(360, 1400) as u32,
+                    .int_or("mini-window-height", 352)
+                    .clamp(332, 720) as u32,
             )
         } else {
             (
-                self.settings.int_or("window-width", 1280).clamp(720, 2160) as u32,
-                self.settings.int_or("window-height", 800).clamp(500, 1440) as u32,
+                self.settings.int_or("window-width", 1120).clamp(720, 1920) as u32,
+                self.settings.int_or("window-height", 700).clamp(500, 1200) as u32,
             )
         };
+        self.ui
+            .window()
+            .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
         if mini {
-            self.ui
-                .window()
-                .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
             native_io::restore_mini_window_placement(hwnd, &self.store);
-        } else if !native_io::restore_window_placement(hwnd, &self.store) {
-            self.ui
-                .window()
-                .set_size(slint::LogicalSize::new(size.0 as f32, size.1 as f32));
+        } else {
+            let _ = native_io::restore_window_placement(hwnd, &self.store);
         }
         self.ui.window().with_winit_window(|window| {
             window.set_window_level(if mini {
@@ -533,17 +531,42 @@ impl App {
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             self.sleep_deadline = None;
+            self.sleep_end_of_track = false;
             self.cancel_crossfade();
-            if self.engine.is_playing() {
-                let _ = self.engine.pause();
-            }
+            let current = self.current.clone();
+            let result = self.coordinator.pause(current.as_ref());
+            self.apply_result(result);
+            let _ = self.engine.pause();
             let _ = self.engine.take_end_reached();
-            self.ui.global::<State>().set_sleep_timer_choice(ss("Off"));
+            let state = self.ui.global::<State>();
+            state.set_sleep_timer_choice(ss("Off"));
+            state.set_sleep_timer_remaining(ss(""));
             self.publish_playback();
             self.show_notice(
                 "Sleep timer paused playback.",
                 NoticeSeverity::Informational,
             );
+        } else if let Some(deadline) = self.sleep_deadline {
+            let secs = deadline.saturating_duration_since(Instant::now()).as_secs();
+            let label = if secs >= 60 {
+                format!("{}m", (secs + 59) / 60)
+            } else {
+                format!("{secs}s")
+            };
+            let state = self.ui.global::<State>();
+            if state.get_sleep_timer_remaining().as_str() != label {
+                state.set_sleep_timer_remaining(ss(label));
+            }
+        } else if self.sleep_end_of_track {
+            let state = self.ui.global::<State>();
+            if state.get_sleep_timer_remaining().as_str() != "End" {
+                state.set_sleep_timer_remaining(ss("End"));
+            }
+        } else {
+            let state = self.ui.global::<State>();
+            if !state.get_sleep_timer_remaining().is_empty() {
+                state.set_sleep_timer_remaining(ss(""));
+            }
         }
 
         // Search debouncing (150 ms).
@@ -636,6 +659,23 @@ impl App {
 
         // Native end-of-track event (port of Playback_TrackEnded).
         if self.engine.take_end_reached() {
+            if self.sleep_end_of_track {
+                self.sleep_end_of_track = false;
+                self.cancel_crossfade();
+                let current = self.current.clone();
+                let result = self.coordinator.pause(current.as_ref());
+                self.apply_result(result);
+                let _ = self.engine.pause();
+                let state = self.ui.global::<State>();
+                state.set_sleep_timer_choice(ss("Off"));
+                state.set_sleep_timer_remaining(ss(""));
+                self.publish_playback();
+                self.show_notice(
+                    "Sleep timer paused playback at end of track.",
+                    NoticeSeverity::Informational,
+                );
+                return;
+            }
             let repeat_video = self.engine.is_video_mode()
                 && self
                     .video_host
@@ -689,11 +729,16 @@ impl App {
                     .saturating_sub(index + 1)
             })
             .unwrap_or_else(|| self.coordinator.queue().entries().len());
+        let refill_cooldown = if upcoming_count <= 2 {
+            Duration::from_secs(8)
+        } else {
+            Duration::from_secs(20)
+        };
         let refill_attempt_due = LAST_AUTO_DJ_REFILL_ATTEMPT.with(|last| {
             last.get()
-                .is_none_or(|previous| previous.elapsed() >= Duration::from_secs(30))
+                .is_none_or(|previous| previous.elapsed() >= refill_cooldown)
         });
-        if upcoming_count <= 3
+        if upcoming_count <= 5
             && refill_attempt_due
             && self.engine.is_playing()
             && self.coordinator.queue().repeat_mode != RepeatMode::Track
@@ -1024,6 +1069,11 @@ impl App {
                     );
                     return;
                 }
+            },
+            "show-playback-visualizer" => match value.to_ascii_lowercase().as_str() {
+                "true" => "true",
+                "false" => "false",
+                _ => return,
             },
             _ => value,
         };

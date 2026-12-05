@@ -226,6 +226,7 @@ pub(crate) struct App {
     pub(crate) persisted_volume: i64,
     pub(crate) pending_volume: Option<u32>,
     pub(crate) sleep_deadline: Option<Instant>,
+    pub(crate) sleep_end_of_track: bool,
     pub(crate) last_session_save: Instant,
     pub(crate) last_wal: Instant,
     pub(crate) last_vol_debounce: Instant,
@@ -272,7 +273,9 @@ pub(crate) struct App {
     pub(crate) os: Option<os::OsIntegration>,
     pub(crate) os_attached: bool,
     pub(crate) video_host: Option<video_window::VideoHost>,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) video_attach_gen: u64,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) pending_video_path: Option<String>,
     pub(crate) audio_devices: Vec<os_shell::AudioOutputDevice>,
     pub(crate) vlc_prep:
@@ -408,6 +411,7 @@ impl App {
             persisted_volume,
             pending_volume: None,
             sleep_deadline: None,
+            sleep_end_of_track: false,
             last_session_save: now,
             last_wal: now,
             last_vol_debounce: now,
@@ -579,11 +583,11 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             let app = app.borrow();
             (
                 app.settings
-                    .int_or("mini-window-width", 320)
-                    .clamp(320, 2000) as f32,
+                    .int_or("mini-window-width", 296)
+                    .clamp(280, 640) as f32,
                 app.settings
-                    .int_or("mini-window-height", 392)
-                    .clamp(360, 1400) as f32,
+                    .int_or("mini-window-height", 352)
+                    .clamp(332, 720) as f32,
             )
         };
         ui.window()
@@ -595,34 +599,22 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         // Restore a useful desktop size, leaving room for the library and the
         // now-playing pane. Keep larger saved sizes available for ultrawide screens.
         let store = &app.borrow().store;
+        // These settings are Slint logical pixels. Legacy window-pos-w/h
+        // values were physical Win32 pixels and enlarged the window at high DPI.
         let w = store
-            .get_setting("window-pos-w")
+            .get_setting("window-width")
             .ok()
             .flatten()
             .and_then(|s| s.parse::<u32>().ok())
-            .or_else(|| {
-                store
-                    .get_setting("window-width")
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.parse::<u32>().ok())
-            })
-            .unwrap_or(1280)
-            .clamp(720, 2160);
+            .unwrap_or(1120)
+            .clamp(720, 1920);
         let h = store
-            .get_setting("window-pos-h")
+            .get_setting("window-height")
             .ok()
             .flatten()
             .and_then(|s| s.parse::<u32>().ok())
-            .or_else(|| {
-                store
-                    .get_setting("window-height")
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.parse::<u32>().ok())
-            })
-            .unwrap_or(800)
-            .clamp(500, 1440);
+            .unwrap_or(700)
+            .clamp(500, 1200);
         ui.window()
             .set_size(slint::LogicalSize::new(w as f32, h as f32));
         let state = ui.global::<State>();
@@ -647,6 +639,22 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.window().on_close_requested(move || {
             let mut app_ref = a.borrow_mut();
+            let close_hwnd = app_ref
+                .ui
+                .window()
+                .window_handle()
+                .window_handle()
+                .ok()
+                .and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            if app_ref.ui.global::<State>().get_mini_player_mode() {
+                native_io::save_mini_window_placement(close_hwnd, &app_ref.store);
+            } else {
+                native_io::save_window_placement(close_hwnd, &app_ref.store);
+            }
             let minimize_to_tray = app_ref.ui.global::<State>().get_minimize_to_tray();
             if minimize_to_tray && !app_ref.allow_quit && app_ref.os.is_some() {
                 app_ref.flush_pending_persistence();
@@ -794,35 +802,46 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         });
     }
 
-    // Engine-room clock drives playback and background pollers.
+    // High-frequency word-timing clock: stays completely stopped when idle,
+    // paused, or browsing other views so the UI thread avoids unnecessary 20Hz wakeups.
+    let lyrics_clock = Rc::new(Timer::default());
+    let lyrics_clock_active = Rc::new(std::cell::Cell::new(false));
+
+    // Engine-room clock drives playback, background pollers, and dynamically
+    // starts/stops the 50 ms word-timing clock only when actively needed.
     let clock = Timer::default();
     {
         let a = app.clone();
+        let lc = lyrics_clock.clone();
+        let lc_active = lyrics_clock_active.clone();
         clock.start(TimerMode::Repeated, Duration::from_millis(250), move || {
-            a.borrow_mut().tick();
-        });
-    }
-
-    // Refresh word timing only while lyrics are actually visible. The main clock
-    // remains at 250 ms for playback, polling, and background work.
-    let lyrics_clock = Timer::default();
-    {
-        let a = app.clone();
-        lyrics_clock.start(TimerMode::Repeated, Duration::from_millis(50), move || {
-            let mut app = a.borrow_mut();
-            let state = app.ui.global::<State>();
-            let visible = state.get_view() == "Lyrics"
-                || (state.get_immersive_player_open() && state.get_immersive_lyrics_open());
-            if visible
-                && app.active_lyrics_style() == "Word by word"
-                && app.engine.is_playing()
-                && app
-                    .lyrics_doc
-                    .as_ref()
-                    .is_some_and(|doc| doc.lines.iter().any(|line| !line.words.is_empty()))
-            {
-                let position = app.engine.position_ms();
-                app.update_lyrics_position(position);
+            let needs_word_clock = {
+                let mut app = a.borrow_mut();
+                app.tick();
+                let state = app.ui.global::<State>();
+                let visible = state.get_view() == "Lyrics"
+                    || (state.get_immersive_player_open() && state.get_immersive_lyrics_open());
+                visible
+                    && app.active_lyrics_style() == "Word by word"
+                    && app.engine.is_playing()
+                    && app
+                        .lyrics_doc
+                        .as_ref()
+                        .is_some_and(|doc| doc.lines.iter().any(|line| !line.words.is_empty()))
+            };
+            if needs_word_clock && !lc_active.get() {
+                lc_active.set(true);
+                let a_word = a.clone();
+                lc.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+                    let mut app = a_word.borrow_mut();
+                    if app.engine.is_playing() {
+                        let position = app.engine.position_ms();
+                        app.update_lyrics_position(position);
+                    }
+                });
+            } else if !needs_word_clock && lc_active.get() {
+                lc.stop();
+                lc_active.set(false);
             }
         });
     }

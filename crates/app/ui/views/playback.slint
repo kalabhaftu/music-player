@@ -319,16 +319,16 @@ export component LyricsView inherits Rectangle {
             if State.has-track : HorizontalLayout {
                 alignment: end;
                 spacing: 8px;
-                if State.has-lyrics : ActionBtn {
-                    label: State.lyrics-share-mode ? "Cancel selection" : "Select lines";
-                    icon: State.lyrics-share-mode ? @image-url("../../assets/icons/close.svg") : @image-url("../../assets/icons/share.svg");
+                if State.has-lyrics && State.lyrics-share-mode : ActionBtn {
+                    label: "Cancel";
+                    icon: @image-url("../../assets/icons/close.svg");
                     clicked => { Actions.toggle-lyrics-share-mode(); }
                 }
-                if State.lyrics-share-mode && State.lyrics-share-count > 0 : ActionBtn {
-                    label: "Share image · {State.lyrics-share-count}";
-                    icon: @image-url("../../assets/icons/download.svg");
+                if State.has-lyrics && State.lyrics-share-mode && State.lyrics-share-count > 0 : ActionBtn {
+                    label: "Share card · \{State.lyrics-share-count}";
+                    icon: @image-url("../../assets/icons/share.svg");
                     primary: true;
-                    clicked => { Actions.export-lyrics-share-card(); }
+                    clicked => { Actions.open-share-lyrics-modal(); }
                 }
                 LyricsMenuButton { }
             }
