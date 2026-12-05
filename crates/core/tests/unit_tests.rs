@@ -889,7 +889,7 @@ fn censored_lyrics_detector_catches_common_variants_across_formats() {
     assert!(music_player_core::lyrics::is_censored_lyrics("[00:10.00]my ni**a made it"));
     assert!(music_player_core::lyrics::is_censored_lyrics("what the fu** is going on"));
     assert!(music_player_core::lyrics::is_censored_lyrics("she a bi**h for real"));
-    assert!(music_player_core::lyrics::is_censored_lyrics("<tt><body><div><p begin="00:01.000">n***as in Paris</p></div></body></tt>"));
+    assert!(music_player_core::lyrics::is_censored_lyrics(r#"<tt><body><div><p begin="00:01.000">n***as in Paris</p></div></body></tt>"#));
     assert!(!music_player_core::lyrics::is_censored_lyrics("Instrumental --- bridge"));
     assert!(!music_player_core::lyrics::is_censored_lyrics("Explicit lyrics with normal words"));
 }
