@@ -9,6 +9,8 @@ use std::rc::Rc;
 fn setting_search_aliases(token: &str) -> &'static [&'static str] {
     match token {
         "color" | "colour" => &["color", "colour"],
+        "highlight" => &["selection", "highlight"],
+        "selection" => &["highlight", "selection"],
         "loudness" | "normalize" | "normalise" | "normalization" | "normalisation" | "volume"
         | "leveling" | "level" => &[
             "replaygain",

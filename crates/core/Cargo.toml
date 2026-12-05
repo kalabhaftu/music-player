@@ -1,6 +1,6 @@
 [package]
 name = "music-player-core"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 
 [dependencies]
@@ -16,6 +16,12 @@ directories = "=6.0.0"
 crossbeam-channel = "=0.5.17"
 libloading = "=0.8.9"
 notify = { version = "=8.2.0" }
+lofty = "0.25.5"
+roxmltree = "=0.21.1"
+base64 = "=0.23.1"
+
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
     "Win32_System_Threading",
@@ -34,7 +40,6 @@ windows-sys = { version = "0.60", features = [
     "Win32_Networking_WinHttp",
     "Win32_Globalization",
 ] }
-lofty = "0.25.5"
-roxmltree = "=0.21.1"
-base64 = "=0.23.1"
 
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "2.12", default-features = false, features = ["tls"] }

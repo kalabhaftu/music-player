@@ -4,7 +4,11 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
-- **Sleep timer and lyric share cards:** Add end-of-track and five-minute timer choices, plus optional share-card branding and rounded corners.
+## [2.3.0]
+
+- **Cross-Platform Linux & macOS Support:** Added native Linux (`x86_64` `.AppImage` and `.tar.gz`) and macOS (`arm64` & `x64` self-signed `.app`/`.dmg`) builds, LibVLC dynamic library resolution, cross-platform HTTP/dialog/font backends (`ureq`, `rfd`, `ab_glyph`), desktop integration metadata (`music-player.desktop`), and unified cross-platform CI and release workflows aligned at `v2.3.0`.
+- **Lyric Share Cards, Sleep Timer & Playback Polish:** Added end-of-track and five-minute sleep timer options, refined the Wave seek bar and playback controls, expanded Spotify-style lyric share card customization (optional branding and rounded corners), restored `\b` word-boundary matching in censored-lyrics detection, and improved resource management and settings search matching (`highlight`/`selection`).
+- **Modular Architecture Refactors:** Split the Windows/cross-platform native I/O layer, LibVLC audio engine, view controllers, Slint widgets, and tag reader/editor into focused submodules with zero behavioral regressions.
 
 ## [2.2.0]
 

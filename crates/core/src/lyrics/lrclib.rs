@@ -334,7 +334,7 @@ pub fn is_censored_lyrics(text: &str) -> bool {
     static CENSORED_RE: OnceLock<Regex> = OnceLock::new();
     let re = CENSORED_RE.get_or_init(|| {
         Regex::new(
-            r"(?i)(?:\[(?:censored|bleep|clean)\]|(?:n[i*]?\*{2,}\w*|n\*{1,}[a-z]*|f[u*]?\*{1,}[ck]\w*|f[u*]?\*{2,}\w*|f[-#]{2,}\w*|b[i*]?t?\*{2,}\w*|b\*{1,}tch\w*|b[-#]{2,}\w*|s[h*]?\*{1,}t\w*|s[h*]?\*{2,}\w*|p[u*]?\*{2,}y?\w*|a\*{2,}\w*|a\*s|c[u*]?\*{2,}\w*|d[i*]?\*{2,}k?\w*|m\*{2,}f\*{2,}\w*|wh\*{2,}e?s?)|\*{3,})",
+            r"(?i)(?:\[(?:censored|bleep|clean)\]|\b(?:n[i*]?\*{2,}\w*|n\*{1,}[a-z]*|f[u*]?\*{1,}[ck]\w*|f[u*]?\*{2,}\w*|f[-#]{2,}\w*|b[i*]?t?\*{2,}\w*|b\*{1,}tch\w*|b[-#]{2,}\w*|s[h*]?\*{1,}t\w*|s[h*]?\*{2,}\w*|p[u*]?\*{2,}y?\w*|a\*{2,}\w*|a\*s\b|c[u*]?\*{2,}\w*|d[i*]?\*{2,}k?\w*|m\*{2,}f\*{2,}\w*|wh\*{2,}e?s?\b)|\*{3,})",
         )
         .expect("valid censored lyrics regex")
     });

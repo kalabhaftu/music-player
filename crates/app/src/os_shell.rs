@@ -7,6 +7,9 @@
 //!
 //! All state lives on the Slint UI thread. Commands are pushed into the same
 //! channel the tray icon uses and drained by the 250 ms clock.
+
+#[cfg(windows)]
+mod imp {
 #![allow(non_snake_case)]
 
 use std::cell::{Cell, RefCell};
@@ -988,3 +991,43 @@ unsafe fn device_property(device: &IMMDevice, key: &PROPERTYKEY) -> Option<Strin
     let _ = PropVariantClear(&mut value);
     text
 }
+
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use std::sync::mpsc::Sender;
+    use crate::os::MediaCommand;
+
+    pub fn attach_main_window(_hwnd: isize, _commands: Sender<MediaCommand>) -> bool {
+        false
+    }
+    pub fn detach() {}
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_playback(
+        _title: &str,
+        _artist: &str,
+        _album: &str,
+        _artwork: Option<&str>,
+        _has_track: bool,
+        _has_current: bool,
+        _playing: bool,
+        _position_ms: u64,
+        _duration_ms: u64,
+        _favorite: bool,
+        _repeat: bool,
+    ) {}
+
+    #[derive(Debug, Clone)]
+    pub struct AudioOutputDevice {
+        pub id: String,
+        pub name: String,
+    }
+    pub fn audio_output_devices() -> Vec<AudioOutputDevice> {
+        Vec::new()
+    }
+    pub fn direct_sound_device_id(_endpoint_id: &str) -> Option<String> {
+        None
+    }
+}
+pub use imp::*;

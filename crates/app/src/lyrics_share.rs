@@ -1,10 +1,13 @@
 //! Local Spotify-style PNG rendering for selected lyric lines.
 
+#[cfg(windows)]
 use std::ptr;
 
 use image::{imageops, ImageEncoder, Rgba, RgbaImage};
 use music_player_core::Track;
+#[cfg(windows)]
 use windows::core::{w, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Graphics::GdiPlus::{
     FlushIntentionSync, GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName,
     GdipCreateSolidFill, GdipCreateStringFormat, GdipDeleteBrush, GdipDeleteFont,
@@ -493,6 +496,7 @@ fn truncate_ellipsis(text: &str, max_chars: usize) -> String {
     format!("{out}…")
 }
 
+#[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 fn draw_text_layer(
     card: &mut RgbaImage,
@@ -741,6 +745,7 @@ fn draw_text_layer(
     Ok(())
 }
 
+#[cfg(windows)]
 fn draw_string(
     graphics: *mut GpGraphics,
     format: *mut GpStringFormat,
@@ -763,12 +768,153 @@ fn draw_string(
     }
 }
 
+#[cfg(windows)]
 fn check(status: Status) -> Result<(), String> {
     if status.0 == 0 {
         Ok(())
     } else {
         Err(format!("Windows text rendering failed ({})", status.0))
     }
+}
+
+
+#[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)]
+fn draw_text_layer(
+    card: &mut RgbaImage,
+    _card_w: u32,
+    _card_h: u32,
+    _panel_x: u32,
+    _panel_y: u32,
+    panel_w: u32,
+    panel_h: u32,
+    cover_size: u32,
+    title: &str,
+    artist: &str,
+    quote: &str,
+    palette: CardColors,
+    show_brand: bool,
+) -> Result<(), String> {
+    use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+
+    let font_candidates: &[&str] = &[
+        // macOS
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        // Linux
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+    ];
+    let font_bytes = font_candidates
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .ok_or_else(|| "No system TrueType font found for lyric card rendering.".to_string())?;
+    let font = FontRef::try_from_slice(&font_bytes)
+        .map_err(|_| "Could not parse system font for lyric card rendering.".to_string())?;
+
+    let argb_to_rgba = |c: u32| -> [u8; 4] {
+        [
+            ((c >> 16) & 0xFF) as u8,
+            ((c >> 8) & 0xFF) as u8,
+            (c & 0xFF) as u8,
+            ((c >> 24) & 0xFF) as u8,
+        ]
+    };
+
+    let draw_line = |img: &mut RgbaImage, text: &str, x0: f32, y0: f32, size: f32, color: [u8; 4]| {
+        let scale = PxScale::from(size);
+        let scaled = font.as_scaled(scale);
+        let mut cursor_x = x0;
+        let baseline = y0 + scaled.ascent();
+        let mut prev: Option<ab_glyph::GlyphId> = None;
+        for ch in text.chars() {
+            let gid = font.glyph_id(ch);
+            if let Some(p) = prev {
+                cursor_x += scaled.kern(p, gid);
+            }
+            let glyph = gid.with_scale_and_position(scale, ab_glyph::point(cursor_x, baseline));
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, cov| {
+                    let px = bounds.min.x as i32 + gx as i32;
+                    let py = bounds.min.y as i32 + gy as i32;
+                    if px >= 0 && py >= 0 && (px as u32) < img.width() && (py as u32) < img.height() {
+                        let a = ((cov * color[3] as f32).round() as u32).min(255) as u8;
+                        blend_rgb(img.get_pixel_mut(px as u32, py as u32), [color[0], color[1], color[2]], a);
+                    }
+                });
+            }
+            cursor_x += scaled.h_advance(gid);
+            prev = Some(gid);
+        }
+    };
+
+    let inner_x = 84.0f32;
+    let inner_y: f32 = if panel_h >= 1800 { 140.0 } else if panel_h >= 1200 { 96.0 } else { 84.0 };
+    let inner_w = (panel_w as f32 - inner_x * 2.0).max(200.0);
+    let meta_x = inner_x + cover_size as f32 + 30.0;
+
+    let display_title = truncate_ellipsis(title, 34);
+    let display_artist = truncate_ellipsis(artist, 42);
+    draw_line(card, &display_title, meta_x, inner_y + 22.0, 34.0, argb_to_rgba(palette.primary_text));
+    draw_line(card, &display_artist, meta_x, inner_y + 78.0, 25.0, argb_to_rgba(palette.secondary_text));
+
+    let line_count = quote.lines().count();
+    let char_count = quote.chars().count();
+    let quote_size = if char_count > 340 || line_count > 7 {
+        36.0
+    } else if char_count > 220 || line_count > 5 {
+        44.0
+    } else if char_count > 120 || line_count > 3 {
+        52.0
+    } else {
+        60.0
+    };
+
+    // Word-wrap quote lines to fit inner_w cleanly
+    let max_chars = (inner_w / (quote_size * 0.56)).max(14.0) as usize;
+    let mut wrapped = Vec::new();
+    for raw_line in quote.lines() {
+        let mut current = String::new();
+        for word in raw_line.split_whitespace() {
+            if !current.is_empty() && current.chars().count() + 1 + word.chars().count() > max_chars {
+                wrapped.push(current);
+                current = word.to_string();
+            } else {
+                if !current.is_empty() {
+                    current.push(' ');
+                }
+                current.push_str(word);
+            }
+        }
+        if !current.is_empty() {
+            wrapped.push(current);
+        }
+    }
+
+    let area_top = inner_y + cover_size as f32 + 56.0;
+    let footer_y = (panel_h as f32 - inner_y - 36.0).max(area_top + 220.0);
+    let avail_h = (footer_y - area_top - 40.0).max(220.0);
+    let line_step = quote_size * 1.32;
+    let total_h = (wrapped.len() as f32 * line_step).min(avail_h);
+    let mut y = area_top + ((avail_h - total_h) * 0.48).max(0.0);
+    let ink = argb_to_rgba(palette.primary_text);
+    for line in wrapped {
+        if y + quote_size > footer_y - 16.0 {
+            break;
+        }
+        draw_line(card, &line, inner_x, y, quote_size, ink);
+        y += line_step;
+    }
+
+    if show_brand {
+        draw_line(card, "Music Player", inner_x, footer_y, 22.0, argb_to_rgba(palette.muted_text));
+    }
+    Ok(())
 }
 
 fn apply_rounded_corners(card: &mut RgbaImage, radius: u32) {

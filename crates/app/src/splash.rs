@@ -4,6 +4,9 @@
 //! are visible. It does not create a second Slint tree, taskbar button, border,
 //! or background.
 
+#[cfg(windows)]
+mod imp {
+
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
@@ -374,3 +377,17 @@ fn check(status: Status) -> Result<(), String> {
         Ok(())
     }
 }
+
+}
+
+#[cfg(not(windows))]
+mod imp {
+    pub struct Splash;
+    impl Splash {
+        pub fn try_show() -> Option<Self> {
+            None
+        }
+        pub fn set_status(&self, _status: &str) {}
+    }
+}
+pub use imp::*;

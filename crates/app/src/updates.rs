@@ -6,9 +6,14 @@
 //! Blocking calls run on a worker thread owned by `App`.
 
 use serde_json::Value;
+#[cfg(windows)]
 use std::ffi::c_void;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_INSUFFICIENT_BUFFER};
+#[cfg(windows)]
 use windows_sys::Win32::Networking::WinHttp as wh;
 
 pub const REPOSITORY: &str = "kalabhaftu/music-player";
@@ -18,10 +23,12 @@ pub const RELEASES_URL: &str = "https://github.com/kalabhaftu/music-player/relea
 const RELEASES_API_HOST: &str = "api.github.com";
 const RELEASES_API_PATH: &str = "/repos/kalabhaftu/music-player/releases?per_page=10";
 const RELEASES_PAGE_HOST: &str = "github.com";
+#[cfg_attr(not(windows), allow(dead_code))]
 const LATEST_STABLE_PATH: &str = "/kalabhaftu/music-player/releases/latest";
 const RELEASE_TAG_PATH_PREFIX: &str = "/kalabhaftu/music-player/releases/tag/";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(18);
 const RESPONSE_BODY_TIMEOUT: Duration = Duration::from_secs(24);
+#[cfg_attr(not(windows), allow(dead_code))]
 const UPDATE_RETRY_DELAY: Duration = Duration::from_millis(650);
 
 // ---------------------------------------------------------------------------
@@ -158,6 +165,7 @@ pub struct UpdateCheck {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum UpdateErrorKind {
     RateLimited,
     Timeout,
@@ -282,11 +290,14 @@ pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+#[cfg(windows)]
+mod win_http {
+    use super::*;
 // ---------------------------------------------------------------------------
 // WinHTTP client
 // ---------------------------------------------------------------------------
 
-struct Handle(*mut c_void);
+pub(super) struct Handle(pub(super) *mut c_void);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -313,24 +324,24 @@ fn http_error(kind: UpdateErrorKind, action: &str) -> UpdateError {
     UpdateError::new(kind, format!("{action} failed (WinHTTP error {code})"))
 }
 
-struct Response {
-    status: u32,
-    etag: Option<String>,
-    body: Vec<u8>,
-    final_url: Option<String>,
+pub(super) struct Response {
+    pub(super) status: u32,
+    pub(super) etag: Option<String>,
+    pub(super) body: Vec<u8>,
+    pub(super) final_url: Option<String>,
 }
 
 impl Response {
-    fn is_success(&self) -> bool {
+    pub(super) fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
     }
 
-    fn is_rate_limited(&self) -> bool {
+    pub(super) fn is_rate_limited(&self) -> bool {
         self.status == 403 || self.status == 429
     }
 }
 
-fn open_session_with_proxy(access_type: u32) -> Result<Handle, UpdateError> {
+pub(super) fn open_session_with_proxy(access_type: u32) -> Result<Handle, UpdateError> {
     let agent = wide(&format!("MusicPlayer/{}", current_version()));
     let mut session = unsafe {
         wh::WinHttpOpen(
@@ -593,7 +604,7 @@ fn open_response(
     })
 }
 
-fn get(
+pub(super) fn get(
     session: &Handle,
     host: &str,
     path: &str,
@@ -849,6 +860,159 @@ pub fn download_installer(
     Ok(())
 }
 
+
+}
+#[cfg(windows)]
+pub use win_http::download_installer;
+
+#[cfg(not(windows))]
+mod unix_http {
+    use super::*;
+    use std::io::{Read, Write};
+
+    pub(super) struct Response {
+        pub status: u32,
+        pub etag: Option<String>,
+        pub body: Vec<u8>,
+        #[allow(dead_code)]
+        pub final_url: Option<String>,
+    }
+
+    impl Response {
+        pub fn is_success(&self) -> bool {
+            (200..300).contains(&self.status)
+        }
+        pub fn is_rate_limited(&self) -> bool {
+            self.status == 403 || self.status == 429
+        }
+    }
+
+    pub(super) fn get_url(
+        url: &str,
+        etag: Option<&str>,
+    ) -> Result<Response, UpdateError> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(REQUEST_TIMEOUT)
+            .timeout_read(RESPONSE_BODY_TIMEOUT)
+            .timeout_write(REQUEST_TIMEOUT)
+            .build();
+        let mut req = agent
+            .get(url)
+            .set("User-Agent", &format!("MusicPlayer/{}", current_version()))
+            .set("Accept", "application/vnd.github+json")
+            .set("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(tag) = etag {
+            req = req.set("If-None-Match", tag.trim());
+        }
+        let resp = match req.call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => r,
+            Err(ureq::Error::Transport(e)) => {
+                return Err(UpdateError::new(
+                    UpdateErrorKind::Network,
+                    format!("GitHub request failed: {e}"),
+                ));
+            }
+        };
+        let status = resp.status() as u32;
+        let etag = resp.header("etag").map(str::to_owned).filter(|v| is_entity_tag(v));
+        let final_url = Some(resp.get_url().to_string());
+        let mut body = Vec::new();
+        let mut reader = resp.into_reader();
+        let mut buf = [0u8; 32 * 1024];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if body.len().saturating_add(n) > 8 * 1024 * 1024 {
+                        return Err(UpdateError::new(
+                            UpdateErrorKind::InvalidData,
+                            "GitHub release metadata exceeded the supported size.",
+                        ));
+                    }
+                    body.extend_from_slice(&buf[..n]);
+                }
+                Err(e) => {
+                    return Err(UpdateError::new(
+                        UpdateErrorKind::Network,
+                        format!("Reading GitHub response failed: {e}"),
+                    ));
+                }
+            }
+        }
+        Ok(Response {
+            status,
+            etag,
+            body,
+            final_url,
+        })
+    }
+
+    pub(super) fn download_file(
+        url: &str,
+        destination: &std::path::Path,
+        mut progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<(), UpdateError> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(30))
+            .timeout_read(Duration::from_secs(60))
+            .build();
+        let resp = agent
+            .get(url)
+            .set("User-Agent", &format!("MusicPlayer/{}", current_version()))
+            .call()
+            .map_err(|e| UpdateError::new(UpdateErrorKind::Network, format!("Download failed: {e}")))?;
+        let total = resp
+            .header("content-length")
+            .and_then(|v| v.parse::<u64>().ok());
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                UpdateError::new(UpdateErrorKind::Network, format!("Could not create folder: {e}"))
+            })?;
+        }
+        let mut file = std::fs::File::create(destination).map_err(|e| {
+            UpdateError::new(UpdateErrorKind::Network, format!("Could not create file: {e}"))
+        })?;
+        let mut reader = resp.into_reader();
+        let mut buf = [0u8; 64 * 1024];
+        let mut downloaded = 0u64;
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    file.write_all(&buf[..n]).map_err(|e| {
+                        UpdateError::new(UpdateErrorKind::Network, format!("Write failed: {e}"))
+                    })?;
+                    downloaded += n as u64;
+                    progress(downloaded, total);
+                }
+                Err(e) => {
+                    return Err(UpdateError::new(
+                        UpdateErrorKind::Network,
+                        format!("Download read failed: {e}"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn download_installer(
+    url: &str,
+    destination: &std::path::Path,
+    progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), UpdateError> {
+    if !is_installer_url(url) {
+        return Err(UpdateError::new(
+            UpdateErrorKind::InvalidData,
+            "The release does not contain a valid Music Player installer URL.",
+        ));
+    }
+    unix_http::download_file(url, destination, progress)
+}
+
 fn parse_releases(body: &[u8]) -> Result<Vec<Release>, UpdateError> {
     let values: Vec<Value> = serde_json::from_slice(body).map_err(|error| {
         UpdateError::new(
@@ -928,8 +1092,9 @@ fn select_latest(releases: &[Release], include_prerelease: bool) -> Option<Relea
     best.map(|(_, release)| release.clone())
 }
 
-fn stable_release_from_redirect(session: &Handle) -> Result<Option<Release>, UpdateError> {
-    let response = get(session, RELEASES_PAGE_HOST, LATEST_STABLE_PATH, "", true)?;
+#[cfg(windows)]
+fn stable_release_from_redirect(session: &win_http::Handle) -> Result<Option<Release>, UpdateError> {
+    let response = win_http::get(session, RELEASES_PAGE_HOST, LATEST_STABLE_PATH, "", true)?;
     if !response.is_success() {
         return Err(UpdateError::new(
             UpdateErrorKind::Network,
@@ -975,6 +1140,7 @@ fn stable_release_from_redirect(session: &Handle) -> Result<Option<Release>, Upd
     }))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut output = Vec::with_capacity(bytes.len());
@@ -998,6 +1164,7 @@ fn percent_decode(value: &str) -> String {
 /// A single retry handles transient WinHTTP timeouts and connection resets,
 /// which are common on slower TLS/proxy paths. Rate limits and malformed
 /// responses are returned immediately rather than retried.
+#[cfg(windows)]
 pub fn get_latest(
     include_prerelease: bool,
     etag: Option<&str>,
@@ -1038,7 +1205,7 @@ pub fn get_latest(
     // lightweight github.com/releases/latest redirect before reporting offline.
     if !include_prerelease {
         for access_type in proxy_modes {
-            if let Ok(session) = open_session_with_proxy(access_type) {
+            if let Ok(session) = win_http::open_session_with_proxy(access_type) {
                 if let Ok(release) = stable_release_from_redirect(&session) {
                     return Ok(UpdateCheck {
                         releases: release.iter().cloned().collect(),
@@ -1057,6 +1224,7 @@ pub fn get_latest(
     }))
 }
 
+#[cfg(windows)]
 fn get_latest_once(
     include_prerelease: bool,
     etag: Option<&str>,
@@ -1064,7 +1232,7 @@ fn get_latest_once(
     channel_is_current: bool,
     access_type: u32,
 ) -> Result<UpdateCheck, UpdateError> {
-    let session = open_session_with_proxy(access_type)?;
+    let session = win_http::open_session_with_proxy(access_type)?;
     let cached_eligible = channel_is_current && is_eligible(cached_release, include_prerelease);
     let conditional = cached_eligible && etag.map(|value| is_entity_tag(value)).unwrap_or(false);
 
@@ -1076,7 +1244,7 @@ fn get_latest_once(
         headers.push_str("\r\n");
     }
 
-    let response = get(
+    let response = win_http::get(
         &session,
         RELEASES_API_HOST,
         RELEASES_API_PATH,
@@ -1123,6 +1291,55 @@ fn get_latest_once(
         ));
     }
 
+    let mut releases = parse_releases(&response.body)?;
+    releases.retain(|release| is_eligible(Some(release), include_prerelease));
+    releases.sort_by(|left, right| {
+        let left = ReleaseVersion::parse(&left.tag).unwrap_or_default();
+        let right = ReleaseVersion::parse(&right.tag).unwrap_or_default();
+        right.cmp(&left)
+    });
+    releases.dedup_by(|left, right| left.tag.eq_ignore_ascii_case(&right.tag));
+    Ok(UpdateCheck {
+        release: select_latest(&releases, include_prerelease),
+        releases,
+        etag: response.etag,
+    })
+}
+
+#[cfg(not(windows))]
+pub fn get_latest(
+    include_prerelease: bool,
+    etag: Option<&str>,
+    cached_release: Option<&Release>,
+    channel_is_current: bool,
+) -> Result<UpdateCheck, UpdateError> {
+    let cached_eligible = channel_is_current && is_eligible(cached_release, include_prerelease);
+    let conditional_etag = if cached_eligible { etag } else { None };
+    let url = format!("https://{RELEASES_API_HOST}{RELEASES_API_PATH}");
+    let response = unix_http::get_url(&url, conditional_etag)?;
+    if response.status == 304 {
+        let release = if cached_eligible {
+            cached_release.cloned()
+        } else {
+            None
+        };
+        return Ok(UpdateCheck {
+            releases: release.iter().cloned().collect(),
+            release,
+            etag: response.etag.or_else(|| etag.map(str::to_string)),
+        });
+    }
+    if !response.is_success() {
+        let kind = if response.is_rate_limited() {
+            UpdateErrorKind::RateLimited
+        } else {
+            UpdateErrorKind::Network
+        };
+        return Err(UpdateError::new(
+            kind,
+            format!("GitHub returned HTTP {} for the release listing", response.status),
+        ));
+    }
     let mut releases = parse_releases(&response.body)?;
     releases.retain(|release| is_eligible(Some(release), include_prerelease));
     releases.sort_by(|left, right| {

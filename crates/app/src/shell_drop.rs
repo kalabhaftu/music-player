@@ -4,6 +4,9 @@
 //! files to a single `IDropTarget::Drop` call via `IDataObject` (`CF_HDROP`),
 //! avoiding per-file `%1` process storms and single-file truncation.
 
+#[cfg(windows)]
+mod imp {
+
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
@@ -494,3 +497,24 @@ pub fn run_drop_target_server() -> Result<(), String> {
     }
     Ok(())
 }
+
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+mod imp {
+    use std::path::PathBuf;
+    pub const PLAY_CLSID_STR: &str = "";
+    pub const QUEUE_CLSID_STR: &str = "";
+    pub const PLAYLIST_CLSID_STR: &str = "";
+    pub fn shell_requests_dir() -> PathBuf {
+        std::env::temp_dir().join("music-player-requests")
+    }
+    pub fn read_file_request(_token: &str) -> Option<crate::os::ActivationPayload> {
+        None
+    }
+    pub fn run_drop_target_server() -> Result<(), String> {
+        Ok(())
+    }
+}
+pub use imp::*;

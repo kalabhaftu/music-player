@@ -5,9 +5,12 @@
 //! instead of spawning PowerShell (which can be blocked by execution policy or
 //! endpoint security and masked the real network error).
 
-use std::ffi::c_void;
 use std::time::Duration;
+#[cfg(windows)]
+use std::ffi::c_void;
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::GetLastError;
+#[cfg(windows)]
 use windows_sys::Win32::Networking::WinHttp as wh;
 
 pub struct HttpResponse {
@@ -15,8 +18,10 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
+#[cfg(windows)]
 struct Handle(*mut c_void);
 
+#[cfg(windows)]
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -27,6 +32,7 @@ impl Drop for Handle {
     }
 }
 
+#[cfg(windows)]
 fn wide(value: &str) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     std::ffi::OsStr::new(value)
@@ -54,6 +60,7 @@ fn split_https_url(url: &str) -> Result<(&str, &str), String> {
     Ok((host, path))
 }
 
+#[cfg(windows)]
 fn query_u32(handle: *mut c_void, info: u32) -> Option<u32> {
     let mut value = 0u32;
     let mut length = std::mem::size_of::<u32>() as u32;
@@ -70,10 +77,12 @@ fn query_u32(handle: *mut c_void, info: u32) -> Option<u32> {
     (ok != 0).then_some(value)
 }
 
+#[cfg(windows)]
 fn winhttp_failure(message: &str) -> String {
     format!("{message} (Windows error {}).", unsafe { GetLastError() })
 }
 
+#[cfg(windows)]
 fn read_body(request: *mut c_void, timeout: Duration) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     let deadline = std::time::Instant::now() + timeout;
@@ -239,6 +248,7 @@ fn retry_delay(attempt: usize) -> Duration {
     }
 }
 
+#[cfg(windows)]
 fn get_once(
     url: &str,
     user_agent: &str,
@@ -349,5 +359,54 @@ fn get_once(
     )
     .ok_or_else(|| winhttp_failure("Could not read the lyrics HTTP status"))?;
     let body = read_body(request.0, timeout)?;
+    Ok(HttpResponse { status, body })
+}
+
+#[cfg(not(windows))]
+fn get_once(
+    url: &str,
+    user_agent: &str,
+    timeout: Duration,
+    accept: &str,
+    bearer: Option<&str>,
+    _bypass_auto_proxy: bool,
+) -> Result<HttpResponse, String> {
+    let _ = split_https_url(url)?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(timeout)
+        .timeout_read(timeout)
+        .timeout_write(timeout)
+        .build();
+    let mut req = agent
+        .get(url)
+        .set("User-Agent", user_agent)
+        .set("Accept", accept);
+    if let Some(token) = bearer {
+        req = req.set("Authorization", &format!("Bearer {token}"));
+    }
+    let response = match req.call() {
+        Ok(resp) => resp,
+        Err(ureq::Error::Status(_code, resp)) => resp,
+        Err(ureq::Error::Transport(err)) => {
+            return Err(format!("Could not reach the lyrics service: {err}"));
+        }
+    };
+    let status = response.status() as u32;
+    let mut reader = response.into_reader();
+    let mut body = Vec::new();
+    const MAX_LYRICS_RESPONSE: usize = 2 * 1024 * 1024;
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        match std::io::Read::read(&mut reader, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if body.len().saturating_add(n) > MAX_LYRICS_RESPONSE {
+                    return Err("The lyrics response was too large.".to_string());
+                }
+                body.extend_from_slice(&buf[..n]);
+            }
+            Err(err) => return Err(format!("Could not read lyrics response bytes: {err}")),
+        }
+    }
     Ok(HttpResponse { status, body })
 }

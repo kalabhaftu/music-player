@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Music Player
+Comment=Local desktop music player with synced lyrics, equalizer, and tag editor
+Exec=music-player-app %F
+Icon=music-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+MimeType=audio/mpeg;audio/flac;audio/mp4;audio/ogg;audio/wav;audio/x-wav;audio/aac;audio/opus;audio/x-aiff;audio/x-ms-wma;
+StartupWMClass=music-player-app

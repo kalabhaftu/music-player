@@ -273,7 +273,9 @@ pub(crate) struct App {
     pub(crate) os: Option<os::OsIntegration>,
     pub(crate) os_attached: bool,
     pub(crate) video_host: Option<video_window::VideoHost>,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) video_attach_gen: u64,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) pending_video_path: Option<String>,
     pub(crate) audio_devices: Vec<os_shell::AudioOutputDevice>,
     pub(crate) vlc_prep:

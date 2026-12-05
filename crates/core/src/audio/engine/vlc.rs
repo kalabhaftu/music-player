@@ -103,6 +103,38 @@ impl AudioEngine {
             "../../../artifacts/local-installer/payload-x64/libvlc/win-x64/libvlc.dll",
         ));
 
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(exe_path) = std::env::current_exe() {
+                if let Some(parent) = exe_path.parent() {
+                    candidates.push(parent.join("libvlc.dylib"));
+                    candidates.push(parent.join("../Frameworks/libvlc.dylib"));
+                    candidates.push(parent.join("../Frameworks/vlc/lib/libvlc.dylib"));
+                }
+            }
+            candidates.push(PathBuf::from("/Applications/VLC.app/Contents/MacOS/lib/libvlc.dylib"));
+            candidates.push(PathBuf::from("/opt/homebrew/lib/libvlc.dylib"));
+            candidates.push(PathBuf::from("/usr/local/lib/libvlc.dylib"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(exe_path) = std::env::current_exe() {
+                if let Some(parent) = exe_path.parent() {
+                    candidates.push(parent.join("libvlc.so.5"));
+                    candidates.push(parent.join("libvlc.so"));
+                    candidates.push(parent.join("../lib/libvlc.so.5"));
+                    candidates.push(parent.join("../lib/libvlc.so"));
+                }
+            }
+            candidates.push(PathBuf::from("/usr/lib/x86_64-linux-gnu/libvlc.so.5"));
+            candidates.push(PathBuf::from("/usr/lib/aarch64-linux-gnu/libvlc.so.5"));
+            candidates.push(PathBuf::from("/usr/lib64/libvlc.so.5"));
+            candidates.push(PathBuf::from("/usr/lib/libvlc.so.5"));
+            candidates.push(PathBuf::from("/usr/local/lib/libvlc.so.5"));
+            candidates.push(PathBuf::from("/usr/lib/x86_64-linux-gnu/libvlc.so"));
+            candidates.push(PathBuf::from("/usr/lib/libvlc.so"));
+        }
+
         let mut dll_path = None;
         for c in candidates {
             if c.exists() {
