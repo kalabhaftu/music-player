@@ -83,6 +83,7 @@ fn cursor_over_queue_drop_zone(_window: &slint::winit_030::winit::window::Window
     None
 }
 
+#[cfg(windows)]
 #[link(name = "dwmapi")]
 extern "system" {
     fn DwmSetWindowAttribute(
@@ -92,7 +93,9 @@ extern "system" {
         cbAttribute: u32,
     ) -> i32;
 }
+#[cfg(windows)]
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+#[cfg(windows)]
 const DWMWA_CAPTION_COLOR: u32 = 35;
 
 use native_io::{
