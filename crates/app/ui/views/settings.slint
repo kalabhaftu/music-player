@@ -535,7 +535,7 @@ export component SettingsView inherits Rectangle {
         || row-backups.is-match || row-dupes.is-match || row-col-artwork.is-match
         || row-col-artist.is-match || row-col-album.is-match || row-col-added.is-match
         || row-col-year.is-match || row-col-duration.is-match || row-col-fav.is-match
-        || row-autoplay.is-match || row-seekbar-style.is-match || row-ab-repeat.is-match
+        || row-autoplay.is-match || row-seekbar-style.is-match || row-ab-repeat.is-match || row-visualizer.is-match
         || row-sleep.is-match || row-replaygain.is-match || row-gapless.is-match
         || row-drop-queue.is-match || row-open-panel.is-match || row-auto-lyrics.is-match
         || row-lyrics-provider.is-match || row-lyrics-style.is-match || row-seek-lyrics.is-match
@@ -590,6 +590,7 @@ export component SettingsView inherits Rectangle {
         if (row-autoplay.is-match) { return playback-section.y + row-autoplay.y; }
         if (row-seekbar-style.is-match) { return playback-section.y + row-seekbar-style.y; }
         if (row-ab-repeat.is-match) { return playback-section.y + row-ab-repeat.y; }
+        if (row-visualizer.is-match) { return playback-section.y + row-visualizer.y; }
         if (row-sleep.is-match) { return playback-section.y + row-sleep.y; }
         if (row-replaygain.is-match) { return playback-section.y + row-replaygain.y; }
         if (row-gapless.is-match) { return playback-section.y + row-gapless.y; }
@@ -1076,6 +1077,14 @@ export component SettingsView inherits Rectangle {
                             search-query: root.search-query;
                             checked: State.show-ab-repeat;
                             toggled(value) => { Actions.set-setting("show-ab-repeat", value ? "true" : "false"); }
+                        }
+                        row-visualizer := SettingSwitchRow {
+                            label: "Show playback visualizer";
+                            description: "Display animated audio activity bars beside the playing track in the bottom bar.";
+                            keywords: "visualizer bars animation equalizer spectrum playing";
+                            search-query: root.search-query;
+                            checked: State.show-playback-visualizer;
+                            toggled(value) => { Actions.set-setting("show-playback-visualizer", value ? "true" : "false"); }
                         }
                         row-sleep := SettingComboRow {
                             label: "Sleep timer";

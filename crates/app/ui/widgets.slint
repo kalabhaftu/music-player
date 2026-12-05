@@ -310,7 +310,7 @@ export component SyncedLyricsList inherits Rectangle {
     property <float> untimed-progress: State.progress;
     property <length> scroll-target: 0px;
     animate scroll-target {
-        duration: State.lyrics-timed ? Palette.motion-slow : 420ms;
+        duration: State.motion-style == "Off" ? (State.lyrics-timed ? 0ms : 250ms) : (State.lyrics-timed ? Palette.motion-slow : 420ms);
         easing: State.lyrics-timed ? ease-out : linear;
     }
     function sync-untimed-scroll() {
@@ -615,7 +615,7 @@ export component PlayerSlider inherits Rectangle {
 
     property <float> progress-frac: clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
     property <float> wave-amp: root.wave-style && State.is-playing ? 1.0 : 0.0;
-    animate wave-amp { duration: 250ms; easing: ease-in-out; }
+    animate wave-amp { duration: State.motion-style == "Off" ? 0ms : Palette.motion-slow; easing: ease-in-out; }
     property <length> wave-length: 32px;
     property <length> wave-offset: root.wave-style && State.is-playing
         ? -(Math.mod(animation-tick() / 1ms, 950) / 950) * root.wave-length
@@ -2375,5 +2375,52 @@ export component Chip inherits Rectangle {
             vertical-alignment: center;
             horizontal-alignment: center;
         }
+    }
+}
+
+
+export component MiniVisualizer inherits Rectangle {
+    in property <bool> active: false;
+    in property <color> bar-color: State.accent;
+
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    property <bool> animate-bars: root.active && State.motion-style != "Off";
+    property <float> t: root.animate-bars ? (Math.mod(animation-tick() / 1ms, 1200) / 1200.0) : 0.0;
+    property <length> h1: root.animate-bars
+        ? (3px + 9px * Math.abs(Math.sin(root.t * 360deg)))
+        : (root.active ? 7px : 3px);
+    property <length> h2: root.animate-bars
+        ? (4px + 10px * Math.abs(Math.sin((root.t * 360deg) + 120deg)))
+        : (root.active ? 11px : 3px);
+    property <length> h3: root.animate-bars
+        ? (3px + 8px * Math.abs(Math.sin((root.t * 360deg) + 240deg)))
+        : (root.active ? 6px : 3px);
+
+    Rectangle {
+        x: 0px;
+        y: parent.height - self.height;
+        width: 3px;
+        height: root.h1;
+        border-radius: 1.5px;
+        background: root.bar-color;
+    }
+    Rectangle {
+        x: 5px;
+        y: parent.height - self.height;
+        width: 3px;
+        height: root.h2;
+        border-radius: 1.5px;
+        background: root.bar-color;
+    }
+    Rectangle {
+        x: 10px;
+        y: parent.height - self.height;
+        width: 3px;
+        height: root.h3;
+        border-radius: 1.5px;
+        background: root.bar-color;
     }
 }

@@ -378,16 +378,34 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         ui.global::<Actions>().on_import_m3u(move || {
             if let Some(path) = pick_file("M3U playlists (*.m3u;*.m3u8)|*.m3u;*.m3u8") {
                 let name = file_stem(&path);
-                if let Ok(paths) = music_player_core::import_m3u8(Path::new(&path), |p| {
+                match music_player_core::import_m3u8(Path::new(&path), |p| {
                     music_player_core::is_supported_audio(Path::new(p))
                 }) {
-                    let mut app = a.borrow_mut();
-                    let id = app.new_playlist_id();
-                    if app.store.create_playlist(&id, &name).is_ok() {
-                        let _ = app.store.add_tracks_to_playlist(&id, &paths);
-                        app.invalidate_view_caches();
-                        app.refresh_playlists();
-                        app.show_notice("Playlist imported.", NoticeSeverity::Success);
+                    Ok(paths) if paths.is_empty() => {
+                        a.borrow_mut().show_notice(
+                            "No supported audio tracks found in that playlist file.",
+                            NoticeSeverity::Warning,
+                        );
+                    }
+                    Ok(paths) => {
+                        let count = paths.len();
+                        let mut app = a.borrow_mut();
+                        let id = app.new_playlist_id();
+                        if app.store.create_playlist(&id, &name).is_ok() {
+                            let _ = app.store.add_tracks_to_playlist(&id, &paths);
+                            app.invalidate_view_caches();
+                            app.refresh_playlists();
+                            app.show_notice(
+                                format!("Imported "{name}" ({count} tracks)."),
+                                NoticeSeverity::Success,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        a.borrow_mut().show_notice(
+                            format!("Could not import playlist: {error}"),
+                            NoticeSeverity::Error,
+                        );
                     }
                 }
             }
@@ -404,10 +422,22 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 .iter()
                 .filter_map(|p| a.borrow().store.get_track(p).ok().flatten())
                 .collect();
-            if let Some(path) = save_file(&playlist.name, "M3U8 playlist (*.m3u8)|*.m3u8") {
-                let _ = music_player_core::export_m3u8(&playlist, &tracks, Path::new(&path));
-                a.borrow_mut()
-                    .show_notice("Playlist exported.", NoticeSeverity::Success);
+            let default_name = format!("{}.m3u8", playlist.name);
+            if let Some(path) = save_file(&default_name, "M3U8 playlist (*.m3u8)|*.m3u8") {
+                let mut dest = PathBuf::from(path);
+                if dest.extension().is_none() {
+                    dest.set_extension("m3u8");
+                }
+                match music_player_core::export_m3u8(&playlist, &tracks, &dest) {
+                    Ok(()) => a.borrow_mut().show_notice(
+                        format!("Exported {} tracks to {}.", tracks.len(), dest.display()),
+                        NoticeSeverity::Success,
+                    ),
+                    Err(error) => a.borrow_mut().show_notice(
+                        format!("Could not export playlist: {error}"),
+                        NoticeSeverity::Error,
+                    ),
+                }
             }
         });
     }

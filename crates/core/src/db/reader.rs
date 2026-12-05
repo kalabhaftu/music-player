@@ -65,8 +65,8 @@ impl ReaderPool {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA temp_store = MEMORY;
-             PRAGMA cache_size = -64000;
-             PRAGMA mmap_size = 268435456;
+             PRAGMA cache_size = -32000;
+             PRAGMA mmap_size = 134217728;
              PRAGMA query_only = ON;",
         )?;
         super::functions::register_query_functions(&conn);

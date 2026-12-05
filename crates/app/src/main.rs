@@ -798,35 +798,46 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         });
     }
 
-    // Engine-room clock drives playback and background pollers.
+    // High-frequency word-timing clock: stays completely stopped when idle,
+    // paused, or browsing other views so the UI thread avoids unnecessary 20Hz wakeups.
+    let lyrics_clock = Rc::new(Timer::default());
+    let lyrics_clock_active = Rc::new(std::cell::Cell::new(false));
+
+    // Engine-room clock drives playback, background pollers, and dynamically
+    // starts/stops the 50 ms word-timing clock only when actively needed.
     let clock = Timer::default();
     {
         let a = app.clone();
+        let lc = lyrics_clock.clone();
+        let lc_active = lyrics_clock_active.clone();
         clock.start(TimerMode::Repeated, Duration::from_millis(250), move || {
-            a.borrow_mut().tick();
-        });
-    }
-
-    // Refresh word timing only while lyrics are actually visible. The main clock
-    // remains at 250 ms for playback, polling, and background work.
-    let lyrics_clock = Timer::default();
-    {
-        let a = app.clone();
-        lyrics_clock.start(TimerMode::Repeated, Duration::from_millis(50), move || {
-            let mut app = a.borrow_mut();
-            let state = app.ui.global::<State>();
-            let visible = state.get_view() == "Lyrics"
-                || (state.get_immersive_player_open() && state.get_immersive_lyrics_open());
-            if visible
-                && app.active_lyrics_style() == "Word by word"
-                && app.engine.is_playing()
-                && app
-                    .lyrics_doc
-                    .as_ref()
-                    .is_some_and(|doc| doc.lines.iter().any(|line| !line.words.is_empty()))
-            {
-                let position = app.engine.position_ms();
-                app.update_lyrics_position(position);
+            let needs_word_clock = {
+                let mut app = a.borrow_mut();
+                app.tick();
+                let state = app.ui.global::<State>();
+                let visible = state.get_view() == "Lyrics"
+                    || (state.get_immersive_player_open() && state.get_immersive_lyrics_open());
+                visible
+                    && app.active_lyrics_style() == "Word by word"
+                    && app.engine.is_playing()
+                    && app
+                        .lyrics_doc
+                        .as_ref()
+                        .is_some_and(|doc| doc.lines.iter().any(|line| !line.words.is_empty()))
+            };
+            if needs_word_clock && !lc_active.get() {
+                lc_active.set(true);
+                let a_word = a.clone();
+                lc.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+                    let mut app = a_word.borrow_mut();
+                    if app.engine.is_playing() {
+                        let position = app.engine.position_ms();
+                        app.update_lyrics_position(position);
+                    }
+                });
+            } else if !needs_word_clock && lc_active.get() {
+                lc.stop();
+                lc_active.set(false);
             }
         });
     }

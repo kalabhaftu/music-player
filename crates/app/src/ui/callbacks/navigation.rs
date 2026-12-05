@@ -64,6 +64,7 @@ fn setting_search_aliases(token: &str) -> &'static [&'static str] {
         "immersive" | "fullscreen" | "backdrop" => {
             &["immersive", "backdrop", "blurred", "adaptive"]
         }
+        "visualizer" | "visualiser" | "bars" | "spectrum" => &["visualizer", "bars", "animation"],
         "duplicate" | "duplicates" | "dupe" | "dupes" => {
             &["duplicate", "duplicates", "hide duplicates"]
         }

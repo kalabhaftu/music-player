@@ -399,6 +399,9 @@ impl App {
                     .store
                     .set_track_artwork(&track.path, resolved_art.as_deref());
                 track.artwork_path = resolved_art;
+                if self.track_cache.len() >= 4_000 {
+                    self.track_cache.clear();
+                }
                 self.track_cache.insert(track.path.clone(), track.clone());
                 self.invalidate_view_caches();
                 artwork_changed = true;
@@ -1055,6 +1058,11 @@ impl App {
             .unwrap_or_else(|| "Standard".into())));
         state.set_show_ab_repeat(
             s.raw(k::SHOW_AB_REPEAT)
+                .and_then(|value| value.parse::<bool>().ok())
+                .unwrap_or(true),
+        );
+        state.set_show_playback_visualizer(
+            s.raw(k::SHOW_PLAYBACK_VISUALIZER)
                 .and_then(|value| value.parse::<bool>().ok())
                 .unwrap_or(true),
         );
@@ -3699,6 +3707,7 @@ impl App {
                 }
 
                 if view != "Search" {
+                    if self.track_view_cache.len() >= 32 { self.track_view_cache.clear(); }
                     self.track_view_cache.insert(
                         cache_key,
                         (
@@ -3735,6 +3744,7 @@ impl App {
                 }
                 self.group_items.extend(items);
                 if self.groups_offset == 0 && view != "Search" {
+                    if self.group_view_cache.len() >= 32 { self.group_view_cache.clear(); }
                     self.group_view_cache.insert(
                         cache_key,
                         (self.library_epoch, self.group_items.clone(), total),

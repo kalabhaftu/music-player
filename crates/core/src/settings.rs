@@ -14,6 +14,7 @@ pub mod keys {
     pub const IMMERSIVE_LAYOUT: &str = "immersive-layout";
     pub const SEEKBAR_STYLE: &str = "seekbar-style";
     pub const SHOW_AB_REPEAT: &str = "show-ab-repeat";
+    pub const SHOW_PLAYBACK_VISUALIZER: &str = "show-playback-visualizer";
     pub const ACCENT_MANUAL: &str = "accent-manual";
     pub const ACCENT_COLOR: &str = "accent-color";
     pub const SELECTION_COLOR_MODE: &str = "selection-color-mode";

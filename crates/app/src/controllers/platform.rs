@@ -537,11 +537,28 @@ impl App {
             }
             let _ = self.engine.take_end_reached();
             self.ui.global::<State>().set_sleep_timer_choice(ss("Off"));
+            self.ui.global::<State>().set_sleep_timer_remaining(ss(""));
             self.publish_playback();
             self.show_notice(
                 "Sleep timer paused playback.",
                 NoticeSeverity::Informational,
             );
+        } else if let Some(deadline) = self.sleep_deadline {
+            let secs = deadline.saturating_duration_since(Instant::now()).as_secs();
+            let label = if secs >= 60 {
+                format!("{}m", (secs + 59) / 60)
+            } else {
+                format!("{secs}s")
+            };
+            let state = self.ui.global::<State>();
+            if state.get_sleep_timer_remaining().as_str() != label {
+                state.set_sleep_timer_remaining(ss(label));
+            }
+        } else {
+            let state = self.ui.global::<State>();
+            if !state.get_sleep_timer_remaining().is_empty() {
+                state.set_sleep_timer_remaining(ss(""));
+            }
         }
 
         // Search debouncing (150 ms).
@@ -1027,6 +1044,11 @@ impl App {
                     );
                     return;
                 }
+            },
+            "show-playback-visualizer" => match value.to_ascii_lowercase().as_str() {
+                "true" => "true",
+                "false" => "false",
+                _ => return,
             },
             _ => value,
         };
