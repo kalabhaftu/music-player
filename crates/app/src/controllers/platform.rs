@@ -1108,6 +1108,7 @@ impl App {
             "immersive-layout" => "immersiveLayout",
             "accent-manual" => "accentManual",
             "accent-color" => "accentColor",
+            "solid-bg-color" => "solidBgColor",
             "selection-color-mode" => "selectionColorMode",
             "selection-color" => "selectionColor",
             "window-transparency" => "windowTransparency",
@@ -1148,7 +1149,7 @@ impl App {
         };
         match web_name {
             "theme" | "accentMode" | "immersiveV2Style" | "immersiveLayout" | "accentManual"
-            | "accentColor" | "windowTransparency" | "selectionColorMode" | "selectionColor"
+            | "accentColor" | "solidBgColor" | "windowTransparency" | "selectionColorMode" | "selectionColor"
             | "navigationWidth" | "browseWidth" | "motionStyle" | "transparentWindow"
             | "hideDuplicates" | "autoplaySimilar" | "autoOpenPanel" | "autoLoadLyrics"
             | "lyricsProvider" | "lyricsStyle" | "seekFromLyrics" | "showArtwork"

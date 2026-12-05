@@ -105,9 +105,9 @@ export component PlayerSlider inherits Rectangle {
     // Android-inspired wavy seekbar: inactive portion stays a crisp straight line
     // to the right of the thumb, while the played portion flows as a smooth wave.
     if root.wave-style : Rectangle {
-        x: parent.width * root.progress-frac;
-        y: (parent.height - 2.5px) / 2;
-        width: max(0px, parent.width - self.x);
+        x: root.width * root.progress-frac;
+        y: (root.height - 2.5px) / 2;
+        width: max(0px, root.width * (1.0 - root.progress-frac));
         height: 2.5px;
         border-radius: 1.25px;
         background: root.track-color;
@@ -115,8 +115,8 @@ export component PlayerSlider inherits Rectangle {
 
     if root.wave-style : Rectangle {
         x: 0px;
-        y: (parent.height - 20px) / 2;
-        width: parent.width * root.progress-frac;
+        y: (root.height - 20px) / 2;
+        width: root.width * root.progress-frac;
         height: 20px;
         preferred-width: 0px;
         clip: true;
@@ -127,12 +127,10 @@ export component PlayerSlider inherits Rectangle {
             width: 1344px;
             height: 20px;
             preferred-width: 0px;
-            viewbox-x: 0;
-            viewbox-y: 0;
-            viewbox-width: 1344;
-            viewbox-height: 20;
+            fit: ImageFit.preserve;
             stroke: area.has-hover || area.pressed ? State.accent : root.fill-color;
             stroke-width: 2.5px;
+            stroke-line-cap: round;
             fill: transparent;
 
             MoveTo { x: 0; y: 10; }

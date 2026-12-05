@@ -241,6 +241,55 @@ pub fn extract_adaptive_theme(
     }
 }
 
+/// Builds an adaptive theme directly from a user-selected solid background
+/// color using the same light/dark detection and WCAG contrast solver as
+/// `extract_adaptive_theme`.
+pub fn theme_from_color(background: Rgb, config: &ThemeConfig) -> AdaptiveTheme {
+    let bg_hsl = rgb_to_hsl(background);
+    let contrast_black = contrast_ratio(background, Rgb::new(0, 0, 0));
+    let contrast_white = contrast_ratio(background, Rgb::new(255, 255, 255));
+    let is_light = contrast_black > contrast_white;
+    let is_monochrome = bg_hsl.s < 0.08;
+
+    let primary = if is_monochrome {
+        let base_l = if is_light { 0.08 } else { 0.96 };
+        let base_rgb = hsl_to_rgb(Hsl { h: 0.0, s: 0.0, l: base_l });
+        if contrast_ratio(base_rgb, background) >= config.target_contrast {
+            base_rgb
+        } else {
+            solve_lightness_for_contrast(0.0, 0.0, background, is_light, config.target_contrast)
+        }
+    } else {
+        let tint_sat = (bg_hsl.s * 0.22).clamp(0.08, 0.22);
+        let base_l = if is_light { 0.08 } else { 0.96 };
+        let base_rgb = hsl_to_rgb(Hsl { h: bg_hsl.h, s: tint_sat, l: base_l });
+        if contrast_ratio(base_rgb, background) >= config.target_contrast {
+            base_rgb
+        } else {
+            solve_lightness_for_contrast(bg_hsl.h, tint_sat, background, is_light, config.target_contrast)
+        }
+    };
+
+    let sec_sat = if is_monochrome { 0.0 } else { (bg_hsl.s * 0.52).clamp(0.14, 0.42) };
+    let sec_target = config.secondary_contrast.min(config.target_contrast - 0.6);
+    let secondary = solve_lightness_for_contrast(bg_hsl.h, sec_sat, background, is_light, sec_target);
+
+    let muted_sat = if is_monochrome { 0.0 } else { (bg_hsl.s * 0.38).clamp(0.08, 0.32) };
+    let muted = solve_lightness_for_contrast(bg_hsl.h, muted_sat, background, is_light, config.muted_contrast);
+
+    AdaptiveTheme {
+        background,
+        primary,
+        secondary,
+        muted,
+        is_light,
+        is_monochrome,
+        contrast_primary: contrast_ratio(primary, background),
+        contrast_secondary: contrast_ratio(secondary, background),
+        palette: Vec::new(),
+    }
+}
+
 fn monochrome_theme(palette: Vec<Cluster>, config: &ThemeConfig) -> AdaptiveTheme {
     let background = Rgb::new(44, 44, 44);
     let is_light = false;

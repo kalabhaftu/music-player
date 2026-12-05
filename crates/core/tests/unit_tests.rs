@@ -13,7 +13,7 @@ use music_player_core::lyrics::lrclib::{
     strip_featured_and_edition, LyricsSearchResult,
 };
 use music_player_core::settings::{is_hex_color, keys};
-use music_player_core::{LibraryStore, PlayerSettings};
+use music_player_core::{extract_palette_from_color, LibraryStore, PlayerSettings, RgbColor};
 use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
@@ -892,4 +892,21 @@ fn censored_lyrics_detector_catches_common_variants_across_formats() {
     assert!(music_player_core::lyrics::is_censored_lyrics(r#"<tt><body><div><p begin="00:01.000">n***as in Paris</p></div></body></tt>"#));
     assert!(!music_player_core::lyrics::is_censored_lyrics("Instrumental --- bridge"));
     assert!(!music_player_core::lyrics::is_censored_lyrics("Explicit lyrics with normal words"));
+}
+
+#[test]
+fn extract_palette_from_color_derives_dark_and_light_wcag_palettes() {
+    let dark_seed = RgbColor { r: 0x1E, g: 0x24, b: 0x2B };
+    let dark = extract_palette_from_color(dark_seed);
+    assert_eq!(dark.background, dark_seed);
+    assert!(!dark.is_light);
+    assert!(dark.text_primary.contrast_ratio(dark.background) >= 4.5);
+    assert_ne!(dark.raised, dark.background);
+
+    let light_seed = RgbColor { r: 0xE8, g: 0xDF, b: 0xD1 };
+    let light = extract_palette_from_color(light_seed);
+    assert_eq!(light.background, light_seed);
+    assert!(light.is_light);
+    assert!(light.text_primary.contrast_ratio(light.background) >= 4.5);
+    assert_ne!(light.raised, light.background);
 }

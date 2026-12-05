@@ -175,17 +175,6 @@ jobs:
           & ./packaging/windows/Prepare-PortablePackage.ps1 -PublishDirectory $payloadDir -DestinationDirectory $portableStage -Version $version -Architecture 'x64'
           Compress-Archive -Path "$portableStage\*" -DestinationPath (Join-Path $outDir 'MusicPlayer-Portable-win-x64.zip') -Force
 
-          Push-Location $outDir
-          try {
-            $lines = Get-ChildItem -File | Sort-Object Name | ForEach-Object {
-              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-              "$hash  $($_.Name)"
-            }
-            $lines | Set-Content -LiteralPath 'SHA256SUMS.txt' -Encoding ascii
-          } finally {
-            Pop-Location
-          }
-
       - name: Sign and verify release manifest
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_signed_tag)
         shell: pwsh
@@ -264,12 +253,8 @@ jobs:
           $assets = @(
             (Join-Path $outDir 'MusicPlayer-Setup-x64.exe'),
             (Join-Path $outDir 'MusicPlayer-Portable-win-x64.zip'),
-            (Join-Path $outDir 'SHA256SUMS.txt'),
             (Join-Path $outDir "MusicPlayer-$version-SHA256SUMS.txt"),
-            (Join-Path $outDir "MusicPlayer-$version-SHA256SUMS.txt.p7s"),
-            (Join-Path $outDir 'MusicPlayer-Signing.cer'),
-            (Join-Path $outDir 'SIGNING.md'),
-            (Join-Path $outDir 'Verify-MusicPlayer-ReleaseManifest.ps1')
+            (Join-Path $outDir "MusicPlayer-$version-SHA256SUMS.txt.p7s")
           )
           foreach ($asset in $assets) { if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Release asset was not generated: $asset" } }
           $isPrerelease = $version -match '-'

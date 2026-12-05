@@ -19,6 +19,8 @@ impl App {
             .raw(k::ACCENT_MODE)
             .unwrap_or_else(|| "Artwork".into());
         let is_v2 = accent_mode == "ArtworkV2";
+        let is_solid = accent_mode == "Solid";
+        let is_adaptive_v2 = is_v2 || is_solid;
         let transparent = self.settings.bool_or(k::TRANSPARENT_WINDOW, false);
         let immersive_v2_style = self
             .settings
@@ -29,10 +31,26 @@ impl App {
             .settings
             .raw(k::ACCENT_COLOR)
             .unwrap_or_else(|| "#b7ff2d".into());
+        let solid_bg_hex = self
+            .settings
+            .raw(k::SOLID_BG_COLOR)
+            .unwrap_or_else(|| k::DEFAULT_SOLID_BG.into());
         // Keep sampling the current cover while acrylic transparency is on so
         // artwork modes still provide a matching accent. Only apply the full
-        // artwork palette to window surfaces when transparency is off.
-        let artwork_palette = if accent_mode == "Artwork" || is_v2 {
+        // artwork/solid palette to window surfaces when transparency is off.
+        let artwork_palette = if is_solid {
+            let trimmed = solid_bg_hex.trim().trim_start_matches('#');
+            let rgb = if trimmed.len() >= 6 {
+                music_player_core::RgbColor {
+                    r: u8::from_str_radix(&trimmed[0..2], 16).unwrap_or(0x1E),
+                    g: u8::from_str_radix(&trimmed[2..4], 16).unwrap_or(0x24),
+                    b: u8::from_str_radix(&trimmed[4..6], 16).unwrap_or(0x2B),
+                }
+            } else {
+                music_player_core::RgbColor { r: 0x1E, g: 0x24, b: 0x2B }
+            };
+            Some(music_player_core::extract_palette_from_color(rgb))
+        } else if accent_mode == "Artwork" || is_v2 {
             self.current
                 .as_ref()
                 .and_then(|track| track.artwork_path.as_deref())
@@ -71,9 +89,11 @@ impl App {
                 .raw(k::ACCENT_COLOR)
                 .unwrap_or_else(|| "#b7ff2d".into()),
         ));
+        state.set_solid_bg_color(ss(&solid_bg_hex));
+        state.set_solid_bg_color_value(parse_hex_color(&solid_bg_hex));
         let apply_artwork_palette = !transparent && artwork_palette.is_some();
         state.set_artwork_palette(apply_artwork_palette);
-        state.set_artwork_palette_v2(is_v2 && apply_artwork_palette);
+        state.set_artwork_palette_v2(is_adaptive_v2 && apply_artwork_palette);
         if let Some(palette) = artwork_palette.as_ref().filter(|_| apply_artwork_palette) {
             state.set_art_background(parse_hex_color(&palette.background.hex()));
             state.set_art_sidebar(parse_hex_color(&palette.sidebar.hex()));
@@ -85,7 +105,7 @@ impl App {
             state.set_art_text(parse_hex_color(&palette.text_primary.hex()));
             state.set_art_text_secondary(parse_hex_color(&palette.text_secondary.hex()));
             state.set_art_text_muted(parse_hex_color(&palette.text_muted.hex()));
-            state.set_art_is_light(is_v2 && palette.is_light);
+            state.set_art_is_light(is_adaptive_v2 && palette.is_light);
         } else {
             state.set_art_is_light(false);
         }
@@ -102,7 +122,7 @@ impl App {
 
         let immersive_open = self.ui.global::<State>().get_immersive_player_open();
         let custom_caption = if immersive_open {
-            if !transparent && is_v2 && immersive_v2_style == "Adaptive" {
+            if !transparent && is_adaptive_v2 && immersive_v2_style == "Adaptive" {
                 artwork_palette
                     .as_ref()
                     .map(|p| (p.background.r, p.background.g, p.background.b))
@@ -110,14 +130,14 @@ impl App {
             } else {
                 Some((0x10, 0x11, 0x0f))
             }
-        } else if accent_mode == "Artwork" || is_v2 {
+        } else if accent_mode == "Artwork" || is_adaptive_v2 {
             artwork_palette
                 .as_ref()
                 .map(|p| (p.sidebar.r, p.sidebar.g, p.sidebar.b))
         } else {
             None
         };
-        let effective_light = if is_v2 {
+        let effective_light = if is_adaptive_v2 {
             artwork_palette
                 .as_ref()
                 .map(|p| p.is_light)
