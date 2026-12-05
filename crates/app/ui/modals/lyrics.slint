@@ -1,5 +1,5 @@
 import { State, Actions } from "../state.slint";
-import { Palette, ActionBtn, CustomSelect, Chip } from "../widgets.slint";
+import { Palette, ActionBtn, CustomSelect, CustomToggle, Chip } from "../widgets.slint";
 import { ScrollView } from "std-widgets.slint";
 import { ModalField, ModalInput, ModalTextArea, ModalFooterBar } from "common.slint";
 
@@ -427,7 +427,7 @@ export component ShareLyricsModal inherits Rectangle {
                             vertical-alignment: center;
                         }
 
-                        Text {
+                        if State.share-lyrics-show-brand : Text {
                             text: "Music Player";
                             color: root.card-sub;
                             font-size: 9px;
@@ -471,6 +471,27 @@ export component ShareLyricsModal inherits Rectangle {
                     Chip { label: "Portrait (4:5)"; active: State.share-lyrics-size == "Portrait (4:5)"; clicked => { State.share-lyrics-size = "Portrait (4:5)"; } }
                     Chip { label: "Square (1:1)"; active: State.share-lyrics-size == "Square (1:1)"; clicked => { State.share-lyrics-size = "Square (1:1)"; } }
                     Chip { label: "Story (9:16)"; active: State.share-lyrics-size == "Story (9:16)"; clicked => { State.share-lyrics-size = "Story (9:16)"; } }
+                }
+            }
+
+            // Optional Music Player branding footer toggle
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: space-between;
+                Text {
+                    text: "Show “Music Player” label";
+                    color: Palette.text;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    CustomToggle {
+                        checked: State.share-lyrics-show-brand;
+                        toggled(v) => { State.share-lyrics-show-brand = v; }
+                    }
                 }
             }
         }

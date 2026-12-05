@@ -1091,7 +1091,7 @@ export component SettingsView inherits Rectangle {
                             description: "Pause playback after the selected time. The timer resets when the app closes.";
                             keywords: "sleep timer pause bedtime";
                             search-query: root.search-query;
-                            options: ["Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "90 minutes", "2 hours"];
+                            options: ["Off", "End of track", "5 minutes", "15 minutes", "30 minutes", "45 minutes", "1 hour", "90 minutes", "2 hours"];
                             value: State.sleep-timer-choice;
                             changed(value) => { Actions.set-sleep-timer(value); }
                         }

@@ -531,13 +531,16 @@ impl App {
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             self.sleep_deadline = None;
+            self.sleep_end_of_track = false;
             self.cancel_crossfade();
-            if self.engine.is_playing() {
-                let _ = self.engine.pause();
-            }
+            let current = self.current.clone();
+            let result = self.coordinator.pause(current.as_ref());
+            self.apply_result(result);
+            let _ = self.engine.pause();
             let _ = self.engine.take_end_reached();
-            self.ui.global::<State>().set_sleep_timer_choice(ss("Off"));
-            self.ui.global::<State>().set_sleep_timer_remaining(ss(""));
+            let state = self.ui.global::<State>();
+            state.set_sleep_timer_choice(ss("Off"));
+            state.set_sleep_timer_remaining(ss(""));
             self.publish_playback();
             self.show_notice(
                 "Sleep timer paused playback.",
@@ -553,6 +556,11 @@ impl App {
             let state = self.ui.global::<State>();
             if state.get_sleep_timer_remaining().as_str() != label {
                 state.set_sleep_timer_remaining(ss(label));
+            }
+        } else if self.sleep_end_of_track {
+            let state = self.ui.global::<State>();
+            if state.get_sleep_timer_remaining().as_str() != "End" {
+                state.set_sleep_timer_remaining(ss("End"));
             }
         } else {
             let state = self.ui.global::<State>();
@@ -651,6 +659,23 @@ impl App {
 
         // Native end-of-track event (port of Playback_TrackEnded).
         if self.engine.take_end_reached() {
+            if self.sleep_end_of_track {
+                self.sleep_end_of_track = false;
+                self.cancel_crossfade();
+                let current = self.current.clone();
+                let result = self.coordinator.pause(current.as_ref());
+                self.apply_result(result);
+                let _ = self.engine.pause();
+                let state = self.ui.global::<State>();
+                state.set_sleep_timer_choice(ss("Off"));
+                state.set_sleep_timer_remaining(ss(""));
+                self.publish_playback();
+                self.show_notice(
+                    "Sleep timer paused playback at end of track.",
+                    NoticeSeverity::Informational,
+                );
+                return;
+            }
             let repeat_video = self.engine.is_video_mode()
                 && self
                     .video_host

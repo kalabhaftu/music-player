@@ -1487,6 +1487,7 @@ impl App {
         let size = crate::lyrics_share::ShareCardSize::from_label(
             &state.get_share_lyrics_size().to_string(),
         );
+        let show_brand = state.get_share_lyrics_show_brand();
         self.close_modal();
         self.show_notice("Rendering lyric share card…", NoticeSeverity::Informational);
         std::thread::spawn(move || {
@@ -1496,6 +1497,7 @@ impl App {
                 [accent.red, accent.green, accent.blue],
                 theme,
                 size,
+                show_brand,
             )
             .and_then(|png| std::fs::write(&destination, png).map_err(|error| error.to_string()));
             let _ = slint::invoke_from_event_loop(move || {

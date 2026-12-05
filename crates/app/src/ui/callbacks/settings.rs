@@ -13,7 +13,21 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>().on_set_sleep_timer(move |choice| {
+            let mut app = a.borrow_mut();
+            if choice.as_str() == "End of track" {
+                app.sleep_deadline = None;
+                app.sleep_end_of_track = true;
+                let state = app.ui.global::<State>();
+                state.set_sleep_timer_choice(ss("End of track"));
+                state.set_sleep_timer_remaining(ss("End"));
+                app.show_notice(
+                    "Playback will pause when this track finishes.".to_string(),
+                    NoticeSeverity::Informational,
+                );
+                return;
+            }
             let minutes = match choice.as_str() {
+                "5 minutes" => 5,
                 "15 minutes" => 15,
                 "30 minutes" => 30,
                 "45 minutes" => 45,
@@ -22,12 +36,16 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                 "2 hours" => 120,
                 _ => 0,
             };
-            let mut app = a.borrow_mut();
+            app.sleep_end_of_track = false;
             app.sleep_deadline =
                 (minutes > 0).then(|| Instant::now() + Duration::from_secs(minutes * 60));
-            app.ui
-                .global::<State>()
-                .set_sleep_timer_choice(ss(if minutes == 0 { "Off" } else { choice.as_str() }));
+            let state = app.ui.global::<State>();
+            state.set_sleep_timer_choice(ss(if minutes == 0 { "Off" } else { choice.as_str() }));
+            state.set_sleep_timer_remaining(ss(if minutes == 0 {
+                String::new()
+            } else {
+                format!("{minutes}m")
+            }));
             app.show_notice(
                 if minutes == 0 {
                     "Sleep timer cancelled.".to_string()

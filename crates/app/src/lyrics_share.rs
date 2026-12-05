@@ -77,6 +77,7 @@ pub(crate) fn render_png(
     accent: [u8; 3],
     theme: ShareCardTheme,
     size: ShareCardSize,
+    show_brand: bool,
 ) -> Result<Vec<u8>, String> {
     let clean_lines: Vec<String> = quote_lines
         .iter()
@@ -154,7 +155,10 @@ pub(crate) fn render_png(
         &track.artist,
         &quote,
         palette,
+        show_brand,
     )?;
+
+    apply_rounded_corners(&mut card, 48);
 
     let mut output = Vec::new();
     image::codecs::png::PngEncoder::new(&mut output)
@@ -503,6 +507,7 @@ fn draw_text_layer(
     artist: &str,
     quote: &str,
     palette: CardColors,
+    show_brand: bool,
 ) -> Result<(), String> {
     let width = card_w as i32;
     let height = card_h as i32;
@@ -659,21 +664,23 @@ fn draw_text_layer(
                 },
             )?;
 
-            // Minimal footer mark
-            check(GdipSetStringFormatAlign(format, StringAlignmentNear))?;
-            draw_string(
-                graphics,
-                format,
-                muted_brush as *const GpBrush,
-                footer_font,
-                "Music Player",
-                RectF {
-                    X: inner_x,
-                    Y: footer_y,
-                    Width: inner_w,
-                    Height: 36.0,
-                },
-            )?;
+            // Optional minimal footer mark
+            if show_brand {
+                check(GdipSetStringFormatAlign(format, StringAlignmentNear))?;
+                draw_string(
+                    graphics,
+                    format,
+                    muted_brush as *const GpBrush,
+                    footer_font,
+                    "Music Player",
+                    RectF {
+                        X: inner_x,
+                        Y: footer_y,
+                        Width: inner_w,
+                        Height: 36.0,
+                    },
+                )?;
+            }
 
             check(GdipFlush(graphics, FlushIntentionSync))?;
         }
@@ -761,5 +768,28 @@ fn check(status: Status) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("Windows text rendering failed ({})", status.0))
+    }
+}
+
+fn apply_rounded_corners(card: &mut RgbaImage, radius: u32) {
+    let width = card.width();
+    let height = card.height();
+    let w = width as f32;
+    let h = height as f32;
+    let r = radius as f32;
+    for (x, y, pixel) in card.enumerate_pixels_mut() {
+        // Fast skip for pixels away from the four corners.
+        if (x >= radius && x < width.saturating_sub(radius))
+            || (y >= radius && y < height.saturating_sub(radius))
+        {
+            continue;
+        }
+        let d = rounded_rect_sdf(x as f32 + 0.5, y as f32 + 0.5, w, h, r);
+        if d >= 0.75 {
+            pixel.0[3] = 0;
+        } else if d > -0.75 {
+            let cov = (0.75 - d) / 1.5;
+            pixel.0[3] = (pixel.0[3] as f32 * cov.clamp(0.0, 1.0)).round() as u8;
+        }
     }
 }

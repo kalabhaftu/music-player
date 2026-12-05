@@ -4,6 +4,8 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- **Sleep timer and lyric share cards:** Add end-of-track and five-minute timer choices, plus optional share-card branding and rounded corners.
+
 ## [2.2.0]
 
 - **Lyric editing and sharing:** Normalize edited LRC offsets so saving an offset preserves enhanced timing, prefer uncensored matches across providers with censored results as fallback, and export selected lyric lines with track artwork as a share card. Untimed lyrics now scroll gradually, and lyrics share selection resets when playback changes.

@@ -26,9 +26,9 @@ export component PlayerSlider inherits Rectangle {
     property <float> progress-frac: clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
     property <float> wave-amp: root.wave-style && State.is-playing ? 1.0 : 0.0;
     animate wave-amp { duration: State.motion-style == "Off" ? 0ms : Palette.motion-slow; easing: ease-in-out; }
-    property <length> wave-length: 32px;
-    property <length> wave-offset: root.wave-style && State.is-playing
-        ? -(Math.mod(animation-tick() / 1ms, 950) / 950) * root.wave-length
+    property <length> wave-length: 24px;
+    property <length> wave-offset: root.wave-style && State.is-playing && State.motion-style != "Off"
+        ? (Math.mod(animation-tick() / 1ms, 2400) / 2400) * root.wave-length - root.wave-length
         : 0px;
 
     height: root.wave-style ? 20px : 16px;
@@ -118,102 +118,136 @@ export component PlayerSlider inherits Rectangle {
         y: (parent.height - 20px) / 2;
         width: parent.width * root.progress-frac;
         height: 20px;
+        preferred-width: 0px;
         clip: true;
 
         Path {
             x: root.wave-offset;
             y: 0px;
-            width: 1280px;
+            width: 1344px;
             height: 20px;
+            preferred-width: 0px;
             viewbox-x: 0;
             viewbox-y: 0;
-            viewbox-width: 1280;
+            viewbox-width: 1344;
             viewbox-height: 20;
             stroke: area.has-hover || area.pressed ? State.accent : root.fill-color;
             stroke-width: 2.5px;
             fill: transparent;
 
             MoveTo { x: 0; y: 10; }
-            QuadraticTo { control-x: 8; control-y: 10 - root.wave-amp * 5.2; x: 16; y: 10; }
-            QuadraticTo { control-x: 24; control-y: 10 + root.wave-amp * 5.2; x: 32; y: 10; }
-            QuadraticTo { control-x: 40; control-y: 10 - root.wave-amp * 5.2; x: 48; y: 10; }
-            QuadraticTo { control-x: 56; control-y: 10 + root.wave-amp * 5.2; x: 64; y: 10; }
-            QuadraticTo { control-x: 72; control-y: 10 - root.wave-amp * 5.2; x: 80; y: 10; }
-            QuadraticTo { control-x: 88; control-y: 10 + root.wave-amp * 5.2; x: 96; y: 10; }
-            QuadraticTo { control-x: 104; control-y: 10 - root.wave-amp * 5.2; x: 112; y: 10; }
-            QuadraticTo { control-x: 120; control-y: 10 + root.wave-amp * 5.2; x: 128; y: 10; }
-            QuadraticTo { control-x: 136; control-y: 10 - root.wave-amp * 5.2; x: 144; y: 10; }
-            QuadraticTo { control-x: 152; control-y: 10 + root.wave-amp * 5.2; x: 160; y: 10; }
-            QuadraticTo { control-x: 168; control-y: 10 - root.wave-amp * 5.2; x: 176; y: 10; }
-            QuadraticTo { control-x: 184; control-y: 10 + root.wave-amp * 5.2; x: 192; y: 10; }
-            QuadraticTo { control-x: 200; control-y: 10 - root.wave-amp * 5.2; x: 208; y: 10; }
-            QuadraticTo { control-x: 216; control-y: 10 + root.wave-amp * 5.2; x: 224; y: 10; }
-            QuadraticTo { control-x: 232; control-y: 10 - root.wave-amp * 5.2; x: 240; y: 10; }
-            QuadraticTo { control-x: 248; control-y: 10 + root.wave-amp * 5.2; x: 256; y: 10; }
-            QuadraticTo { control-x: 264; control-y: 10 - root.wave-amp * 5.2; x: 272; y: 10; }
-            QuadraticTo { control-x: 280; control-y: 10 + root.wave-amp * 5.2; x: 288; y: 10; }
-            QuadraticTo { control-x: 296; control-y: 10 - root.wave-amp * 5.2; x: 304; y: 10; }
-            QuadraticTo { control-x: 312; control-y: 10 + root.wave-amp * 5.2; x: 320; y: 10; }
-            QuadraticTo { control-x: 328; control-y: 10 - root.wave-amp * 5.2; x: 336; y: 10; }
-            QuadraticTo { control-x: 344; control-y: 10 + root.wave-amp * 5.2; x: 352; y: 10; }
-            QuadraticTo { control-x: 360; control-y: 10 - root.wave-amp * 5.2; x: 368; y: 10; }
-            QuadraticTo { control-x: 376; control-y: 10 + root.wave-amp * 5.2; x: 384; y: 10; }
-            QuadraticTo { control-x: 392; control-y: 10 - root.wave-amp * 5.2; x: 400; y: 10; }
-            QuadraticTo { control-x: 408; control-y: 10 + root.wave-amp * 5.2; x: 416; y: 10; }
-            QuadraticTo { control-x: 424; control-y: 10 - root.wave-amp * 5.2; x: 432; y: 10; }
-            QuadraticTo { control-x: 440; control-y: 10 + root.wave-amp * 5.2; x: 448; y: 10; }
-            QuadraticTo { control-x: 456; control-y: 10 - root.wave-amp * 5.2; x: 464; y: 10; }
-            QuadraticTo { control-x: 472; control-y: 10 + root.wave-amp * 5.2; x: 480; y: 10; }
-            QuadraticTo { control-x: 488; control-y: 10 - root.wave-amp * 5.2; x: 496; y: 10; }
-            QuadraticTo { control-x: 504; control-y: 10 + root.wave-amp * 5.2; x: 512; y: 10; }
-            QuadraticTo { control-x: 520; control-y: 10 - root.wave-amp * 5.2; x: 528; y: 10; }
-            QuadraticTo { control-x: 536; control-y: 10 + root.wave-amp * 5.2; x: 544; y: 10; }
-            QuadraticTo { control-x: 552; control-y: 10 - root.wave-amp * 5.2; x: 560; y: 10; }
-            QuadraticTo { control-x: 568; control-y: 10 + root.wave-amp * 5.2; x: 576; y: 10; }
-            QuadraticTo { control-x: 584; control-y: 10 - root.wave-amp * 5.2; x: 592; y: 10; }
-            QuadraticTo { control-x: 600; control-y: 10 + root.wave-amp * 5.2; x: 608; y: 10; }
-            QuadraticTo { control-x: 616; control-y: 10 - root.wave-amp * 5.2; x: 624; y: 10; }
-            QuadraticTo { control-x: 632; control-y: 10 + root.wave-amp * 5.2; x: 640; y: 10; }
-            QuadraticTo { control-x: 648; control-y: 10 - root.wave-amp * 5.2; x: 656; y: 10; }
-            QuadraticTo { control-x: 664; control-y: 10 + root.wave-amp * 5.2; x: 672; y: 10; }
-            QuadraticTo { control-x: 680; control-y: 10 - root.wave-amp * 5.2; x: 688; y: 10; }
-            QuadraticTo { control-x: 696; control-y: 10 + root.wave-amp * 5.2; x: 704; y: 10; }
-            QuadraticTo { control-x: 712; control-y: 10 - root.wave-amp * 5.2; x: 720; y: 10; }
-            QuadraticTo { control-x: 728; control-y: 10 + root.wave-amp * 5.2; x: 736; y: 10; }
-            QuadraticTo { control-x: 744; control-y: 10 - root.wave-amp * 5.2; x: 752; y: 10; }
-            QuadraticTo { control-x: 760; control-y: 10 + root.wave-amp * 5.2; x: 768; y: 10; }
-            QuadraticTo { control-x: 776; control-y: 10 - root.wave-amp * 5.2; x: 784; y: 10; }
-            QuadraticTo { control-x: 792; control-y: 10 + root.wave-amp * 5.2; x: 800; y: 10; }
-            QuadraticTo { control-x: 808; control-y: 10 - root.wave-amp * 5.2; x: 816; y: 10; }
-            QuadraticTo { control-x: 824; control-y: 10 + root.wave-amp * 5.2; x: 832; y: 10; }
-            QuadraticTo { control-x: 840; control-y: 10 - root.wave-amp * 5.2; x: 848; y: 10; }
-            QuadraticTo { control-x: 856; control-y: 10 + root.wave-amp * 5.2; x: 864; y: 10; }
-            QuadraticTo { control-x: 872; control-y: 10 - root.wave-amp * 5.2; x: 880; y: 10; }
-            QuadraticTo { control-x: 888; control-y: 10 + root.wave-amp * 5.2; x: 896; y: 10; }
-            QuadraticTo { control-x: 904; control-y: 10 - root.wave-amp * 5.2; x: 912; y: 10; }
-            QuadraticTo { control-x: 920; control-y: 10 + root.wave-amp * 5.2; x: 928; y: 10; }
-            QuadraticTo { control-x: 936; control-y: 10 - root.wave-amp * 5.2; x: 944; y: 10; }
-            QuadraticTo { control-x: 952; control-y: 10 + root.wave-amp * 5.2; x: 960; y: 10; }
-            QuadraticTo { control-x: 968; control-y: 10 - root.wave-amp * 5.2; x: 976; y: 10; }
-            QuadraticTo { control-x: 984; control-y: 10 + root.wave-amp * 5.2; x: 992; y: 10; }
-            QuadraticTo { control-x: 1000; control-y: 10 - root.wave-amp * 5.2; x: 1008; y: 10; }
-            QuadraticTo { control-x: 1016; control-y: 10 + root.wave-amp * 5.2; x: 1024; y: 10; }
-            QuadraticTo { control-x: 1032; control-y: 10 - root.wave-amp * 5.2; x: 1040; y: 10; }
-            QuadraticTo { control-x: 1048; control-y: 10 + root.wave-amp * 5.2; x: 1056; y: 10; }
-            QuadraticTo { control-x: 1064; control-y: 10 - root.wave-amp * 5.2; x: 1072; y: 10; }
-            QuadraticTo { control-x: 1080; control-y: 10 + root.wave-amp * 5.2; x: 1088; y: 10; }
-            QuadraticTo { control-x: 1096; control-y: 10 - root.wave-amp * 5.2; x: 1104; y: 10; }
-            QuadraticTo { control-x: 1112; control-y: 10 + root.wave-amp * 5.2; x: 1120; y: 10; }
-            QuadraticTo { control-x: 1128; control-y: 10 - root.wave-amp * 5.2; x: 1136; y: 10; }
-            QuadraticTo { control-x: 1144; control-y: 10 + root.wave-amp * 5.2; x: 1152; y: 10; }
-            QuadraticTo { control-x: 1160; control-y: 10 - root.wave-amp * 5.2; x: 1168; y: 10; }
-            QuadraticTo { control-x: 1176; control-y: 10 + root.wave-amp * 5.2; x: 1184; y: 10; }
-            QuadraticTo { control-x: 1192; control-y: 10 - root.wave-amp * 5.2; x: 1200; y: 10; }
-            QuadraticTo { control-x: 1208; control-y: 10 + root.wave-amp * 5.2; x: 1216; y: 10; }
-            QuadraticTo { control-x: 1224; control-y: 10 - root.wave-amp * 5.2; x: 1232; y: 10; }
-            QuadraticTo { control-x: 1240; control-y: 10 + root.wave-amp * 5.2; x: 1248; y: 10; }
-            QuadraticTo { control-x: 1256; control-y: 10 - root.wave-amp * 5.2; x: 1264; y: 10; }
-            QuadraticTo { control-x: 1272; control-y: 10 + root.wave-amp * 5.2; x: 1280; y: 10; }
+            QuadraticTo { control-x: 6; control-y: 10 - root.wave-amp * 3.8; x: 12; y: 10; }
+            QuadraticTo { control-x: 18; control-y: 10 + root.wave-amp * 3.8; x: 24; y: 10; }
+            QuadraticTo { control-x: 30; control-y: 10 - root.wave-amp * 3.8; x: 36; y: 10; }
+            QuadraticTo { control-x: 42; control-y: 10 + root.wave-amp * 3.8; x: 48; y: 10; }
+            QuadraticTo { control-x: 54; control-y: 10 - root.wave-amp * 3.8; x: 60; y: 10; }
+            QuadraticTo { control-x: 66; control-y: 10 + root.wave-amp * 3.8; x: 72; y: 10; }
+            QuadraticTo { control-x: 78; control-y: 10 - root.wave-amp * 3.8; x: 84; y: 10; }
+            QuadraticTo { control-x: 90; control-y: 10 + root.wave-amp * 3.8; x: 96; y: 10; }
+            QuadraticTo { control-x: 102; control-y: 10 - root.wave-amp * 3.8; x: 108; y: 10; }
+            QuadraticTo { control-x: 114; control-y: 10 + root.wave-amp * 3.8; x: 120; y: 10; }
+            QuadraticTo { control-x: 126; control-y: 10 - root.wave-amp * 3.8; x: 132; y: 10; }
+            QuadraticTo { control-x: 138; control-y: 10 + root.wave-amp * 3.8; x: 144; y: 10; }
+            QuadraticTo { control-x: 150; control-y: 10 - root.wave-amp * 3.8; x: 156; y: 10; }
+            QuadraticTo { control-x: 162; control-y: 10 + root.wave-amp * 3.8; x: 168; y: 10; }
+            QuadraticTo { control-x: 174; control-y: 10 - root.wave-amp * 3.8; x: 180; y: 10; }
+            QuadraticTo { control-x: 186; control-y: 10 + root.wave-amp * 3.8; x: 192; y: 10; }
+            QuadraticTo { control-x: 198; control-y: 10 - root.wave-amp * 3.8; x: 204; y: 10; }
+            QuadraticTo { control-x: 210; control-y: 10 + root.wave-amp * 3.8; x: 216; y: 10; }
+            QuadraticTo { control-x: 222; control-y: 10 - root.wave-amp * 3.8; x: 228; y: 10; }
+            QuadraticTo { control-x: 234; control-y: 10 + root.wave-amp * 3.8; x: 240; y: 10; }
+            QuadraticTo { control-x: 246; control-y: 10 - root.wave-amp * 3.8; x: 252; y: 10; }
+            QuadraticTo { control-x: 258; control-y: 10 + root.wave-amp * 3.8; x: 264; y: 10; }
+            QuadraticTo { control-x: 270; control-y: 10 - root.wave-amp * 3.8; x: 276; y: 10; }
+            QuadraticTo { control-x: 282; control-y: 10 + root.wave-amp * 3.8; x: 288; y: 10; }
+            QuadraticTo { control-x: 294; control-y: 10 - root.wave-amp * 3.8; x: 300; y: 10; }
+            QuadraticTo { control-x: 306; control-y: 10 + root.wave-amp * 3.8; x: 312; y: 10; }
+            QuadraticTo { control-x: 318; control-y: 10 - root.wave-amp * 3.8; x: 324; y: 10; }
+            QuadraticTo { control-x: 330; control-y: 10 + root.wave-amp * 3.8; x: 336; y: 10; }
+            QuadraticTo { control-x: 342; control-y: 10 - root.wave-amp * 3.8; x: 348; y: 10; }
+            QuadraticTo { control-x: 354; control-y: 10 + root.wave-amp * 3.8; x: 360; y: 10; }
+            QuadraticTo { control-x: 366; control-y: 10 - root.wave-amp * 3.8; x: 372; y: 10; }
+            QuadraticTo { control-x: 378; control-y: 10 + root.wave-amp * 3.8; x: 384; y: 10; }
+            QuadraticTo { control-x: 390; control-y: 10 - root.wave-amp * 3.8; x: 396; y: 10; }
+            QuadraticTo { control-x: 402; control-y: 10 + root.wave-amp * 3.8; x: 408; y: 10; }
+            QuadraticTo { control-x: 414; control-y: 10 - root.wave-amp * 3.8; x: 420; y: 10; }
+            QuadraticTo { control-x: 426; control-y: 10 + root.wave-amp * 3.8; x: 432; y: 10; }
+            QuadraticTo { control-x: 438; control-y: 10 - root.wave-amp * 3.8; x: 444; y: 10; }
+            QuadraticTo { control-x: 450; control-y: 10 + root.wave-amp * 3.8; x: 456; y: 10; }
+            QuadraticTo { control-x: 462; control-y: 10 - root.wave-amp * 3.8; x: 468; y: 10; }
+            QuadraticTo { control-x: 474; control-y: 10 + root.wave-amp * 3.8; x: 480; y: 10; }
+            QuadraticTo { control-x: 486; control-y: 10 - root.wave-amp * 3.8; x: 492; y: 10; }
+            QuadraticTo { control-x: 498; control-y: 10 + root.wave-amp * 3.8; x: 504; y: 10; }
+            QuadraticTo { control-x: 510; control-y: 10 - root.wave-amp * 3.8; x: 516; y: 10; }
+            QuadraticTo { control-x: 522; control-y: 10 + root.wave-amp * 3.8; x: 528; y: 10; }
+            QuadraticTo { control-x: 534; control-y: 10 - root.wave-amp * 3.8; x: 540; y: 10; }
+            QuadraticTo { control-x: 546; control-y: 10 + root.wave-amp * 3.8; x: 552; y: 10; }
+            QuadraticTo { control-x: 558; control-y: 10 - root.wave-amp * 3.8; x: 564; y: 10; }
+            QuadraticTo { control-x: 570; control-y: 10 + root.wave-amp * 3.8; x: 576; y: 10; }
+            QuadraticTo { control-x: 582; control-y: 10 - root.wave-amp * 3.8; x: 588; y: 10; }
+            QuadraticTo { control-x: 594; control-y: 10 + root.wave-amp * 3.8; x: 600; y: 10; }
+            QuadraticTo { control-x: 606; control-y: 10 - root.wave-amp * 3.8; x: 612; y: 10; }
+            QuadraticTo { control-x: 618; control-y: 10 + root.wave-amp * 3.8; x: 624; y: 10; }
+            QuadraticTo { control-x: 630; control-y: 10 - root.wave-amp * 3.8; x: 636; y: 10; }
+            QuadraticTo { control-x: 642; control-y: 10 + root.wave-amp * 3.8; x: 648; y: 10; }
+            QuadraticTo { control-x: 654; control-y: 10 - root.wave-amp * 3.8; x: 660; y: 10; }
+            QuadraticTo { control-x: 666; control-y: 10 + root.wave-amp * 3.8; x: 672; y: 10; }
+            QuadraticTo { control-x: 678; control-y: 10 - root.wave-amp * 3.8; x: 684; y: 10; }
+            QuadraticTo { control-x: 690; control-y: 10 + root.wave-amp * 3.8; x: 696; y: 10; }
+            QuadraticTo { control-x: 702; control-y: 10 - root.wave-amp * 3.8; x: 708; y: 10; }
+            QuadraticTo { control-x: 714; control-y: 10 + root.wave-amp * 3.8; x: 720; y: 10; }
+            QuadraticTo { control-x: 726; control-y: 10 - root.wave-amp * 3.8; x: 732; y: 10; }
+            QuadraticTo { control-x: 738; control-y: 10 + root.wave-amp * 3.8; x: 744; y: 10; }
+            QuadraticTo { control-x: 750; control-y: 10 - root.wave-amp * 3.8; x: 756; y: 10; }
+            QuadraticTo { control-x: 762; control-y: 10 + root.wave-amp * 3.8; x: 768; y: 10; }
+            QuadraticTo { control-x: 774; control-y: 10 - root.wave-amp * 3.8; x: 780; y: 10; }
+            QuadraticTo { control-x: 786; control-y: 10 + root.wave-amp * 3.8; x: 792; y: 10; }
+            QuadraticTo { control-x: 798; control-y: 10 - root.wave-amp * 3.8; x: 804; y: 10; }
+            QuadraticTo { control-x: 810; control-y: 10 + root.wave-amp * 3.8; x: 816; y: 10; }
+            QuadraticTo { control-x: 822; control-y: 10 - root.wave-amp * 3.8; x: 828; y: 10; }
+            QuadraticTo { control-x: 834; control-y: 10 + root.wave-amp * 3.8; x: 840; y: 10; }
+            QuadraticTo { control-x: 846; control-y: 10 - root.wave-amp * 3.8; x: 852; y: 10; }
+            QuadraticTo { control-x: 858; control-y: 10 + root.wave-amp * 3.8; x: 864; y: 10; }
+            QuadraticTo { control-x: 870; control-y: 10 - root.wave-amp * 3.8; x: 876; y: 10; }
+            QuadraticTo { control-x: 882; control-y: 10 + root.wave-amp * 3.8; x: 888; y: 10; }
+            QuadraticTo { control-x: 894; control-y: 10 - root.wave-amp * 3.8; x: 900; y: 10; }
+            QuadraticTo { control-x: 906; control-y: 10 + root.wave-amp * 3.8; x: 912; y: 10; }
+            QuadraticTo { control-x: 918; control-y: 10 - root.wave-amp * 3.8; x: 924; y: 10; }
+            QuadraticTo { control-x: 930; control-y: 10 + root.wave-amp * 3.8; x: 936; y: 10; }
+            QuadraticTo { control-x: 942; control-y: 10 - root.wave-amp * 3.8; x: 948; y: 10; }
+            QuadraticTo { control-x: 954; control-y: 10 + root.wave-amp * 3.8; x: 960; y: 10; }
+            QuadraticTo { control-x: 966; control-y: 10 - root.wave-amp * 3.8; x: 972; y: 10; }
+            QuadraticTo { control-x: 978; control-y: 10 + root.wave-amp * 3.8; x: 984; y: 10; }
+            QuadraticTo { control-x: 990; control-y: 10 - root.wave-amp * 3.8; x: 996; y: 10; }
+            QuadraticTo { control-x: 1002; control-y: 10 + root.wave-amp * 3.8; x: 1008; y: 10; }
+            QuadraticTo { control-x: 1014; control-y: 10 - root.wave-amp * 3.8; x: 1020; y: 10; }
+            QuadraticTo { control-x: 1026; control-y: 10 + root.wave-amp * 3.8; x: 1032; y: 10; }
+            QuadraticTo { control-x: 1038; control-y: 10 - root.wave-amp * 3.8; x: 1044; y: 10; }
+            QuadraticTo { control-x: 1050; control-y: 10 + root.wave-amp * 3.8; x: 1056; y: 10; }
+            QuadraticTo { control-x: 1062; control-y: 10 - root.wave-amp * 3.8; x: 1068; y: 10; }
+            QuadraticTo { control-x: 1074; control-y: 10 + root.wave-amp * 3.8; x: 1080; y: 10; }
+            QuadraticTo { control-x: 1086; control-y: 10 - root.wave-amp * 3.8; x: 1092; y: 10; }
+            QuadraticTo { control-x: 1098; control-y: 10 + root.wave-amp * 3.8; x: 1104; y: 10; }
+            QuadraticTo { control-x: 1110; control-y: 10 - root.wave-amp * 3.8; x: 1116; y: 10; }
+            QuadraticTo { control-x: 1122; control-y: 10 + root.wave-amp * 3.8; x: 1128; y: 10; }
+            QuadraticTo { control-x: 1134; control-y: 10 - root.wave-amp * 3.8; x: 1140; y: 10; }
+            QuadraticTo { control-x: 1146; control-y: 10 + root.wave-amp * 3.8; x: 1152; y: 10; }
+            QuadraticTo { control-x: 1158; control-y: 10 - root.wave-amp * 3.8; x: 1164; y: 10; }
+            QuadraticTo { control-x: 1170; control-y: 10 + root.wave-amp * 3.8; x: 1176; y: 10; }
+            QuadraticTo { control-x: 1182; control-y: 10 - root.wave-amp * 3.8; x: 1188; y: 10; }
+            QuadraticTo { control-x: 1194; control-y: 10 + root.wave-amp * 3.8; x: 1200; y: 10; }
+            QuadraticTo { control-x: 1206; control-y: 10 - root.wave-amp * 3.8; x: 1212; y: 10; }
+            QuadraticTo { control-x: 1218; control-y: 10 + root.wave-amp * 3.8; x: 1224; y: 10; }
+            QuadraticTo { control-x: 1230; control-y: 10 - root.wave-amp * 3.8; x: 1236; y: 10; }
+            QuadraticTo { control-x: 1242; control-y: 10 + root.wave-amp * 3.8; x: 1248; y: 10; }
+            QuadraticTo { control-x: 1254; control-y: 10 - root.wave-amp * 3.8; x: 1260; y: 10; }
+            QuadraticTo { control-x: 1266; control-y: 10 + root.wave-amp * 3.8; x: 1272; y: 10; }
+            QuadraticTo { control-x: 1278; control-y: 10 - root.wave-amp * 3.8; x: 1284; y: 10; }
+            QuadraticTo { control-x: 1290; control-y: 10 + root.wave-amp * 3.8; x: 1296; y: 10; }
+            QuadraticTo { control-x: 1302; control-y: 10 - root.wave-amp * 3.8; x: 1308; y: 10; }
+            QuadraticTo { control-x: 1314; control-y: 10 + root.wave-amp * 3.8; x: 1320; y: 10; }
+            QuadraticTo { control-x: 1326; control-y: 10 - root.wave-amp * 3.8; x: 1332; y: 10; }
+            QuadraticTo { control-x: 1338; control-y: 10 + root.wave-amp * 3.8; x: 1344; y: 10; }
         }
     }
 
