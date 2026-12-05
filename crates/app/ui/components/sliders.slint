@@ -1,0 +1,385 @@
+import { State } from "../state.slint";
+import { Palette } from "palette.slint";
+
+export component PlayerSlider inherits Rectangle {
+    out property <bool> hovered: area.has-hover;
+    in property <float> value: 0.0;
+    in property <float> minimum: 0.0;
+    in property <float> maximum: 1.0;
+    in property <color> fill-color: #e2e6e1;
+    in property <color> track-color: #2e332f;
+    in property <color> thumb-color: #ffffff;
+    in property <bool> scrollable: false;
+    in property <bool> commit-on-release: false;
+    in property <float> scroll-step: 0.0;
+    in property <bool> wave-style: false;
+
+    property <bool> is-dragging: false;
+    property <float> drag-value: 0.0;
+    property <float> current-val: is-dragging ? drag-value : value;
+
+    callback changed(float);
+    callback preview(float);
+    callback finished(float);
+    callback scrolled(PointerScrollEvent) -> EventResult;
+
+    property <float> progress-frac: clamp((root.current-val - root.minimum) / max(0.0001, root.maximum - root.minimum), 0.0, 1.0);
+    property <float> wave-amp: root.wave-style && State.is-playing ? 1.0 : 0.0;
+    animate wave-amp { duration: State.motion-style == "Off" ? 0ms : Palette.motion-slow; easing: ease-in-out; }
+    property <length> wave-length: 32px;
+    property <length> wave-offset: root.wave-style && State.is-playing
+        ? -(Math.mod(animation-tick() / 1ms, 950) / 950) * root.wave-length
+        : 0px;
+
+    height: root.wave-style ? 20px : 16px;
+    min-width: 40px;
+
+    area := TouchArea {
+        scroll-event(event) => {
+            if (root.scrolled(event) == accept) {
+                return accept;
+            }
+            if (root.scrollable) {
+                let step = root.scroll-step > 0.0 ? root.scroll-step : max(0.01, (root.maximum - root.minimum) * 0.04);
+                let delta = event.delta-y > 0px ? step : (event.delta-y < 0px ? -step : 0.0);
+                if (delta != 0.0) {
+                    let next-val = clamp(root.current-val + delta, root.minimum, root.maximum);
+                    root.changed(next-val);
+                    return accept;
+                }
+            }
+            reject
+        }
+        clicked => {
+            let next-val = clamp(root.minimum + ((self.mouse-x / 1px) / max(1.0, self.width / 1px)) * (root.maximum - root.minimum), root.minimum, root.maximum);
+            root.drag-value = next-val;
+            if (root.commit-on-release) { root.finished(next-val); }
+            else { root.changed(next-val); }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.is-dragging = true;
+                let next-val = clamp(root.minimum + ((self.mouse-x / 1px) / max(1.0, self.width / 1px)) * (root.maximum - root.minimum), root.minimum, root.maximum);
+                root.drag-value = next-val;
+                if (root.commit-on-release) { root.preview(next-val); }
+                else { root.changed(next-val); }
+            } else if (event.kind == PointerEventKind.move && area.pressed) {
+                let next-val = clamp(root.minimum + ((self.mouse-x / 1px) / max(1.0, self.width / 1px)) * (root.maximum - root.minimum), root.minimum, root.maximum);
+                root.drag-value = next-val;
+                if (root.commit-on-release) { root.preview(next-val); }
+                else { root.changed(next-val); }
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                let next-val = clamp(root.minimum + ((self.mouse-x / 1px) / max(1.0, self.width / 1px)) * (root.maximum - root.minimum), root.minimum, root.maximum);
+                root.drag-value = next-val;
+                root.is-dragging = false;
+                if (root.commit-on-release) {
+                    root.finished(next-val);
+                } else {
+                    root.changed(next-val);
+                }
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.is-dragging = false;
+            }
+        }
+    }
+
+    // Standard straight track (normal mode)
+    if !root.wave-style : Rectangle {
+        y: (parent.height - 4px) / 2;
+        height: 4px;
+        width: parent.width;
+        border-radius: 99px;
+        background: root.track-color;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            height: 4px;
+            width: parent.width * root.progress-frac;
+            border-radius: 99px;
+            background: area.has-hover || area.pressed ? State.accent : root.fill-color;
+            animate background { duration: Palette.motion-fast; }
+        }
+    }
+
+    // Android-inspired wavy seekbar: inactive portion stays a crisp straight line
+    // to the right of the thumb, while the played portion flows as a smooth wave.
+    if root.wave-style : Rectangle {
+        x: parent.width * root.progress-frac;
+        y: (parent.height - 2.5px) / 2;
+        width: max(0px, parent.width - self.x);
+        height: 2.5px;
+        border-radius: 1.25px;
+        background: root.track-color;
+    }
+
+    if root.wave-style : Rectangle {
+        x: 0px;
+        y: (parent.height - 20px) / 2;
+        width: parent.width * root.progress-frac;
+        height: 20px;
+        clip: true;
+
+        Path {
+            x: root.wave-offset;
+            y: 0px;
+            width: 1280px;
+            height: 20px;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 1280;
+            viewbox-height: 20;
+            stroke: area.has-hover || area.pressed ? State.accent : root.fill-color;
+            stroke-width: 2.5px;
+            fill: transparent;
+
+            MoveTo { x: 0; y: 10; }
+            QuadraticTo { control-x: 8; control-y: 10 - root.wave-amp * 5.2; x: 16; y: 10; }
+            QuadraticTo { control-x: 24; control-y: 10 + root.wave-amp * 5.2; x: 32; y: 10; }
+            QuadraticTo { control-x: 40; control-y: 10 - root.wave-amp * 5.2; x: 48; y: 10; }
+            QuadraticTo { control-x: 56; control-y: 10 + root.wave-amp * 5.2; x: 64; y: 10; }
+            QuadraticTo { control-x: 72; control-y: 10 - root.wave-amp * 5.2; x: 80; y: 10; }
+            QuadraticTo { control-x: 88; control-y: 10 + root.wave-amp * 5.2; x: 96; y: 10; }
+            QuadraticTo { control-x: 104; control-y: 10 - root.wave-amp * 5.2; x: 112; y: 10; }
+            QuadraticTo { control-x: 120; control-y: 10 + root.wave-amp * 5.2; x: 128; y: 10; }
+            QuadraticTo { control-x: 136; control-y: 10 - root.wave-amp * 5.2; x: 144; y: 10; }
+            QuadraticTo { control-x: 152; control-y: 10 + root.wave-amp * 5.2; x: 160; y: 10; }
+            QuadraticTo { control-x: 168; control-y: 10 - root.wave-amp * 5.2; x: 176; y: 10; }
+            QuadraticTo { control-x: 184; control-y: 10 + root.wave-amp * 5.2; x: 192; y: 10; }
+            QuadraticTo { control-x: 200; control-y: 10 - root.wave-amp * 5.2; x: 208; y: 10; }
+            QuadraticTo { control-x: 216; control-y: 10 + root.wave-amp * 5.2; x: 224; y: 10; }
+            QuadraticTo { control-x: 232; control-y: 10 - root.wave-amp * 5.2; x: 240; y: 10; }
+            QuadraticTo { control-x: 248; control-y: 10 + root.wave-amp * 5.2; x: 256; y: 10; }
+            QuadraticTo { control-x: 264; control-y: 10 - root.wave-amp * 5.2; x: 272; y: 10; }
+            QuadraticTo { control-x: 280; control-y: 10 + root.wave-amp * 5.2; x: 288; y: 10; }
+            QuadraticTo { control-x: 296; control-y: 10 - root.wave-amp * 5.2; x: 304; y: 10; }
+            QuadraticTo { control-x: 312; control-y: 10 + root.wave-amp * 5.2; x: 320; y: 10; }
+            QuadraticTo { control-x: 328; control-y: 10 - root.wave-amp * 5.2; x: 336; y: 10; }
+            QuadraticTo { control-x: 344; control-y: 10 + root.wave-amp * 5.2; x: 352; y: 10; }
+            QuadraticTo { control-x: 360; control-y: 10 - root.wave-amp * 5.2; x: 368; y: 10; }
+            QuadraticTo { control-x: 376; control-y: 10 + root.wave-amp * 5.2; x: 384; y: 10; }
+            QuadraticTo { control-x: 392; control-y: 10 - root.wave-amp * 5.2; x: 400; y: 10; }
+            QuadraticTo { control-x: 408; control-y: 10 + root.wave-amp * 5.2; x: 416; y: 10; }
+            QuadraticTo { control-x: 424; control-y: 10 - root.wave-amp * 5.2; x: 432; y: 10; }
+            QuadraticTo { control-x: 440; control-y: 10 + root.wave-amp * 5.2; x: 448; y: 10; }
+            QuadraticTo { control-x: 456; control-y: 10 - root.wave-amp * 5.2; x: 464; y: 10; }
+            QuadraticTo { control-x: 472; control-y: 10 + root.wave-amp * 5.2; x: 480; y: 10; }
+            QuadraticTo { control-x: 488; control-y: 10 - root.wave-amp * 5.2; x: 496; y: 10; }
+            QuadraticTo { control-x: 504; control-y: 10 + root.wave-amp * 5.2; x: 512; y: 10; }
+            QuadraticTo { control-x: 520; control-y: 10 - root.wave-amp * 5.2; x: 528; y: 10; }
+            QuadraticTo { control-x: 536; control-y: 10 + root.wave-amp * 5.2; x: 544; y: 10; }
+            QuadraticTo { control-x: 552; control-y: 10 - root.wave-amp * 5.2; x: 560; y: 10; }
+            QuadraticTo { control-x: 568; control-y: 10 + root.wave-amp * 5.2; x: 576; y: 10; }
+            QuadraticTo { control-x: 584; control-y: 10 - root.wave-amp * 5.2; x: 592; y: 10; }
+            QuadraticTo { control-x: 600; control-y: 10 + root.wave-amp * 5.2; x: 608; y: 10; }
+            QuadraticTo { control-x: 616; control-y: 10 - root.wave-amp * 5.2; x: 624; y: 10; }
+            QuadraticTo { control-x: 632; control-y: 10 + root.wave-amp * 5.2; x: 640; y: 10; }
+            QuadraticTo { control-x: 648; control-y: 10 - root.wave-amp * 5.2; x: 656; y: 10; }
+            QuadraticTo { control-x: 664; control-y: 10 + root.wave-amp * 5.2; x: 672; y: 10; }
+            QuadraticTo { control-x: 680; control-y: 10 - root.wave-amp * 5.2; x: 688; y: 10; }
+            QuadraticTo { control-x: 696; control-y: 10 + root.wave-amp * 5.2; x: 704; y: 10; }
+            QuadraticTo { control-x: 712; control-y: 10 - root.wave-amp * 5.2; x: 720; y: 10; }
+            QuadraticTo { control-x: 728; control-y: 10 + root.wave-amp * 5.2; x: 736; y: 10; }
+            QuadraticTo { control-x: 744; control-y: 10 - root.wave-amp * 5.2; x: 752; y: 10; }
+            QuadraticTo { control-x: 760; control-y: 10 + root.wave-amp * 5.2; x: 768; y: 10; }
+            QuadraticTo { control-x: 776; control-y: 10 - root.wave-amp * 5.2; x: 784; y: 10; }
+            QuadraticTo { control-x: 792; control-y: 10 + root.wave-amp * 5.2; x: 800; y: 10; }
+            QuadraticTo { control-x: 808; control-y: 10 - root.wave-amp * 5.2; x: 816; y: 10; }
+            QuadraticTo { control-x: 824; control-y: 10 + root.wave-amp * 5.2; x: 832; y: 10; }
+            QuadraticTo { control-x: 840; control-y: 10 - root.wave-amp * 5.2; x: 848; y: 10; }
+            QuadraticTo { control-x: 856; control-y: 10 + root.wave-amp * 5.2; x: 864; y: 10; }
+            QuadraticTo { control-x: 872; control-y: 10 - root.wave-amp * 5.2; x: 880; y: 10; }
+            QuadraticTo { control-x: 888; control-y: 10 + root.wave-amp * 5.2; x: 896; y: 10; }
+            QuadraticTo { control-x: 904; control-y: 10 - root.wave-amp * 5.2; x: 912; y: 10; }
+            QuadraticTo { control-x: 920; control-y: 10 + root.wave-amp * 5.2; x: 928; y: 10; }
+            QuadraticTo { control-x: 936; control-y: 10 - root.wave-amp * 5.2; x: 944; y: 10; }
+            QuadraticTo { control-x: 952; control-y: 10 + root.wave-amp * 5.2; x: 960; y: 10; }
+            QuadraticTo { control-x: 968; control-y: 10 - root.wave-amp * 5.2; x: 976; y: 10; }
+            QuadraticTo { control-x: 984; control-y: 10 + root.wave-amp * 5.2; x: 992; y: 10; }
+            QuadraticTo { control-x: 1000; control-y: 10 - root.wave-amp * 5.2; x: 1008; y: 10; }
+            QuadraticTo { control-x: 1016; control-y: 10 + root.wave-amp * 5.2; x: 1024; y: 10; }
+            QuadraticTo { control-x: 1032; control-y: 10 - root.wave-amp * 5.2; x: 1040; y: 10; }
+            QuadraticTo { control-x: 1048; control-y: 10 + root.wave-amp * 5.2; x: 1056; y: 10; }
+            QuadraticTo { control-x: 1064; control-y: 10 - root.wave-amp * 5.2; x: 1072; y: 10; }
+            QuadraticTo { control-x: 1080; control-y: 10 + root.wave-amp * 5.2; x: 1088; y: 10; }
+            QuadraticTo { control-x: 1096; control-y: 10 - root.wave-amp * 5.2; x: 1104; y: 10; }
+            QuadraticTo { control-x: 1112; control-y: 10 + root.wave-amp * 5.2; x: 1120; y: 10; }
+            QuadraticTo { control-x: 1128; control-y: 10 - root.wave-amp * 5.2; x: 1136; y: 10; }
+            QuadraticTo { control-x: 1144; control-y: 10 + root.wave-amp * 5.2; x: 1152; y: 10; }
+            QuadraticTo { control-x: 1160; control-y: 10 - root.wave-amp * 5.2; x: 1168; y: 10; }
+            QuadraticTo { control-x: 1176; control-y: 10 + root.wave-amp * 5.2; x: 1184; y: 10; }
+            QuadraticTo { control-x: 1192; control-y: 10 - root.wave-amp * 5.2; x: 1200; y: 10; }
+            QuadraticTo { control-x: 1208; control-y: 10 + root.wave-amp * 5.2; x: 1216; y: 10; }
+            QuadraticTo { control-x: 1224; control-y: 10 - root.wave-amp * 5.2; x: 1232; y: 10; }
+            QuadraticTo { control-x: 1240; control-y: 10 + root.wave-amp * 5.2; x: 1248; y: 10; }
+            QuadraticTo { control-x: 1256; control-y: 10 - root.wave-amp * 5.2; x: 1264; y: 10; }
+            QuadraticTo { control-x: 1272; control-y: 10 + root.wave-amp * 5.2; x: 1280; y: 10; }
+        }
+    }
+
+    // Thumb dot
+    Rectangle {
+        x: clamp(parent.width * root.progress-frac - self.width / 2, 0px, parent.width - self.width);
+        y: (parent.height - self.height) / 2;
+        width: root.wave-style ? 12px : 8px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: area.pressed ? State.accent : root.thumb-color;
+        opacity: root.wave-style || area.has-hover || area.pressed ? 1.0 : 0.0;
+        animate opacity { duration: Palette.motion-fast; }
+    }
+}
+
+export component VerticalEqSlider inherits Rectangle {
+    in property <float> value: 0.0;
+    in property <float> minimum: -20.0;
+    in property <float> maximum: 20.0;
+    in property <float> step: 0.5;
+
+    property <bool> is-dragging: false;
+    property <float> drag-value: 0.0;
+    property <float> current-val: is-dragging ? drag-value : value;
+
+    callback changed(float);
+
+    width: 24px;
+    height: 200px;
+    vertical-stretch: 0;
+
+    area := TouchArea {
+        mouse-cursor: ns-resize;
+        scroll-event(event) => {
+            let delta = event.delta-y > 0px ? root.step : (event.delta-y < 0px ? -root.step : 0.0);
+            if (delta != 0.0) {
+                let next-val = clamp(root.current-val + delta, root.minimum, root.maximum);
+                root.changed(next-val);
+                return accept;
+            }
+            reject
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.is-dragging = true;
+                let frac = 1.0 - clamp((self.mouse-y - 10px) / 180px, 0.0, 1.0);
+                let raw = root.minimum + frac * (root.maximum - root.minimum);
+                let stepped = round(raw / root.step) * root.step;
+                let next-val = clamp(stepped, root.minimum, root.maximum);
+                root.drag-value = next-val;
+                root.changed(next-val);
+            } else if (event.kind == PointerEventKind.move && area.pressed) {
+                let frac = 1.0 - clamp((self.mouse-y - 10px) / 180px, 0.0, 1.0);
+                let raw = root.minimum + frac * (root.maximum - root.minimum);
+                let stepped = round(raw / root.step) * root.step;
+                let next-val = clamp(stepped, root.minimum, root.maximum);
+                root.drag-value = next-val;
+                root.changed(next-val);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                let frac = 1.0 - clamp((self.mouse-y - 10px) / 180px, 0.0, 1.0);
+                let raw = root.minimum + frac * (root.maximum - root.minimum);
+                let stepped = round(raw / root.step) * root.step;
+                let next-val = clamp(stepped, root.minimum, root.maximum);
+                root.drag-value = next-val;
+                root.is-dragging = false;
+                root.changed(next-val);
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.is-dragging = false;
+            }
+        }
+    }
+
+    // Vertical track line
+    Rectangle {
+        x: (parent.width - 4px) / 2;
+        y: 10px;
+        width: 4px;
+        height: 180px;
+        border-radius: 2px;
+        background: Palette.border;
+
+        // 0 dB center tick
+        Rectangle {
+            y: 90px;
+            x: -4px;
+            width: 12px;
+            height: 1px;
+            background: Palette.muted;
+        }
+
+        // Active fill from center
+        Rectangle {
+            x: 0px;
+            width: 4px;
+            border-radius: 2px;
+            background: area.has-hover || area.pressed ? State.accent : Palette.text-subtle;
+            animate background { duration: Palette.motion-fast; }
+            y: root.current-val >= 0.0
+                ? (1.0 - clamp((root.current-val - root.minimum) / (root.maximum - root.minimum), 0.0, 1.0)) * 180px
+                : 90px;
+            height: root.current-val >= 0.0
+                ? 90px - self.y
+                : (1.0 - clamp((root.current-val - root.minimum) / (root.maximum - root.minimum), 0.0, 1.0)) * 180px - 90px;
+        }
+    }
+
+    // Circular Thumb (fixed size prevents hover/drag center-shift jitter)
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: clamp(10px + (1.0 - clamp((root.current-val - root.minimum) / (root.maximum - root.minimum), 0.0, 1.0)) * 180px - self.height / 2, 0px, parent.height - self.height);
+        width: 15px;
+        height: 15px;
+        border-radius: 7.5px;
+        background: area.pressed ? State.accent : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff);
+        border-width: area.has-hover ? 1px : 0px;
+        border-color: State.accent;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #00000050;
+        animate background { duration: Palette.motion-fast; }
+    }
+}
+
+
+export component MiniVisualizer inherits Rectangle {
+    in property <bool> active: false;
+    in property <color> bar-color: State.accent;
+
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    property <bool> animate-bars: root.active && State.motion-style != "Off";
+    property <float> t: root.animate-bars ? (Math.mod(animation-tick() / 1ms, 1200) / 1200.0) : 0.0;
+    property <length> h1: root.animate-bars
+        ? (3px + 9px * Math.abs(Math.sin(root.t * 360deg)))
+        : (root.active ? 7px : 3px);
+    property <length> h2: root.animate-bars
+        ? (4px + 10px * Math.abs(Math.sin((root.t * 360deg) + 120deg)))
+        : (root.active ? 11px : 3px);
+    property <length> h3: root.animate-bars
+        ? (3px + 8px * Math.abs(Math.sin((root.t * 360deg) + 240deg)))
+        : (root.active ? 6px : 3px);
+
+    Rectangle {
+        x: 0px;
+        y: parent.height - self.height;
+        width: 3px;
+        height: root.h1;
+        border-radius: 1.5px;
+        background: root.bar-color;
+    }
+    Rectangle {
+        x: 5px;
+        y: parent.height - self.height;
+        width: 3px;
+        height: root.h2;
+        border-radius: 1.5px;
+        background: root.bar-color;
+    }
+    Rectangle {
+        x: 10px;
+        y: parent.height - self.height;
+        width: 3px;
+        height: root.h3;
+        border-radius: 1.5px;
+        background: root.bar-color;
+    }
+}

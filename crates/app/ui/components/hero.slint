@@ -1,0 +1,186 @@
+import { State } from "../state.slint";
+import { Palette } from "palette.slint";
+import { ActionBtn, IcBtn } from "controls.slint";
+
+export component HeroDetail inherits Rectangle {
+    in property <string> eyebrow: "";
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <bool> round: false;
+    in property <string> initials: "";
+    in property <int> gradient: 1;
+    in property <bool> now-playing: false;
+    in property <bool> favorite: false;
+
+    callback play();
+    callback shuffle();
+    callback toggle-favorite();
+    callback show-location();
+    callback details();
+
+    min-height: 230px;
+    border-radius: 12px;
+    clip: true;
+    background: State.transparent-window ? Palette.raised : Palette.main;
+    animate background { duration: Palette.motion-slow; easing: ease-in-out; }
+
+    // Soft atmospheric backdrop that harmonizes with Dark, Light, Artwork-Adaptive, and Transparent themes
+    if root.has-cover : Image {
+        source: root.cover;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        image-fit: ImageFit.cover;
+        opacity: Palette.is-light ? 0.10 : 0.16;
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: State.transparent-window
+            ? @linear-gradient(160deg, Palette.panel.with-alpha(0.72) 0%, Palette.main.with-alpha(0.86) 100%)
+            : @linear-gradient(165deg,
+                Palette.panel-2.with-alpha(0.78) 0%,
+                Palette.panel.with-alpha(0.88) 54%,
+                Palette.main.with-alpha(0.96) 100%
+            );
+    }
+
+    // Subtle theme-matched accent bloom from top-left behind the artwork
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(125deg,
+            State.accent.with-alpha(Palette.is-light ? 0.12 : 0.18) 0%,
+            transparent 58%
+        );
+    }
+
+    // 1px subtle border
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Palette.border;
+    }
+
+    HorizontalLayout {
+        padding: 20px;
+        spacing: 24px;
+
+        Rectangle {
+            width: clamp(State.content-avail-width * 0.28, 120px, 190px);
+            height: self.width;
+            border-radius: root.round ? self.width / 2 : 8px;
+            clip: true;
+            drop-shadow-offset-x: 0px;
+            drop-shadow-offset-y: 18px;
+            drop-shadow-blur: 38px;
+            drop-shadow-color: #0000006b;
+            background: (!root.has-cover && root.now-playing)
+                ? Palette.panel-2
+                : @linear-gradient(150deg, Palette.ga(root.gradient) 0%, Palette.badge(root.gradient) 58%, Palette.gb(root.gradient) 100%);
+            border-width: (!root.has-cover && root.now-playing) ? 1px : 0px;
+            border-color: Palette.border;
+            if root.has-cover : Image {
+                source: root.cover;
+                width: parent.width;
+                height: parent.height;
+                image-fit: ImageFit.cover;
+            }
+            if !root.has-cover && root.now-playing : Image {
+                source: @image-url("../../assets/icons/headphones-brand.svg");
+                width: parent.width * 0.48;
+                height: parent.height * 0.48;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: Palette.muted-2;
+            }
+            if !root.has-cover && !root.now-playing : Text {
+                text: root.initials != "" ? root.initials : root.title;
+                color: #ffffffe0;
+                font-size: clamp(State.window-width * 0.02px, 16px, 26px);
+                font-weight: 900;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            spacing: 0px;
+            horizontal-stretch: 1;
+            min-width: 0px;
+
+            if root.eyebrow != "" : Text {
+                text: root.eyebrow == "album" || root.eyebrow == "Album" ? "ALBUM"
+                    : (root.eyebrow == "artist" || root.eyebrow == "Artist" ? "ARTIST"
+                    : (root.eyebrow == "playlist" || root.eyebrow == "Playlist" ? "PLAYLIST"
+                    : (root.eyebrow == "folder" || root.eyebrow == "Folder" ? "FOLDER"
+                    : (root.eyebrow == "genre" || root.eyebrow == "Genre" ? "GENRE"
+                    : root.eyebrow))));
+                color: Palette.muted;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 0.8px;
+            }
+
+            Rectangle { height: 8px; }
+
+            Text {
+                min-width: 0px;
+                text: root.title;
+                color: Palette.text;
+                font-size: clamp(State.window-width * 0.028px, 24px, 38px);
+                font-weight: 700;
+                letter-spacing: -1.2px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { height: 10px; }
+
+            if root.subtitle != "" : Text {
+                min-width: 0px;
+                text: root.subtitle;
+                color: Palette.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+
+            Rectangle { height: 18px; }
+
+            if root.now-playing : HorizontalLayout {
+                spacing: 7px;
+                ActionBtn {
+                    label: root.favorite ? "♥ Favorited" : "♡ Favorite";
+                    clicked => { root.toggle-favorite(); }
+                }
+                ActionBtn {
+                    label: "Show in folder";
+                    clicked => { root.show-location(); }
+                }
+                ActionBtn {
+                    label: "Track details";
+                    clicked => { root.details(); }
+                }
+            }
+
+            if !root.now-playing : HorizontalLayout {
+                spacing: 7px;
+                ActionBtn {
+                    label: "Play";
+                    primary: true;
+                    clicked => { root.play(); }
+                }
+                ActionBtn {
+                    label: "Shuffle";
+                    clicked => { root.shuffle(); }
+                }
+            }
+        }
+    }
+}

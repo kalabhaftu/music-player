@@ -1,0 +1,216 @@
+import { State, Actions } from "../state.slint";
+
+// Gradient classes c1..c10 from the original components.css.
+export global Palette {
+    in property <bool> is-light: State.artwork-palette-v2 ? State.art-is-light : (State.light-theme && !State.artwork-palette);
+    in property <float> background-opacity: State.transparent-window ? 1.0 - State.window-transparency * 0.01 : 1.0;
+    in property <float> popup-opacity: State.transparent-window ? max(0.90, background-opacity) : 1.0;
+    in property <color> canvas: (State.artwork-palette ? State.art-background : (State.light-theme ? #f0f2ef : #070807)).with-alpha(background-opacity);
+    in property <color> surface: (State.artwork-palette ? State.art-sidebar : (State.light-theme ? #e7eae6 : #090a09)).with-alpha(background-opacity);
+    in property <color> main: (State.artwork-palette ? State.art-main : (State.light-theme ? #f0f2ef : #090a09)).with-alpha(background-opacity);
+    in property <color> panel: (State.artwork-palette ? State.art-panel : (State.light-theme ? #e7eae6 : #0e100f)).with-alpha(popup-opacity);
+    in property <color> panel-2: State.transparent-window
+        ? (State.artwork-palette ? State.art-panel.with-alpha(0.28) : (State.light-theme ? #ffffff28 : #ffffff0c))
+        : (State.artwork-palette ? State.art-panel : (State.light-theme ? #dfe3de : #131614));
+    in property <color> panel-3: (State.artwork-palette ? State.art-raised : (State.light-theme ? #d4d9d3 : #181b19)).with-alpha(popup-opacity);
+    in property <color> raised: State.transparent-window
+        ? (State.artwork-palette ? State.art-raised.with-alpha(0.30) : (State.light-theme ? #00000009 : #ffffff0a))
+        : (State.artwork-palette ? State.art-raised : (State.light-theme ? #e3e6e2 : #171917));
+    in property <color> hover: State.transparent-window
+        ? (State.artwork-palette ? State.art-hover.with-alpha(0.44) : (State.light-theme ? #00000014 : #ffffff18))
+        : (State.artwork-palette ? State.art-hover : (State.light-theme ? #d9ded8 : #212421));
+    in property <color> control: State.transparent-window
+        ? (State.artwork-palette ? State.art-control.with-alpha(0.34) : (State.light-theme ? #0000000f : #ffffff12))
+        : (State.artwork-palette ? State.art-control : (State.light-theme ? #dfe3de : #242724));
+    in property <color> text: State.artwork-palette-v2 ? State.art-text : (State.artwork-palette ? #f7f6f2 : (State.light-theme ? #191d19 : #f7f8f6));
+    in property <color> text-strong: State.artwork-palette-v2 ? State.art-text : (State.artwork-palette ? #f7f6f2 : (State.light-theme ? #191d19 : #f2f4f1));
+    in property <color> text-subtle: State.artwork-palette-v2 ? State.art-text-secondary : (State.artwork-palette ? #e0dfd8 : (State.light-theme ? #343b34 : #cdd2cc));
+    in property <color> muted: State.artwork-palette-v2 ? State.art-text-secondary : (State.artwork-palette ? #d1d0c9 : (State.light-theme ? #545c54 : #a0a79f));
+    in property <color> muted-2: State.artwork-palette-v2 ? State.art-text-muted : (State.artwork-palette ? #aaa9a2 : (State.light-theme ? #747c74 : #717970));
+    in property <color> row-hover: State.transparent-window
+        ? (State.artwork-palette ? State.art-hover.with-alpha(0.32) : (State.light-theme ? #0000000d : #ffffff10))
+        : (State.artwork-palette ? State.art-hover : (State.light-theme ? #e5e8e4 : #131613));
+    in property <color> icon-muted: State.artwork-palette-v2 ? State.art-text-secondary : (Palette.is-light ? #727a72 : #939a93);
+    in property <color> disabled: Palette.is-light ? #aab2aa : #3a403a;
+    in property <color> border: State.artwork-palette-v2 ? State.art-text.with-alpha(0.18) : (Palette.is-light ? #12191224 : #ffffff18);
+    in property <color> border-soft: State.artwork-palette-v2 ? State.art-text.with-alpha(0.10) : (Palette.is-light ? #12191216 : #ffffff0f);
+    in property <color> border-hover: State.artwork-palette-v2 ? State.art-text.with-alpha(0.32) : (Palette.is-light ? #12191234 : #ffffff2a);
+    in property <color> overlay: State.artwork-palette-v2 ? State.art-text.with-alpha(0.08) : (Palette.is-light ? #0000000e : #ffffff12);
+    in property <color> overlay-strong: State.artwork-palette-v2 ? State.art-text.with-alpha(0.14) : (Palette.is-light ? #00000018 : #ffffff1c);
+    in property <color> genre-ink: #f7f8f6;
+    in property <color> accent-ink: State.accent-ink;
+    in property <color> selection: State.selection-color-mode == "Custom" ? State.selection-color-value : State.accent;
+    in property <color> selection-ink: State.selection-color-mode == "Custom" ? State.selection-color-ink : State.accent-ink;
+    in property <duration> motion-fast: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 140ms : 100ms);
+    in property <duration> motion-nav: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 220ms : 150ms);
+    in property <duration> motion-slow: State.motion-style == "Off" ? 0ms : (State.motion-style == "Expressive" ? 240ms : 180ms);
+
+    public pure function ga(index: int) -> color {
+        if (index <= 1) { return #1b1d26; }
+        if (index == 2) { return #162124; }
+        if (index == 3) { return #251b1d; }
+        if (index == 4) { return #172019; }
+        if (index == 5) { return #231f18; }
+        if (index == 6) { return #1b1b20; }
+        if (index == 7) { return #1d1d21; }
+        if (index == 8) { return #251726; }
+        if (index == 9) { return #112324; }
+        return #272116;
+    }
+    public pure function gb(index: int) -> color {
+        if (index <= 1) { return #3b4358; }
+        if (index == 2) { return #30494e; }
+        if (index == 3) { return #4e373c; }
+        if (index == 4) { return #364a3b; }
+        if (index == 5) { return #4b4432; }
+        if (index == 6) { return #3d3d48; }
+        if (index == 7) { return #484954; }
+        if (index == 8) { return #5f3263; }
+        if (index == 9) { return #29595d; }
+        return #665536;
+    }
+    // Row thumbnail badge uses the middle stop.
+    public pure function badge(index: int) -> color {
+        if (index <= 1) { return #2a2f3f; }
+        if (index == 2) { return #213337; }
+        if (index == 3) { return #38272b; }
+        if (index == 4) { return #243328; }
+        if (index == 5) { return #353025; }
+        if (index == 6) { return #2a2a32; }
+        if (index == 7) { return #2e2f36; }
+        if (index == 8) { return #3e2140; }
+        if (index == 9) { return #1b393b; }
+        return #403623;
+    }
+
+    public pure function card-gap(browse-width: int) -> length {
+        return clamp(browse-width * 0.05px, 10px, 20px);
+    }
+}
+
+export component DelayedTooltip inherits Rectangle {
+    in property <string> text: "";
+    in property <bool> active: false;
+    in property <bool> pressed: false;
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+    in property <length> anchor-width: 0px;
+    in property <length> anchor-height: 0px;
+    in property <bool> right-of-anchor: false;
+    in property <duration> delay: 500ms;
+    in property <bool> use-global: true;
+
+    property <bool> shown: false;
+
+    delay-timer := Timer {
+        interval: root.delay;
+        running: root.active && !root.pressed && root.text != "" && !root.shown;
+        triggered => {
+            root.shown = true;
+            if (root.use-global) {
+                State.tooltip-text = root.text;
+                State.tooltip-anchor-x = root.anchor-x;
+                State.tooltip-anchor-y = root.anchor-y;
+                State.tooltip-anchor-width = root.anchor-width;
+                State.tooltip-anchor-height = root.anchor-height;
+                State.tooltip-anchor-right = root.right-of-anchor;
+                State.tooltip-visible = true;
+            }
+        }
+    }
+
+    changed active => {
+        if (!self.active) {
+            root.shown = false;
+            if (root.use-global && State.tooltip-text == root.text && State.tooltip-anchor-x == root.anchor-x && State.tooltip-anchor-y == root.anchor-y) {
+                State.tooltip-visible = false;
+            }
+        }
+    }
+    changed pressed => {
+        if (self.pressed) {
+            root.shown = false;
+            if (root.use-global && State.tooltip-text == root.text && State.tooltip-anchor-x == root.anchor-x && State.tooltip-anchor-y == root.anchor-y) {
+                State.tooltip-visible = false;
+            }
+        }
+    }
+    changed text => {
+        if (self.text == "") {
+            root.shown = false;
+            if (root.use-global && State.tooltip-anchor-x == root.anchor-x && State.tooltip-anchor-y == root.anchor-y) {
+                State.tooltip-visible = false;
+            }
+        }
+    }
+
+    visible: !root.use-global && root.shown && root.text != "" && !root.pressed;
+    x: clamp((root.anchor-width - self.width) / 2, 4px - root.anchor-x, max(4px - root.anchor-x, (State.window-width * 1px) - self.width - 4px - root.anchor-x));
+    y: root.anchor-y < 36px ? root.anchor-height + 6px : -(self.height + 6px);
+    width: root.use-global ? 0px : tt-layout.preferred-width;
+    height: root.use-global ? 0px : tt-layout.preferred-height;
+    z: 1000;
+    background: Palette.panel-3;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Palette.border;
+    drop-shadow-blur: 6px;
+    drop-shadow-color: #00000048;
+
+    tt-layout := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        Text {
+            text: root.text;
+            color: Palette.text;
+            font-size: 11px;
+        }
+    }
+}
+
+export component TooltipOverlay inherits Rectangle {
+    visible: State.tooltip-visible && State.tooltip-text != "" && !State.tools-menu-open && !State.context-visible;
+    x: clamp(
+        State.tooltip-anchor-right
+            ? State.tooltip-anchor-x + State.tooltip-anchor-width + 8px
+            : State.tooltip-anchor-x + (State.tooltip-anchor-width - tt-box.width) / 2,
+        8px,
+        max(8px, (State.window-width * 1px) - tt-box.width - 8px)
+    );
+    y: State.tooltip-anchor-right
+        ? clamp(
+            State.tooltip-anchor-y + (State.tooltip-anchor-height - tt-box.height) / 2,
+            6px,
+            max(6px, State.window-height * 1px - tt-box.height - 6px)
+        )
+        : (State.tooltip-anchor-y < 42px
+            ? State.tooltip-anchor-y + State.tooltip-anchor-height + 6px
+            : max(6px, State.tooltip-anchor-y - tt-box.height - 6px));
+    width: tt-box.width;
+    height: tt-box.height;
+
+    tt-box := Rectangle {
+        width: tt-layout.preferred-width;
+        height: tt-layout.preferred-height;
+        background: Palette.panel-3;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Palette.border;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000058;
+
+        tt-layout := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 5px;
+            padding-bottom: 5px;
+            Text {
+                text: State.tooltip-text;
+                color: Palette.text;
+                font-size: 11px;
+            }
+        }
+    }
+}
