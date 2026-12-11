@@ -609,12 +609,6 @@ impl App {
             }
         }
         for payload in activations {
-            if payload.verb == "play"
-                && self.settings.bool_or("mini-player-on-open", false)
-                && !self.ui.global::<State>().get_mini_player_mode()
-            {
-                self.toggle_mini_player();
-            }
             if payload.verb == "addtoqueue" {
                 self.add_external_files_to_queue(&payload.paths);
             } else if payload.verb == "createplaylist" {

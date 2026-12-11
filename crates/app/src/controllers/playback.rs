@@ -486,6 +486,7 @@ impl App {
                             &format!("Could not start '{title}' ({path})."),
                             Some(&err),
                         );
+                        self.publish_playback();
                         return;
                     }
                     self.listening.reset_for_track();
@@ -533,7 +534,25 @@ impl App {
                         }
                     }
                 } else {
-                    let _ = self.engine.resume();
+                    let started = Instant::now();
+                    match self.engine.resume() {
+                        Ok(()) => LocalAppLog::shared().info(
+                            "playback",
+                            &format!(
+                                "Resume command returned in {} ms (LibVLC loaded: {}).",
+                                started.elapsed().as_millis(),
+                                self.engine.vlc_is_available()
+                            ),
+                        ),
+                        Err(error) => {
+                            LocalAppLog::shared().error(
+                                "playback",
+                                "Could not resume playback.",
+                                Some(&error),
+                            );
+                            self.show_notice("Could not resume playback.", NoticeSeverity::Error);
+                        }
+                    }
                 }
                 self.listening
                     .mark_resumed(self.engine.position_ms() as i64);

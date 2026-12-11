@@ -230,6 +230,39 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     }
     {
         let a = app.clone();
+        ui.global::<Actions>().on_preview_lyric_calibration(move || {
+            a.borrow_mut().preview_lyric_calibration();
+        });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_find_from_lyric_editor(move || {
+            let mut app = a.borrow_mut();
+            if let Some(path) = app.edit_target.take() {
+                app.open_find_lyrics(&path);
+            }
+        });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_clear_saved_lyrics(move || {
+            let mut app = a.borrow_mut();
+            if app.ui.global::<State>().get_clearing_saved_lyrics() {
+                return;
+            }
+            app.confirm_action = Some(ConfirmAction::ClearSavedLyrics);
+            let state = app.ui.global::<State>();
+            state.set_confirm_message(ss(
+                "Clear saved lyrics for indexed songs? This deletes .lrc and .ttml sidecars and removes embedded lyrics when supported. Audio is kept.",
+            ));
+            state.set_confirm_button_label(ss("Clear all saved lyrics"));
+            state.set_confirm_danger(true);
+            app.open_modal("confirm");
+            app.ui.global::<State>().set_modal_title(ss("Clear all saved lyrics?"));
+        });
+    }
+    {
+        let a = app.clone();
         ui.global::<Actions>()
             .on_seek_to_lyric(move |index| a.borrow_mut().seek_to_lyric(index as usize));
     }

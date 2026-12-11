@@ -805,6 +805,7 @@ impl App {
                     state.set_groups(ui_model(self.group_items.clone()).into());
                     state.set_group_rows(ui_model(rows).into());
                     state.set_groups_total(*cached_total as i32);
+                    state.set_page_loading(false);
                     self.publish_release_categories();
                     return;
                 }

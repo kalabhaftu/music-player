@@ -140,6 +140,7 @@ pub(crate) enum ConfirmAction {
     RestoreBackup(String),
     RestoreLibraryBackup(PathBuf),
     RemoveLyrics,
+    ClearSavedLyrics,
 }
 
 pub(crate) struct UpdateOutcome {
@@ -265,6 +266,7 @@ pub(crate) struct App {
     pub(crate) lyrics_display_lines: Vec<LyricLineItem>,
     pub(crate) lyrics_share_mode: bool,
     pub(crate) edit_target: Option<String>,
+    pub(crate) edit_lyrics_original: String,
     pub(crate) context_target: Option<String>,
     pub(crate) confirm_action: Option<ConfirmAction>,
     pub(crate) add_playlist_track: Option<String>,
@@ -450,6 +452,7 @@ impl App {
             lyrics_display_lines: Vec::new(),
             lyrics_share_mode: false,
             edit_target: None,
+            edit_lyrics_original: String::new(),
             context_target: None,
             confirm_action: None,
             add_playlist_track: None,
@@ -822,9 +825,14 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
                 let mut app = a.borrow_mut();
                 app.tick();
                 let state = app.ui.global::<State>();
-                let visible = state.get_view() == "Lyrics"
-                    || (state.get_immersive_player_open() && state.get_immersive_lyrics_open());
-                visible
+                let window = app.ui.window();
+                let visible = window.is_visible() && !window.is_minimized();
+                state.set_playback_motion_visible(visible);
+                let lyrics_visible = visible
+                    && (state.get_view() == "Lyrics"
+                        || (state.get_immersive_player_open()
+                            && state.get_immersive_lyrics_open()));
+                lyrics_visible
                     && app.active_lyrics_style() == "Word by word"
                     && app.engine.is_playing()
                     && app
