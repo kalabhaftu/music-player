@@ -181,6 +181,7 @@ export component PlayerBar inherits Rectangle {
                 PlayerSlider {
                     scrollable: false;
                     wave-style: State.seekbar-style == "Wave";
+                    wave-animation-enabled: !State.immersive-player-open;
                     commit-on-release: true;
                     minimum: 0.0;
                     maximum: 1.0;
@@ -266,7 +267,7 @@ export component PlayerBar inherits Rectangle {
                     if State.has-track && State.show-playback-visualizer && State.is-playing : VerticalLayout {
                         alignment: center;
                         MiniVisualizer {
-                            active: State.is-playing;
+                            active: State.is-playing && !State.immersive-player-open;
                             bar-color: State.accent;
                         }
                     }

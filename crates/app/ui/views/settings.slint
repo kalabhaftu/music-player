@@ -1277,6 +1277,16 @@ export component SettingsView inherits Rectangle {
                             alignment: start;
                             ActionBtn { label: "Equalizer & audio output"; clicked => { Actions.set-view("Audio", "", "", ""); } }
                         }
+                        Rectangle { height: 10px; }
+                        HorizontalLayout {
+                            alignment: start;
+                            ActionBtn {
+                                label: State.clearing-saved-lyrics ? "Clearing saved lyrics…" : "Clear all saved lyrics";
+                                enabled: !State.clearing-saved-lyrics;
+                                danger: true;
+                                clicked => { Actions.clear-saved-lyrics(); }
+                            }
+                        }
                     }
 
                     Rectangle { height: 1px; background: Palette.border; }

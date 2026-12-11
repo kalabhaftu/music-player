@@ -73,6 +73,7 @@ export global State {
 
     // ---- Playback ----
     in property <bool> is-playing: false;
+    in property <bool> playback-motion-visible: true;
     in property <bool> has-track: false;
     in property <bool> crossfading: false;
     in property <float> progress: 0.0;
@@ -214,6 +215,7 @@ export global State {
     in property <string> edit-lyrics-source-label: "";
     in-out property <string> edit-lyrics-text: "";
     in-out property <string> edit-lyrics-offset: "0";
+    in property <bool> clearing-saved-lyrics: false;
     in-out property <string> share-lyrics-theme: "Artwork";
     in-out property <string> share-lyrics-size: "Portrait (4:5)";
     in-out property <bool> share-lyrics-show-brand: true;
@@ -305,6 +307,7 @@ export global State {
     in-out property <string> lyrics-session-provider: "";
     in-out property <string> lyrics-session-style: "";
     in-out property <string> lyrics-search-provider: "LRCLIB";
+    in-out property <string> lyrics-search-timing: "Line by line";
     in-out property <bool> seek-from-lyrics: true;
     in-out property <bool> lyrics-embed: true;
     in-out property <bool> show-remaining-time: false;
@@ -494,6 +497,9 @@ export global Actions {
     callback save-lyrics(string, bool, string); // text, sidecar, offset
     callback remove-lyrics();
     callback stamp-lyric-position();
+    callback preview-lyric-calibration();
+    callback find-from-lyric-editor();
+    callback clear-saved-lyrics();
     callback seek-to-lyric(int);
     callback lyrics-scroll-changed(bool); // user scrolled away / resumed
     callback toggle-lyrics-share-mode();

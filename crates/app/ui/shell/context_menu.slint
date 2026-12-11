@@ -37,7 +37,8 @@ component ContextMenuItemRow inherits Rectangle {
     }
     if !root.separator : Text {
         text: root.label;
-        color: root.danger ? #ff5b74 : (root.enabled ? Palette.text-strong : Palette.disabled);
+        color: root.enabled ? Palette.text-strong : Palette.disabled;
+        font-weight: root.danger ? 650 : 400;
         font-size: 11px;
         x: 38px;
         width: parent.width - 50px;

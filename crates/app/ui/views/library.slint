@@ -136,12 +136,12 @@ export component GridView inherits Rectangle {
         VerticalLayout {
             spacing: 5px;
             Text { text: root.title; color: Palette.text; font-size: 30px; font-weight: 700; letter-spacing: -0.65px; }
-            Text { text: root.title == "Albums" ? "\{State.groups-total} albums" : (root.title == "Artists" ? "\{State.groups-total} artists" : "\{State.groups-total} genres"); color: Palette.muted; font-size: 12px; }
+            Text { text: State.page-loading && State.groups.length == 0 ? "Loading " + root.title.to-lowercase() + "…" : (root.title == "Albums" ? "\{State.groups-total} albums" : (root.title == "Artists" ? "\{State.groups-total} artists" : "\{State.groups-total} genres")); color: Palette.muted; font-size: 12px; }
         }
 
         Rectangle { height: 22px; }
 
-        if root.title != "Albums" || State.groups.length == 0 : GroupGrid {
+        if (root.title != "Albums" || State.groups.length == 0) && (!State.page-loading || State.groups.length > 0) : GroupGrid {
             scrollable: false;
             round: root.round;
             kind: root.title == "Albums" ? "album" : (root.title == "Artists" ? "artist" : (root.title == "Genres" ? "genre" : "folder"));

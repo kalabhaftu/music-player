@@ -44,7 +44,7 @@ component ExtensionRow inherits Rectangle {
             width: 32px;
             height: 32px;
             tint: Palette.muted-2;
-            hover-tint: #ff5b74;
+            hover-tint: Palette.text;
             tooltip: "Disable or remove format";
             clicked => { Actions.remove-extension(root.extension); }
         }

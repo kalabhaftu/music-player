@@ -105,7 +105,7 @@ component QueueRow inherits Rectangle {
                 icon: @image-url("../../assets/icons/close.svg");
                 icon-size: 12px;
                 tint: Palette.muted-2;
-                hover-tint: #ff5b74;
+                hover-tint: Palette.text;
                 width: 26px;
                 height: 26px;
                 x: (parent.width - self.width) / 2;
@@ -403,17 +403,19 @@ export component RightPanel inherits Rectangle {
                         alignment: start;
                         HorizontalLayout {
                             spacing: 8px;
-                            alignment: start;
                             if State.info-album != "" : ActionBtn {
+                                horizontal-stretch: 1;
                                 label: "Go to album";
                                 clicked => { Actions.set-view("Album", "", State.info-album, ""); }
                             }
                             if State.info-album == "" && State.info-folder != "" : ActionBtn {
+                                horizontal-stretch: 1;
                                 label: "Go to folder";
                                 clicked => { Actions.set-view("Folder", "", State.info-folder, ""); }
                             }
                             ActionBtn {
                                 label: "Track details";
+                                horizontal-stretch: 1;
                                 clicked => { Actions.open-details(State.current-id); }
                             }
                         }

@@ -32,8 +32,10 @@ export component SyncedLyricsList inherits Rectangle {
     property <float> untimed-progress: State.progress;
     property <length> untimed-content-h: col.preferred-height;
     property <length> scroll-target: 0px;
+    property <length> device-pixel: 1phx;
+    property <length> untimed-destination: 0px;
     animate scroll-target {
-        duration: State.motion-style == "Off" ? (State.lyrics-timed ? 0ms : 250ms) : (State.lyrics-timed ? Palette.motion-slow : 420ms);
+        duration: State.lyrics-timed ? Palette.motion-slow : 300ms;
         easing: State.lyrics-timed ? ease-out : linear;
     }
     function sync-untimed-scroll() {
@@ -44,9 +46,11 @@ export component SyncedLyricsList inherits Rectangle {
         let target = max-neg >= 0px
             ? 0px
             : max-neg * clamp((State.progress - 0.06) / 0.86, 0.0, 1.0);
-        if (target == root.scroll-target) {
-            flickable.content-y = target;
-        } else {
+        // Compare against the commanded destination rather than the
+        // interpolated position. Ignore subpixel reversals in the audio clock.
+        if (target != root.untimed-destination
+            && (target < root.untimed-destination || target - root.untimed-destination >= root.device-pixel)) {
+            root.untimed-destination = target;
             root.scroll-target = target;
         }
     }
@@ -61,7 +65,10 @@ export component SyncedLyricsList inherits Rectangle {
         }
     }
     changed scroll-target => {
-        if (!State.lyrics-scroll-paused) { flickable.content-y = root.scroll-target; }
+        if (!State.lyrics-scroll-paused) {
+            flickable.content-y = State.lyrics-timed ? root.scroll-target
+                : round(root.scroll-target / root.device-pixel) * root.device-pixel;
+        }
     }
     init => {
         if (State.lyrics-timed) { root.scroll-to-active(); }
@@ -92,7 +99,11 @@ export component SyncedLyricsList inherits Rectangle {
     changed active-line-y => { root.scroll-to-active(); }
     changed scroll-seq => {
         if (State.lyrics-timed) { root.scroll-to-active(); }
-        else { root.sync-untimed-scroll(); }
+        else {
+            root.untimed-destination = 0px;
+            root.scroll-target = 0px;
+            root.sync-untimed-scroll();
+        }
     }
     changed height => {
         if (State.lyrics-timed) { root.scroll-to-active(); }
@@ -131,6 +142,9 @@ export component SyncedLyricsList inherits Rectangle {
                 width: 100%;
                 height: line-inner.preferred-height;
                 border-radius: 12px;
+                // Translate cached glyphs with the scroll instead of rasterizing them
+                // at a different fractional baseline on every frame.
+                cache-rendering-hint: !State.lyrics-timed;
                 background: line.selected
                     ? Palette.selection.with-alpha(0.14)
                     : (line-ta.has-hover && State.lyrics-timed ? root.hover-bg : transparent);
@@ -138,7 +152,7 @@ export component SyncedLyricsList inherits Rectangle {
                 border-color: Palette.selection.with-alpha(0.42);
                 animate background { duration: Palette.motion-fast; }
 
-                property <bool> is-current: index == State.lyrics-active-line;
+                property <bool> is-current: State.lyrics-timed && index == State.lyrics-active-line;
                 property <int> focus-distance: State.lyrics-active-line < 0 ? 999 : (index > State.lyrics-active-line ? index - State.lyrics-active-line : State.lyrics-active-line - index);
                 property <float> falloff-opacity: focus-distance == 999 ? root.inactive-opacity : (focus-distance == 1 ? max(root.inactive-opacity, 0.62) : (focus-distance == 2 ? max(root.inactive-opacity, 0.50) : (focus-distance == 3 ? max(root.inactive-opacity, 0.42) : root.inactive-opacity)));
                 property <length> line-blur: !State.lyrics-timed || State.lyrics-active-line < 0 || is-current || root.inactive-blur <= 0px
@@ -257,7 +271,7 @@ export component SyncedLyricsList inherits Rectangle {
                         horizontal-alignment: root.left-aligned ? left : center;
                         wrap: word-wrap;
                     }
-                    if root.display-style == "Word by word" && line.translation != "" : Text {
+                    if line.translation != "" : Text {
                         width: 100%;
                         text: line.translation;
                         color: root.inactive-color;
