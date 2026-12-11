@@ -360,18 +360,15 @@ fn is_better_match(
 ) -> bool {
     let candidate_explicit = !is_censored_lyrics(&candidate.raw);
     let current_explicit = !is_censored_lyrics(&current.raw);
+    if candidate_explicit != current_explicit {
+        return candidate_explicit;
+    }
     if prefer_word_timing {
-        // In Word-by-Word mode, never throw away word-timed lyrics just to fall
-        // back to line-only/plain lyrics; prefer explicit word-timed first, then
-        // censored word-timed, then explicit synced/plain.
         let candidate_word_timed = has_word_timing(&candidate.raw);
         let current_word_timed = has_word_timing(&current.raw);
         if candidate_word_timed != current_word_timed {
             return candidate_word_timed;
         }
-    }
-    if candidate_explicit != current_explicit {
-        return candidate_explicit;
     }
     if candidate.timed != current.timed {
         return candidate.timed;
@@ -759,33 +756,29 @@ fn search_lokal_fallback(
             } else {
                 0
             };
-            // When Word-by-Word mode is active, keep word-timed results ahead of
-            // line-only/plain results while still preferring explicit over censored
-            // within word-timed providers (and within line/plain providers).
-            let primary_tier = if prefer_word_timing && word_timed {
-                if explicit { 4 } else { 3 }
-            } else if explicit {
-                2
-            } else {
-                1
-            };
             (
-                (primary_tier, rating, std::cmp::Reverse(index)),
+                (explicit, prefer_word_timing && word_timed, rating, std::cmp::Reverse(index)),
                 result,
             )
         })
         .max_by_key(|(rank, _)| *rank)
         .map(|(_, result)| result);
-    if best.is_some() {
+    if best.as_ref().is_some_and(|result| !is_censored_lyrics(&result.raw)) {
         return Ok(best);
     }
     if excluded
         .iter()
         .any(|item| item.eq_ignore_ascii_case("lyrics.ovh"))
     {
-        return Ok(None);
+        return Ok(best);
     }
-    ovh::search(&track.title, &track.artist)
+    match ovh::search(&track.title, &track.artist) {
+        Ok(Some(candidate)) if best.as_ref().is_none_or(|current| {
+            is_better_match(&candidate, current, prefer_word_timing)
+        }) => Ok(Some(candidate)),
+        Err(error) if best.is_none() => Err(error),
+        _ => Ok(best),
+    }
 }
 
 /// Fetch a track using the chosen policy. Local and cached lyrics are resolved

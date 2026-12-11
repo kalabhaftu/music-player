@@ -11,7 +11,7 @@ pub use lrclib::{
     is_censored_lyrics, lyric_match_score, normalize_query, select_lyrics_match,
     swapped_query_pair, timing_matches, LrclibSearchClient, LyricsMatch, LyricsSearchResult,
 };
-pub use parser::{format_lrc, parse_lrc, plain_text};
+pub use parser::{calibrate_lrc, format_lrc, parse_lrc, plain_text};
 pub use sidecar::{has_sidecar, read_sidecar, remove_sidecar, sidecar_path, write_sidecar};
 
 fn extract_leading_offset(raw: &str) -> (Option<i64>, String) {
@@ -62,8 +62,11 @@ pub fn parse_lyrics(raw: &str) -> LyricsDocument {
         }
         return doc;
     }
-    let karaoke = parser::parse_karaoke_lrc(raw);
+    let mut karaoke = parser::parse_karaoke_lrc(&stripped);
     if !karaoke.lines.is_empty() {
+        if let Some(ms) = leading_offset {
+            karaoke.offset_ms = ms;
+        }
         return karaoke;
     }
     parse_lrc(raw)

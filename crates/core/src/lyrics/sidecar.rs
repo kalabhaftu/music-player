@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub fn sidecar_path<P: AsRef<Path>>(track_path: P) -> PathBuf {
@@ -37,8 +38,15 @@ pub fn read_sidecar<P: AsRef<Path>>(track_path: P) -> Option<String> {
 }
 
 pub fn write_sidecar<P: AsRef<Path>>(track_path: P, content: &str) -> std::io::Result<()> {
-    let p = sidecar_path(track_path);
-    fs::write(p, content)
+    let path = sidecar_path(track_path);
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    staged.write_all(content.as_bytes())?;
+    staged.as_file().sync_all()?;
+    staged.persist(path).map(|_| ()).map_err(|error| error.error)
 }
 
 pub fn remove_sidecar<P: AsRef<Path>>(track_path: P) -> std::io::Result<()> {

@@ -16,8 +16,103 @@ static SECTION_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\[\s*(?:verse|chorus|bridge|intro|outro|hook|pre-chorus|post-chorus|interlude|solo|breakdown|drop|refrain|tag|part)\b[^\]]*\]\s*").unwrap()
 });
 
+/// Shifts all timestamps after the one edited line start by its signed delta.
+pub fn calibrate_lrc(original: &str, edited: &str) -> Result<String, &'static str> {
+    static START: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(\[[0-9]+:[0-9]{1,2}(?:[.:][0-9]+)?\])").unwrap());
+    static TIMING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\[([0-9]+:[0-9]{1,2}(?:[.:][0-9]+)?)\]|<([0-9]+:[0-9]{1,2}(?:[.:][0-9]+)?)>")
+            .unwrap()
+    });
+    fn millis(tag: &str) -> Option<i64> {
+        let (minutes, rest) = tag.split_once(':')?;
+        let (seconds, fraction) = rest.split_once(['.', ':']).unwrap_or((rest, ""));
+        let seconds = seconds.parse::<i64>().ok().filter(|s| *s < 60)?;
+        let fraction = &fraction[..fraction.len().min(3)];
+        let fraction_ms = if fraction.is_empty() {
+            0
+        } else {
+            fraction.parse::<i64>().ok()? * 10_i64.pow((3 - fraction.len()) as u32)
+        };
+        minutes
+            .parse::<i64>()
+            .ok()?
+            .checked_mul(60_000)?
+            .checked_add(seconds * 1_000 + fraction_ms)
+    }
+
+    let starts = |raw: &str| -> Result<Vec<_>, &'static str> {
+        raw.lines()
+            .enumerate()
+            .filter_map(|(row, line)| {
+                let start = START.captures(line)?;
+                Some(
+                    millis(&start[1][1..start[1].len() - 1])
+                        .map(|time| (row, time))
+                        .ok_or("A line has an invalid timestamp."),
+                )
+            })
+            .collect()
+    };
+    let before = starts(original)?;
+    let after = starts(edited)?;
+    if before.is_empty() || before.len() != after.len() {
+        return Err("Calibration needs the same timestamped lines as the original LRC.");
+    }
+    let mut changed = before.iter().zip(&after).filter(|(a, b)| a.1 != b.1);
+    let Some(((_, old), (anchor, new))) = changed.next() else {
+        return Ok(edited.to_owned());
+    };
+    if changed.next().is_some() {
+        return Err("Edit one starting timestamp at a time to calibrate the following lines.");
+    }
+    let delta = new - old;
+    let mut result = String::with_capacity(edited.len());
+    for (row, line) in edited.split_inclusive('\n').enumerate() {
+        let Some(start) = START.captures(line).filter(|_| row >= *anchor) else {
+            result.push_str(line);
+            continue;
+        };
+        // The edited anchor is already at its new time. Its word markers
+        // and any repeated timestamps on that row still need the shift.
+        let mut cursor = if row == *anchor {
+            start.get(1).unwrap().end()
+        } else {
+            0
+        };
+        result.push_str(&line[..cursor]);
+        let start = cursor;
+        for token in TIMING.captures_iter(&line[start..]) {
+            let whole = token.get(0).unwrap();
+            result.push_str(&line[cursor..start + whole.start()]);
+            cursor = start + whole.end();
+            let time = token.get(1).or_else(|| token.get(2)).unwrap();
+            let shifted = millis(time.as_str())
+                .and_then(|ms| ms.checked_add(delta))
+                .filter(|ms| *ms >= 0)
+                .ok_or("Calibration would move a timestamp outside the valid range.")?;
+            let minutes = shifted / 60_000;
+            let seconds = shifted / 1_000 % 60;
+            let fraction = shifted % 1_000;
+            let (open, close) = if token.get(1).is_some() {
+                ('[', ']')
+            } else {
+                ('<', '>')
+            };
+            result.push_str(&format!(
+                "{open}{minutes:02}:{seconds:02}.{fraction:03}{close}"
+            ));
+        }
+        result.push_str(&line[cursor..]);
+    }
+    Ok(result)
+}
+
 pub fn parse_lrc(text: &str) -> LyricsDocument {
-    let mut lines = Vec::new();
+    let mut lines: Vec<LyricsLine> = Vec::new();
+    let mut translations = Vec::new();
+    let mut previous: Option<std::ops::Range<usize>> = None;
+    let mut sung_rows = 0usize;
     let mut metadata = HashMap::new();
     let mut offset_ms: i64 = 0;
 
@@ -28,9 +123,22 @@ pub fn parse_lrc(text: &str) -> LyricsDocument {
 
     for raw_line in clean_text.lines() {
         let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            previous = None;
+            continue;
+        }
 
         // Check if line is purely a section tag
         if SECTION_RE.is_match(trimmed) {
+            previous = None;
+            continue;
+        }
+        if let Some(translation) = trimmed.strip_prefix("[tr:").and_then(|s| s.strip_suffix(']')) {
+            if let Some(rows) = previous.take() {
+                for line in &mut lines[rows] {
+                    line.translation = translation.trim().to_string();
+                }
+            }
             continue;
         }
 
@@ -52,8 +160,12 @@ pub fn parse_lrc(text: &str) -> LyricsDocument {
         // Extract timestamps
         let matches: Vec<_> = TIMESTAMP_RE.find_iter(raw_line).collect();
         if matches.is_empty() {
+            if let Some(rows) = previous.take() {
+                translations.push((rows, trimmed));
+            }
             continue;
         }
+        previous = None;
 
         // Collect lyric text following the last timestamp
         let last_match = matches.last().unwrap();
@@ -112,6 +224,7 @@ pub fn parse_lrc(text: &str) -> LyricsDocument {
             continue;
         }
 
+        let first_index = lines.len();
         for m in &matches {
             if let Some(caps) = TIMESTAMP_RE.captures(m.as_str()) {
                 let mins: u64 = caps
@@ -144,6 +257,19 @@ pub fn parse_lrc(text: &str) -> LyricsDocument {
                     words: words.clone(),
                     ..LyricsLine::default()
                 });
+            }
+        }
+        if first_index != lines.len() {
+            previous = Some(first_index..lines.len());
+            sung_rows += 1;
+        }
+    }
+    // Bilingual LRC commonly places an unstamped translation below each
+    // timed row. Ignore isolated comments in otherwise monolingual files.
+    if translations.len() >= 2 && translations.len() >= sung_rows.div_ceil(2) {
+        for (rows, text) in translations {
+            for line in &mut lines[rows] {
+                line.translation = text.to_string();
             }
         }
     }
@@ -212,6 +338,9 @@ pub fn format_lrc(doc: &LyricsDocument) -> String {
             out.push_str(&line.text);
         }
         out.push('\n');
+        if !line.translation.trim().is_empty() {
+            out.push_str(&format!("[tr:{}]\n", line.translation.split_whitespace().collect::<Vec<_>>().join(" ")));
+        }
     }
 
     out
