@@ -3616,3 +3616,23 @@ fn smart_playlists_listening_stats_and_recording_review_stay_local() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].copy_count, 2);
 }
+
+#[test]
+fn queue_snapshot_rolls_back_when_an_insert_fails() {
+    use music_player_core::db::session::{load_playback_queue, save_playback_queue};
+
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE playback_queue (
+            position INTEGER PRIMARY KEY,
+            track_path TEXT NOT NULL CHECK(track_path <> 'reject')
+        );",
+    )
+    .unwrap();
+    let original = vec!["one.flac".to_owned(), "two.flac".to_owned()];
+    save_playback_queue(&conn, &original).unwrap();
+
+    let replacement = vec!["first.flac".to_owned(), "reject".to_owned()];
+    assert!(save_playback_queue(&conn, &replacement).is_err());
+    assert_eq!(load_playback_queue(&conn).unwrap(), original);
+}

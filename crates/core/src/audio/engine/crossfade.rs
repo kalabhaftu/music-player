@@ -418,10 +418,8 @@ impl AudioEngine {
                         // suppressed it.
                         active.flags.end_reached.store(true, Ordering::SeqCst);
                     }
+                    let _ = (vlc.fn_audio_set_volume)(active.player, volume as i32);
                 }
-            }
-            if let Some(ref active) = vlc.active {
-                let _ = (vlc.fn_audio_set_volume)(active.player, volume as i32);
             }
         }
     }

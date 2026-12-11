@@ -203,12 +203,13 @@ fn benchmark_suite_real_library_performance() {
 
         // Incremental Scan Measurement (1 file modified)
         if scale_name != "Large" {
-            let target_mod = test_library_dir.join("track_0000.mp3");
-            if target_mod.exists() {
-                let mut data = std::fs::read(&target_mod).unwrap();
-                data.extend_from_slice(b" ");
-                std::fs::write(&target_mod, &data).unwrap();
-            }
+            let ext = selected[0].extension().and_then(|e| e.to_str()).unwrap_or("mp3");
+            let target_mod = test_library_dir.join(format!("track_0000.{ext}"));
+            let file = std::fs::OpenOptions::new().write(true).open(target_mod).unwrap();
+            let original = file.metadata().unwrap().modified().unwrap();
+            file.set_times(std::fs::FileTimes::new().set_modified(original + Duration::from_secs(2)))
+                .unwrap();
+            drop(file);
             let t_mod_start = Instant::now();
             let mod_result = indexer.scan_async(
                 &[test_library_dir.clone()],
