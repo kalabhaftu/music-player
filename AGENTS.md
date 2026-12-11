@@ -35,3 +35,10 @@ Before declaring work finished on changes to the Rust workspace:
 2. Run `cargo test --workspace`.
 3. Build both Debug (`cargo build --workspace`) and Release (`cargo build --release --bin music-player-app`).
 4. When packaging is requested, stage `packaging/windows/MusicPlayer.iss` with `MusicPlayer.exe`, icons, and bundled `libvlc` runtime before invoking Inno Setup (`ISCC.exe`).
+
+## 6. Playback and data integrity
+- Separate transport commands from media creation and output setup. A regular resume must not recreate media, reset gain, or start the new-stream reconciliation timer. Gate output modules by operating system and keep video decoding disabled for audio-only entries.
+- Treat LibVLC file buffering, OS working-set trimming, and endpoint underruns as distinct. Record the DLL version, output module, and a reproduction or trace before changing buffer or scheduling policy. Describe a two-player edge fade as such unless output capture verifies sample-continuous gapless playback.
+- Keep decorative playback motion separate from the playback clock. Suspend it on covered surfaces and check geometry and redraw work at real window sizes. Record measured CPU and memory separately from static code review.
+- Publish playback as started only after native start accepts the media. When a replacement fails, clear the failed media's transport state and surface the error.
+- Stage replacements beside the target and rename only after writing succeeds. An in-place copy is not a safe fallback for a failed rename. Report the requested save result separately from a successful cache update. For user exports, compare content and preferences and publish without overwriting an existing path.

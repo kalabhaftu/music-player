@@ -116,3 +116,15 @@ Smart playlists have a rule editor for matching all or any rules, sorting and an
 ## 6. Local diagnostics
 
 The log folder is `%LOCALAPPDATA%\MusicPlayer\Logs`. Daily entries include UTC time, severity, subsystem, and worker thread identity, and retain contextual error details for lyrics networking, library scans, playback, settings exports, and other failed operations. HTTPS lyrics requests log service host and status without writing search queries or response bodies; transient network errors include retry attempts, and exhausted failures retain the Windows transport error code. The log exporter returns filesystem/ZIP errors to the UI instead of producing an empty archive. Unhandled crashes write a location, thread, message, and captured backtrace to `crash.log`; failures to write logs are also reported to stderr and a fallback logger file where possible.
+
+### Playback and lyric motion
+
+The Wave seek bar draws repeated strips of the vector curve only along played progress. Keep phase changes on the strip position and reserve curve geometry changes for the amplitude transition. A moving strip stays vector drawn so the renderer can place it between pixels. The covered main player bar stops its wave and visualizer animations when immersive playback opens. The existing UI clock also suspends decorative playback motion and fast word-timing updates while the main window is hidden or minimized.
+
+Untimed lyrics scroll by moving the viewport over fixed rows. Keep text metrics stable while scrolling and cache the untimed rows so their glyphs move together. Manual scrolling pauses automatic movement until the user resumes it.
+
+### Lyric search and destructive actions
+
+Keep lyric results left aligned with a reserved trailing timing badge. Clip long titles and details to one line each, and show the full value on hover when it is clipped. While a search runs, disable Search and show its progress once in the results area.
+
+Destructive buttons and menu items use the active palette. Stronger borders or label weight can distinguish them, while the verb and confirmation communicate what the action removes. Error and availability indicators retain their status colors.

@@ -4,6 +4,15 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- Opening a song in an already running player keeps the current window mode. Resuming audio reuses the existing output without rewriting its volume. Audio-only files skip video decoding, and Linux and macOS use LibVLC's native audio output selection.
+- Untimed lyrics scroll as steady rows. The Wave seek bar, visualizer, and word-timing clock stop their extra updates while the window is hidden or minimized.
+- Failed audio starts report the playback error and clear stale transport state.
+- The lyrics editor can shift later line and word timestamps after one line start is edited. Lyric card exports recognize identical versions and save changed versions with a design and ratio suffix when the default name is occupied. Lyric sidecar saves replace files atomically and report storage errors instead of treating a cache-only write as success.
+- Synchronized lyrics display translations supplied by the source, including bilingual LRC. Automatic lookup can upgrade censored lyrics to an explicit match without replacing a pinned manual choice.
+- Search and library pages show a loading state before showing empty results. Track Info actions share the available row width.
+- Preview a timestamp shift before saving, reopen the saved offset, and switch from editing to Find lyrics with a line or word timing preference. Playback settings can clear saved lyrics and their sidecars after confirmation.
+- Find lyrics uses consistent rows, truncates long results with hover details, and shows a single search indicator. Destructive controls follow the active theme.
+
 ## [2.3.0]
 
 - **Cross-Platform Linux & macOS Support:** Added native Linux (`x86_64` `.AppImage` and `.tar.gz`) and macOS (`arm64` & `x64` self-signed `.app`/`.dmg`) builds, LibVLC dynamic library resolution, cross-platform HTTP/dialog/font backends (`ureq`, `rfd`, `ab_glyph`), desktop integration metadata (`music-player.desktop`), and unified cross-platform CI and release workflows aligned at `v2.3.0`.
