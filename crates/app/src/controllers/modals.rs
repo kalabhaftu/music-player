@@ -232,9 +232,13 @@ impl App {
             .into_iter()
             .filter(|p| music_player_core::cue::playable_exists(p))
             .collect();
+        self.play_collection(paths, shuffle);
+    }
+
+    pub(crate) fn play_collection(&mut self, paths: Vec<String>, shuffle: bool) {
         if paths.is_empty() {
             self.show_notice(
-                "That playlist has no available tracks.",
+                "No tracks are available to play.",
                 NoticeSeverity::Warning,
             );
             return;
@@ -251,9 +255,18 @@ impl App {
                 ordered.swap(0, pick);
             }
         }
-        let Some(track) = self.store.get_track(&ordered[0]).ok().flatten() else {
-            return;
+        let track = match self.store.get_track(&ordered[0]) {
+            Ok(Some(track)) => track,
+            Ok(None) => {
+                self.show_notice("The first track is no longer in your library.", NoticeSeverity::Warning);
+                return;
+            }
+            Err(error) => {
+                self.show_notice(format!("Could not open the first track ({error})."), NoticeSeverity::Error);
+                return;
+            }
         };
+        self.cancel_crossfade();
         self.view_paths = ordered.clone();
         self.coordinator.queue_mut().replace(ordered, Some(0));
         if effective_shuffle {
@@ -578,6 +591,9 @@ impl App {
         state.set_confirm_has_choices(false);
         self.confirm_action = None;
         self.edit_target = None;
+        self.edit_lyrics_original.clear();
+        self.lyric_edits.clear();
+        self.lyric_revision = 0;
         self.add_playlist_track = None;
         self.pending_external_playlist_paths = None;
     }
@@ -963,6 +979,7 @@ impl App {
                     native_io::clear_memory_artwork_caches();
                 }
                 self.sync_track_after_tag_change(path, Some(edit));
+                self.invalidate_duplicate_fingerprints();
                 self.invalidate_view_caches();
                 self.show_notice(
                     "Tags saved. A backup of the original was kept.",
@@ -1012,6 +1029,7 @@ impl App {
                 );
                 native_io::clear_memory_artwork_caches();
                 self.sync_track_after_tag_change(&target, None);
+                self.invalidate_duplicate_fingerprints();
                 self.invalidate_view_caches();
                 self.show_notice("Tag backup restored.", NoticeSeverity::Success);
                 self.close_modal();
@@ -1090,6 +1108,11 @@ impl App {
             }
             updated.has_lyrics = fresh.has_lyrics;
         }
+        if let Ok(details) = self.metadata_engine.inspect_file(Path::new(path)) {
+            updated.file_size = details.file_size;
+            updated.modified_utc = details.modified_utc;
+            updated.duration_ms = details.duration_ms;
+        }
         let _ = self.store.upsert_track(&updated);
         self.track_cache.insert(path.to_string(), updated.clone());
         let is_current = self
@@ -1118,10 +1141,17 @@ impl App {
             return;
         };
         self.lyrics_target = Some(track.path.clone());
+        self.lyrics_rx = None;
         let state = self.ui.global::<State>();
+        state.set_lyrics_searching(false);
         state.set_find_lyrics_title(ss(&track.title));
         state.set_find_lyrics_artist(ss(&track.artist));
         state.set_lyrics_search_provider(ss(self.active_lyrics_provider()));
+        state.set_lyrics_search_timing(ss(if self.active_lyrics_style() == "Word by word" {
+            "Word by word"
+        } else {
+            "Line by line"
+        }));
         state.set_lyrics_results(ui_model(Vec::<LyricResultItem>::new()).into());
         state.set_lyrics_search_status(ss(""));
         self.open_modal("find-lyrics");
@@ -1130,7 +1160,7 @@ impl App {
 
     pub(crate) fn find_lyrics(&mut self) {
         let state = self.ui.global::<State>();
-        if state.get_lyrics_searching() {
+        if self.lyrics_rx.is_some() {
             return;
         }
         let title = state.get_find_lyrics_title().to_string();
@@ -1161,12 +1191,13 @@ impl App {
         track.title = title.clone();
         track.artist = artist.clone();
         state.set_lyrics_searching(true);
+        state.set_lyrics_results(ui_model(Vec::<LyricResultItem>::new()).into());
         state.set_lyrics_search_status(ss(format!("Searching {profile}…")));
         music_player_core::LocalAppLog::shared().info(
             "lyrics-search",
             &format!("Started manual lyrics lookup via {profile} and fallback sources."),
         );
-        let prefer_word_timing = self.active_lyrics_style() == "Word by word";
+        let prefer_word_timing = state.get_lyrics_search_timing() == "Word by word";
         let (tx, rx) = mpsc::channel();
         self.lyrics_rx = Some(rx);
         self.lyrics_results.clear();
@@ -1181,19 +1212,23 @@ impl App {
                                     music_player_core::lyrics::providers::has_word_timing,
                                 )
                             });
-                            if prefer_word_timing && !has_word_timing {
+                            let all_censored = results.iter().all(|result| {
+                                [result.synced_lyrics.as_deref(), result.plain_lyrics.as_deref()]
+                                    .into_iter().flatten().filter(|raw| !raw.trim().is_empty())
+                                    .all(music_player_core::lyrics::is_censored_lyrics)
+                            });
+                            if all_censored || (prefer_word_timing && !has_word_timing) {
                                 music_player_core::lyrics::providers::search_with_timing_preference(
                                     &mut client,
                                     &track,
                                     &profile,
-                                    true,
+                                    prefer_word_timing,
                                 )
                                 .map(|matched| {
                                     match matched {
                                         Some(item)
-                                            if music_player_core::lyrics::providers::has_word_timing(
-                                                &item.raw,
-                                            ) => vec![item.result],
+                                            if !music_player_core::lyrics::is_censored_lyrics(&item.raw)
+                                                && (all_censored || music_player_core::lyrics::providers::has_word_timing(&item.raw)) => vec![item.result],
                                         _ => results,
                                     }
                                 })
@@ -1297,11 +1332,13 @@ impl App {
         let Some(path) = self.lyrics_target.clone() else {
             return;
         };
-        let stored = self.save_lyrics_for_path(&path, &text, self.should_embed_lyrics());
-        if !stored {
-            self.show_notice("Lyrics could not be saved.", NoticeSeverity::Error);
-            return;
-        }
+        let fell_back = match self.save_lyrics_for_path(&path, &text, self.should_embed_lyrics()) {
+            Ok(fell_back) => fell_back,
+            Err(error) => {
+                self.show_notice(format!("Could not save lyrics: {error}"), NoticeSeverity::Error);
+                return;
+            }
+        };
         self.update_persisted_lyrics_status(&path, true);
         self.lyrics_retry_schedule.remove(&path.to_lowercase());
         self.lyrics_cache.remove(&path);
@@ -1309,7 +1346,14 @@ impl App {
             self.load_lyrics(&track);
         }
         self.close_modal();
-        self.show_notice("Lyrics saved.", NoticeSeverity::Success);
+        if fell_back {
+            self.show_notice(
+                "Could not embed lyrics. Saved them beside the audio file instead.",
+                NoticeSeverity::Warning,
+            );
+        } else {
+            self.show_notice("Lyrics saved.", NoticeSeverity::Success);
+        }
     }
 
     pub(crate) fn open_edit_lyrics(&mut self) {
@@ -1321,6 +1365,11 @@ impl App {
             return;
         };
         self.edit_target = Some(path.clone());
+        let saved = self.store.cached_lyrics(&path).ok().flatten()
+            .filter(|entry| entry.pinned)
+            .map(|entry| entry.raw);
+        let displayed = self.current.as_ref().filter(|track| track.path == path)
+            .and_then(|_| self.lyrics_raw.clone());
         let sidecar = read_sidecar(&path);
         let sidecar_timed = sidecar
             .as_deref()
@@ -1339,7 +1388,11 @@ impl App {
             .as_deref()
             .map(|s| !music_player_core::lyrics::parse_lyrics(s).lines.is_empty())
             .unwrap_or(false);
-        let (text, source) = if sidecar_timed {
+        let (text, source) = if let Some(text) = saved {
+            (text, "saved selection")
+        } else if let Some(text) = displayed {
+            (text, "currently loaded lyrics")
+        } else if sidecar_timed {
             (sidecar.unwrap(), "sidecar file")
         } else if embedded_timed {
             (embedded.unwrap(), "embedded tags")
@@ -1358,14 +1411,14 @@ impl App {
             (String::new(), "no existing lyrics")
         };
         let state = self.ui.global::<State>();
-        state.set_edit_lyrics_text(ss(music_player_core::lyrics::editable_lyrics(&text)));
+        self.edit_lyrics_original = music_player_core::lyrics::editable_lyrics(&text);
+        state.set_edit_lyrics_text(ss(&self.edit_lyrics_original));
         state.set_edit_lyrics_source_label(ss(format!("Source: {}", source)));
         state.set_edit_lyrics_sidecar(!self.should_embed_lyrics());
-        state.set_edit_lyrics_offset(ss(self
-            .lyrics_doc
-            .as_ref()
-            .map(|d| d.offset_ms.to_string())
-            .unwrap_or_else(|| "0".into())));
+        state.set_edit_lyrics_offset(ss(music_player_core::lyrics::parse_lyrics(&text).offset_ms.to_string()));
+        self.lyric_edits.clear();
+        self.lyric_revision = 0;
+        self.record_lyric_edit(0);
         self.open_modal("edit-lyrics");
     }
 
@@ -1375,26 +1428,32 @@ impl App {
         };
         let state = self.ui.global::<State>();
         let text = state.get_edit_lyrics_text().to_string();
-        let offset: i64 = state
-            .get_edit_lyrics_offset()
-            .to_string()
-            .trim()
-            .parse()
-            .unwrap_or(0);
-        let text = music_player_core::lyrics::apply_lyrics_offset(&text, offset);
+        let input = state.get_edit_lyrics_offset().to_string();
+        let offset = if input.trim().is_empty() {
+            0
+        } else if let Ok(offset) = input.trim().parse::<i64>() {
+            offset
+        } else {
+            self.show_notice("Enter a whole number of milliseconds, such as -250 or 500.", NoticeSeverity::Warning);
+            return;
+        };
+        if offset != 0 && music_player_core::lyrics::parse_lyrics(&text).lines.is_empty() {
+            self.show_notice("An offset needs timestamped lyrics.", NoticeSeverity::Warning);
+            return;
+        }
         let sidecar = state.get_edit_lyrics_sidecar();
+        let text = music_player_core::lyrics::apply_lyrics_offset(&text, offset);
         self.settings.set_raw(
             music_player_core::settings::keys::LYRICS_STORAGE_MODE,
             if sidecar { "sidecar" } else { "embed" },
         );
-        let stored = self.save_lyrics_for_path(&path, &text, !sidecar);
-        if !stored {
-            self.show_notice(
-                "Lyrics could not be saved. Check the file location.",
-                NoticeSeverity::Error,
-            );
-            return;
-        }
+        let fell_back = match self.save_lyrics_for_path(&path, &text, !sidecar) {
+            Ok(fell_back) => fell_back,
+            Err(error) => {
+                self.show_notice(format!("Could not save lyrics: {error}"), NoticeSeverity::Error);
+                return;
+            }
+        };
         let has_lyrics = !text.trim().is_empty();
         self.update_persisted_lyrics_status(&path, has_lyrics);
         self.lyrics_retry_schedule.remove(&path.to_lowercase());
@@ -1403,7 +1462,29 @@ impl App {
             self.load_lyrics(&track);
         }
         self.close_modal();
-        self.show_notice("Lyrics saved.", NoticeSeverity::Success);
+        if fell_back {
+            self.show_notice(
+                "Could not embed lyrics. Saved them beside the audio file instead.",
+                NoticeSeverity::Warning,
+            );
+        } else {
+            self.show_notice("Lyrics saved.", NoticeSeverity::Success);
+        }
+    }
+
+    pub(crate) fn preview_lyric_calibration(&mut self) {
+        let text = self.ui.global::<State>().get_edit_lyrics_text().to_string();
+        match music_player_core::lyrics::calibrate_lrc(&self.edit_lyrics_original, &text) {
+            Ok(preview) if preview == text => {
+                self.show_notice("Change one line start time first.", NoticeSeverity::Informational);
+            }
+            Ok(preview) => {
+                self.ui.global::<State>().set_edit_lyrics_text(ss(&preview));
+                self.edit_lyrics_original = preview;
+                self.show_notice("Timestamp shift previewed. Save lyrics to keep it.", NoticeSeverity::Success);
+            }
+            Err(error) => self.show_notice(error, NoticeSeverity::Warning),
+        }
     }
 
     pub(crate) fn open_share_lyrics_modal(&mut self) {
@@ -1440,12 +1521,18 @@ impl App {
             );
             return;
         };
+        let mut timing = Vec::new();
         let quote_lines: Vec<String> = self
             .lyrics_display_lines
             .iter()
-            .filter(|line| line.selected)
-            .map(|line| line.text.to_string())
+            .enumerate()
+            .filter(|(_, line)| line.selected)
+            .map(|(index, line)| {
+                timing.push(self.lyrics_doc.as_ref().and_then(|doc| doc.lines.get(index)).cloned());
+                line.text.to_string()
+            })
             .collect();
+        let offset_ms = self.lyrics_doc.as_ref().map_or(0, |doc| doc.offset_ms);
         if quote_lines.is_empty() {
             self.show_notice(
                 "Select lyric lines to create a share card.",
@@ -1470,39 +1557,33 @@ impl App {
             })
             .collect();
         let default_name = format!("{} - Lyrics.png", safe_title.trim().trim_end_matches('.'));
-        let Some(destination) = native_io::save_file(&default_name, "PNG image (*.png)|*.png")
-        else {
+        let Some(folder) = native_io::pick_folder() else {
             return;
         };
-        let mut destination = PathBuf::from(destination);
-        if destination.extension().is_none() {
-            destination.set_extension("png");
-        }
-        let destination_label = destination.display().to_string();
+        let destination = PathBuf::from(folder).join(default_name);
         let state = self.ui.global::<State>();
         let accent = state.get_accent().to_argb_u8();
-        let theme = crate::lyrics_share::ShareCardTheme::from_label(
-            &state.get_share_lyrics_theme().to_string(),
-        );
-        let size = crate::lyrics_share::ShareCardSize::from_label(
-            &state.get_share_lyrics_size().to_string(),
-        );
-        let show_brand = state.get_share_lyrics_show_brand();
+        let options = crate::lyrics_share::ShareCardOptions {
+            accent: [accent.red, accent.green, accent.blue],
+            theme: crate::lyrics_share::ShareCardTheme::from_label(
+                &state.get_share_lyrics_theme(),
+            ),
+            size: crate::lyrics_share::ShareCardSize::from_label(
+                &state.get_share_lyrics_size(),
+            ),
+            show_brand: state.get_share_lyrics_show_brand(),
+        };
         self.close_modal();
-        self.show_notice("Rendering lyric share card…", NoticeSeverity::Informational);
+        self.show_notice("Preparing lyric share card…", NoticeSeverity::Informational);
         std::thread::spawn(move || {
-            let result = crate::lyrics_share::render_png(
-                &track,
-                &quote_lines,
-                [accent.red, accent.green, accent.blue],
-                theme,
-                size,
-                show_brand,
-            )
-            .and_then(|png| std::fs::write(&destination, png).map_err(|error| error.to_string()));
+            let result = crate::lyrics_share::export_card(
+                &destination, &track, &quote_lines, &timing, offset_ms, &options,
+            );
             let _ = slint::invoke_from_event_loop(move || {
+                use crate::lyrics_share::ShareExport;
                 crate::with_app(|app| match result {
-                    Ok(()) => {
+                    Ok(ShareExport::Saved(path)) => {
+                        let destination_label = path.display();
                         music_player_core::LocalAppLog::shared().info(
                             "lyrics-share",
                             &format!("Saved lyric share image to {destination_label}"),
@@ -1512,6 +1593,10 @@ impl App {
                             NoticeSeverity::Success,
                         );
                     }
+                    Ok(ShareExport::Identical(path)) => app.show_notice(
+                        format!("An identical lyric card already exists at {}", path.display()),
+                        NoticeSeverity::Informational,
+                    ),
                     Err(error) => {
                         music_player_core::LocalAppLog::shared().error(
                             "lyrics-share",
@@ -1522,6 +1607,88 @@ impl App {
                             format!("Could not save the lyric card: {error}"),
                             NoticeSeverity::Error,
                         );
+                    }
+                });
+            });
+        });
+    }
+
+    pub(crate) fn clear_saved_lyrics(&mut self) {
+        self.ui.global::<State>().set_clearing_saved_lyrics(true);
+        self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
+        let store = self.store.clone();
+        let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
+        std::thread::spawn(move || {
+            use music_player_core::lyrics::sidecar_path;
+            let outcome = (|| -> Result<(usize, usize), String> {
+                let tracks = store.get_all_tracks(TrackSort::Path, false).map_err(|e| e.to_string())?;
+                let reader = HybridMetadataEngine::new();
+                let editor = TagEditor::new(tag_backups_dir()).with_max_total_bytes(max_bytes);
+                let mut cleared = 0;
+                let mut failed = 0;
+                for track in tracks {
+                    let result = (|| -> Result<bool, String> {
+                        let lrc = sidecar_path(&track.path);
+                        let sidecars = [lrc.with_extension("ttml"), lrc];
+                        let cached = store.cached_lyrics(&track.path).map_err(|e| e.to_string())?;
+                        let had_lyrics = track.has_lyrics
+                            || cached.as_ref().is_some_and(|entry| !entry.raw.trim().is_empty())
+                            || sidecars.iter().any(|path| path.is_file());
+                        if !had_lyrics {
+                            return Ok(false);
+                        }
+                        let audio = Path::new(&track.path);
+                        if audio.is_file() {
+                            let tags = reader.read_metadata(audio, None)?;
+                            if tags.lyrics.as_deref().is_some_and(|text| !text.trim().is_empty()) {
+                                editor.save(audio, &TagEdit {
+                                    lyrics: Some(String::new()),
+                                    ..TagEdit::default()
+                                }).map_err(|error| error.to_string())?;
+                            }
+                        } else if track.has_lyrics && music_player_core::cue::entry_identity(&track.path).is_none() {
+                            return Err("Audio file is unavailable".into());
+                        }
+                        for path in sidecars {
+                            match std::fs::remove_file(path) {
+                                Ok(()) => {}
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                                Err(error) => return Err(error.to_string()),
+                            }
+                        }
+                        store.cache_lyrics(&track.path, &music_player_core::db::lyrics::CachedLyrics {
+                            raw: String::new(), source: "user".into(), timed: false, pinned: true,
+                        }).map_err(|error| error.to_string())?;
+                        store.update_track_lyrics_status(&track.path, false).map_err(|error| error.to_string())?;
+                        Ok(true)
+                    })();
+                    match result {
+                        Ok(true) => cleared += 1,
+                        Ok(false) => {}
+                        Err(error) => {
+                            failed += 1;
+                            LocalAppLog::shared().warning("lyrics-storage", &format!("Could not clear lyrics for {}: {error}", track.path));
+                        }
+                    }
+                }
+                Ok((cleared, failed))
+            })();
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| {
+                    app.ui.global::<State>().set_clearing_saved_lyrics(false);
+                    app.lyrics_cache.clear();
+                    app.lyrics_retry_schedule.clear();
+                    app.track_cache.clear();
+                    app.invalidate_view_caches();
+                    app.refresh_playlists();
+                    app.refresh_view();
+                    if let Some(track) = app.current.clone() {
+                        app.load_lyrics(&track);
+                    }
+                    match outcome {
+                        Ok((cleared, 0)) => app.show_notice(format!("Cleared saved lyrics for {cleared} songs."), NoticeSeverity::Success),
+                        Ok((cleared, failed)) => app.show_notice(format!("Cleared lyrics for {cleared} songs. {failed} could not be cleared. See the log for details."), NoticeSeverity::Warning),
+                        Err(error) => app.show_notice(format!("Could not clear saved lyrics: {error}"), NoticeSeverity::Error),
                     }
                 });
             });
@@ -1563,12 +1730,99 @@ impl App {
         self.close_modal();
     }
 
-    pub(crate) fn stamp_lyric_position(&mut self) {
-        let position = fmt_time(self.engine.position_ms());
-        let current = self.ui.global::<State>().get_edit_lyrics_text().to_string();
-        self.ui
-            .global::<State>()
-            .set_edit_lyrics_text(ss(format!("[{}]{}\n{}", position, " ", current)));
+    pub(crate) fn record_lyric_edit(&mut self, caret: i32) {
+        let text = self.ui.global::<State>().get_edit_lyrics_text();
+        if let Some((last, position, _)) = self.lyric_edits.get_mut(self.lyric_revision) {
+            if *last == text {
+                *position = caret;
+                return;
+            }
+        }
+        self.lyric_edits.truncate(self.lyric_revision + 1);
+        if self.lyric_edits.len() >= 64 { self.lyric_edits.remove(0); }
+        let baseline = self.lyric_edits.last().filter(|e| e.2.as_str() == self.edit_lyrics_original)
+            .map(|e| e.2.clone()).unwrap_or_else(|| ss(&self.edit_lyrics_original));
+        self.lyric_edits.push((text, caret, baseline));
+        self.lyric_revision = self.lyric_edits.len() - 1;
+    }
+
+    pub(crate) fn lyric_history(&mut self, direction: i32, caret: i32) -> i32 {
+        self.record_lyric_edit(caret);
+        if direction == 0 { return caret; }
+        self.lyric_revision = self.lyric_revision.saturating_add_signed(direction as isize)
+            .min(self.lyric_edits.len() - 1);
+        let (text, position, baseline) = &self.lyric_edits[self.lyric_revision];
+        self.edit_lyrics_original = baseline.to_string();
+        self.ui.global::<State>().set_edit_lyrics_text(text.clone());
+        *position
+    }
+
+    pub(crate) fn stamp_lyric_position(&mut self, caret: i32, delta: i32, shift: bool) -> i32 {
+        if self.current.as_ref().map(|track| track.path.as_str()) != self.edit_target.as_deref() {
+            self.show_notice("Play the track you are editing before stamping lines.", NoticeSeverity::Warning);
+            return caret;
+        }
+        self.record_lyric_edit(caret);
+        let state = self.ui.global::<State>();
+        let mut text = state.get_edit_lyrics_text().to_string();
+        let cursor = text.floor_char_boundary((caret.max(0) as usize).min(text.len()));
+        let start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
+        let line = text[start..].split('\n').next().unwrap_or_default();
+        let body = line.trim_start();
+        let at = start + line.len() - body.len();
+        let mut end = at;
+        if let Some((tag, _)) = body.strip_prefix('[').and_then(|v| v.split_once(']')) {
+            if let Some((m, sec)) = tag.split_once(':') {
+                if m.parse::<u64>().is_err() || sec.parse::<f64>().is_err() {
+                    self.show_notice("Choose a lyric line below the metadata.", NoticeSeverity::Warning);
+                    return caret;
+                }
+                end += tag.len() + 2;
+            }
+        }
+        let offset_input = state.get_edit_lyrics_offset();
+        let offset = match offset_input.trim() {
+            "" => 0,
+            value => match value.parse::<i64>() {
+                Ok(offset) => offset,
+                Err(_) => {
+                    self.show_notice("Enter the offset in whole milliseconds.", NoticeSeverity::Warning);
+                    return caret;
+                }
+            },
+        };
+        let ms = if delta == 0 {
+            self.engine.position_ms().saturating_add_signed(offset.saturating_neg())
+        } else if let Some(line) = music_player_core::lyrics::parse_lrc(body).lines.first().filter(|_| end > at) {
+            line.time_ms.saturating_add_signed(i64::from(delta))
+        } else {
+            self.show_notice("Stamp this line before adjusting its time.", NoticeSeverity::Warning);
+            return caret;
+        };
+        let stamp = format!("[{:02}:{:02}.{:03}]", ms / 60000, ms / 1000 % 60, ms % 1000);
+        text.replace_range(at..end, &stamp);
+        if end > at {
+            let before = state.get_edit_lyrics_text();
+            // A single-line edit must carry its inline word times along too.
+            let limit = |s: &str| if shift { s.len() } else {
+                s[at..].find('\n').map_or(s.len(), |n| at + n)
+            };
+            let until = limit(&text);
+            match music_player_core::lyrics::calibrate_lrc(&before[at..limit(&before)], &text[at..until]) {
+                Ok(shifted) => text.replace_range(at..until, &shifted),
+                Err(message) => {
+                    self.show_notice(message, NoticeSeverity::Warning);
+                    return caret;
+                }
+            }
+        }
+        self.edit_lyrics_original.clone_from(&text);
+        let next = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
+        let next = next + text[next..].len() - text[next..].trim_start().len();
+        let next = if delta == 0 { next } else { at };
+        state.set_edit_lyrics_text(ss(text));
+        self.record_lyric_edit(next as i32);
+        next as i32
     }
 
     pub(crate) fn seek_to_lyric(&mut self, index: usize) {
@@ -1659,6 +1913,7 @@ impl App {
             ConfirmAction::RestoreBackup(path) => self.restore_backup(&path),
             ConfirmAction::RestoreLibraryBackup(path) => self.restore_library_backup(path),
             ConfirmAction::RemoveLyrics => self.remove_lyrics(),
+            ConfirmAction::ClearSavedLyrics => self.clear_saved_lyrics(),
         }
         self.close_modal();
     }

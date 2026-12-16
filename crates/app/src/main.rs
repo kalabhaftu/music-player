@@ -8,6 +8,7 @@
 
 mod controllers;
 mod lyrics_share;
+mod lyric_mask;
 mod native_io;
 mod os;
 mod os_associations;
@@ -140,6 +141,7 @@ pub(crate) enum ConfirmAction {
     RestoreBackup(String),
     RestoreLibraryBackup(PathBuf),
     RemoveLyrics,
+    ClearSavedLyrics,
 }
 
 pub(crate) struct UpdateOutcome {
@@ -219,6 +221,7 @@ pub(crate) struct App {
     pub(crate) current: Option<Track>,
     pub(crate) id_to_path: HashMap<String, String>,
     pub(crate) view_paths: Vec<String>,
+    home_mixes: Vec<Vec<String>>,
     pub(crate) history: Vec<NavContext>,
     pub(crate) history_pos: usize,
     pub(crate) crossfade_in_progress: bool,
@@ -247,6 +250,7 @@ pub(crate) struct App {
     pub(crate) dup_desc: bool,
     pub(crate) dup_page: usize,
     pub(crate) duplicate_fingerprints_ready: bool,
+    pub(crate) duplicate_fingerprints_dirty: bool,
     pub(crate) duplicate_prepare_rx: Option<Receiver<std::result::Result<(), String>>>,
     pub(crate) details_target: Option<String>,
     pub(crate) tags_target: Option<String>,
@@ -261,10 +265,14 @@ pub(crate) struct App {
     pub(crate) lyrics_retry_schedule: HashMap<String, (Instant, u8)>,
     pub(crate) lyrics_doc: Option<music_player_core::LyricsDocument>,
     pub(crate) lyrics_raw: Option<String>,
+    pub(crate) lyric_anchor: Option<(u64, Instant, u64)>,
     pub(crate) lyrics_timed: bool,
     pub(crate) lyrics_display_lines: Vec<LyricLineItem>,
     pub(crate) lyrics_share_mode: bool,
     pub(crate) edit_target: Option<String>,
+    pub(crate) edit_lyrics_original: String,
+    lyric_edits: Vec<(SharedString, i32, SharedString)>,
+    lyric_revision: usize,
     pub(crate) context_target: Option<String>,
     pub(crate) confirm_action: Option<ConfirmAction>,
     pub(crate) add_playlist_track: Option<String>,
@@ -404,6 +412,7 @@ impl App {
             current: None,
             id_to_path: HashMap::new(),
             view_paths: Vec::new(),
+            home_mixes: Vec::new(),
             history: Vec::new(),
             history_pos: 0,
             crossfade_in_progress: false,
@@ -432,6 +441,7 @@ impl App {
             dup_desc: false,
             dup_page: 0,
             duplicate_fingerprints_ready: false,
+            duplicate_fingerprints_dirty: false,
             duplicate_prepare_rx: None,
             details_target: None,
             tags_target: None,
@@ -446,10 +456,14 @@ impl App {
             lyrics_retry_schedule: HashMap::new(),
             lyrics_doc: None,
             lyrics_raw: None,
+            lyric_anchor: None,
             lyrics_timed: false,
             lyrics_display_lines: Vec::new(),
             lyrics_share_mode: false,
             edit_target: None,
+            edit_lyrics_original: String::new(),
+            lyric_edits: Vec::new(),
+            lyric_revision: 0,
             context_target: None,
             confirm_action: None,
             add_playlist_track: None,
@@ -499,6 +513,7 @@ impl App {
         self.advance_query_generation();
         self.track_view_cache.clear();
         self.group_view_cache.clear();
+        self.groups_offset = 0;
     }
 }
 
@@ -730,8 +745,15 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         let dq = drop_queue.clone();
         let dt = drop_timer.clone();
         let hover_app = app.clone();
+        let last_probe = std::cell::Cell::new(Instant::now());
         ui.window().on_winit_window_event(move |win, event| {
             match event {
+                WindowEvent::Focused(true) if last_probe.get().elapsed() >= Duration::from_secs(15) => {
+                    if let Ok(app) = a.try_borrow() {
+                        last_probe.set(Instant::now());
+                        app.probe_index(true);
+                    }
+                }
                 WindowEvent::CursorMoved { position, .. }
                     if a.borrow().ui.global::<State>().get_file_drop_visible() =>
                 {
@@ -822,9 +844,14 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
                 let mut app = a.borrow_mut();
                 app.tick();
                 let state = app.ui.global::<State>();
-                let visible = state.get_view() == "Lyrics"
-                    || (state.get_immersive_player_open() && state.get_immersive_lyrics_open());
-                visible
+                let window = app.ui.window();
+                let visible = window.is_visible() && !window.is_minimized();
+                state.set_playback_motion_visible(visible);
+                let lyrics_visible = visible
+                    && (state.get_view() == "Lyrics"
+                        || (state.get_immersive_player_open()
+                            && state.get_immersive_lyrics_open()));
+                lyrics_visible
                     && app.active_lyrics_style() == "Word by word"
                     && app.engine.is_playing()
                     && app
@@ -835,7 +862,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             if needs_word_clock && !lc_active.get() {
                 lc_active.set(true);
                 let a_word = a.clone();
-                lc.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+                lc.start(TimerMode::Repeated, Duration::from_millis(33), move || {
                     let mut app = a_word.borrow_mut();
                     if app.engine.is_playing() {
                         let position = app.engine.position_ms();

@@ -23,12 +23,16 @@ pub fn load_playback_session(conn: &Connection) -> Result<Option<PlaybackSession
 }
 
 pub fn save_playback_queue(conn: &Connection, paths: &[String]) -> Result<()> {
-    conn.execute("DELETE FROM playback_queue", [])?;
-    let mut stmt = conn.prepare("INSERT INTO playback_queue (position, track_path) VALUES (?1, ?2)")?;
-    for (pos, path) in paths.iter().enumerate() {
-        stmt.execute(params![pos as i64, path])?;
+    let transaction = conn.unchecked_transaction()?;
+    transaction.execute("DELETE FROM playback_queue", [])?;
+    {
+        let mut stmt = transaction
+            .prepare("INSERT INTO playback_queue (position, track_path) VALUES (?1, ?2)")?;
+        for (pos, path) in paths.iter().enumerate() {
+            stmt.execute(params![pos as i64, path])?;
+        }
     }
-    Ok(())
+    transaction.commit()
 }
 
 pub fn load_playback_queue(conn: &Connection) -> Result<Vec<String>> {

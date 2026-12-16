@@ -73,38 +73,56 @@ impl App {
             .unwrap_or(true)
     }
 
-    pub(crate) fn save_lyrics_for_path(&self, path: &str, text: &str, embed: bool) -> bool {
-        let cached = self
-            .store
-            .cache_lyrics(
-                path,
-                &music_player_core::db::lyrics::CachedLyrics {
-                    raw: text.to_string(),
-                    source: "user".into(),
-                    timed: !music_player_core::lyrics::parse_lyrics(text)
-                        .lines
-                        .is_empty(),
-                    pinned: true,
-                },
-            )
-            .is_ok();
-        let stored = if embed {
+    pub(crate) fn save_lyrics_for_path(
+        &self,
+        path: &str,
+        text: &str,
+        embed: bool,
+    ) -> Result<bool, String> {
+        if self.ui.global::<State>().get_clearing_saved_lyrics() {
+            return Err("Wait for the current lyrics cleanup to finish.".into());
+        }
+        let mut fell_back = false;
+        if embed {
             let max_bytes = self.settings.tag_backup_max_mb() * 1024 * 1024;
-            TagEditor::new(tag_backups_dir())
+            if let Err(error) = TagEditor::new(tag_backups_dir())
                 .with_max_total_bytes(max_bytes)
                 .save(
                     path,
-                    &TagEdit {
-                        lyrics: Some(text.to_string()),
-                        ..TagEdit::default()
-                    },
+                    &TagEdit { lyrics: Some(text.to_string()), ..TagEdit::default() },
                 )
-                .is_ok()
-        } else {
-            false
-        };
-        let stored = stored || write_sidecar(path, text).is_ok();
-        cached || stored
+            {
+                LocalAppLog::shared().warning(
+                    "lyrics-storage",
+                    &format!("Could not embed lyrics in {path}: {error}. Trying a sidecar."),
+                );
+                fell_back = true;
+            }
+        }
+        if !embed || fell_back {
+            write_sidecar(path, text).map_err(|error| {
+                LocalAppLog::shared().warning(
+                    "lyrics-storage",
+                    &format!("Could not save the lyric sidecar for {path}: {error}"),
+                );
+                error.to_string()
+            })?;
+        }
+        if let Err(error) = self.store.cache_lyrics(
+            path,
+            &music_player_core::db::lyrics::CachedLyrics {
+                raw: text.to_string(),
+                source: "user".into(),
+                timed: !music_player_core::lyrics::parse_lyrics(text).lines.is_empty(),
+                pinned: true,
+            },
+        ) {
+            LocalAppLog::shared().warning(
+                "lyrics-storage",
+                &format!("Saved lyrics for {path}, but could not refresh the library cache: {error}"),
+            );
+        }
+        Ok(fell_back)
     }
 
     pub(crate) fn active_lyrics_provider(&self) -> String {
@@ -421,6 +439,7 @@ impl App {
         self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
         self.auto_lyrics_rx = None;
         self.lyrics_target = Some(track.path.clone());
+        self.lyric_anchor = None;
         self.lyrics_doc = None;
         self.lyrics_raw = None;
         self.lyrics_timed = false;
@@ -459,7 +478,9 @@ impl App {
             .as_deref()
             .map(|s| !music_player_core::lyrics::parse_lyrics(s).lines.is_empty())
             .unwrap_or(false);
-        let embedded = if pinned || sidecar_timed {
+        let sidecar_censored = sidecar.as_deref()
+            .is_some_and(music_player_core::lyrics::is_censored_lyrics);
+        let embedded = if pinned || (sidecar_timed && !sidecar_censored) {
             None
         } else {
             self.metadata_engine
@@ -473,6 +494,8 @@ impl App {
             .map(|s| !music_player_core::lyrics::parse_lyrics(s).lines.is_empty())
             .unwrap_or(false);
 
+        let explicit_embedded = embedded.as_deref()
+            .filter(|text| !music_player_core::lyrics::is_censored_lyrics(text));
         let (text, source) = if let Some(entry) = cached.as_ref().filter(|entry| entry.pinned) {
             (
                 if entry.raw.trim().is_empty() {
@@ -482,6 +505,8 @@ impl App {
                 },
                 entry.source.as_str(),
             )
+        } else if sidecar_censored && explicit_embedded.is_some() {
+            (explicit_embedded.map(str::to_owned), "embedded")
         } else if sidecar_timed {
             (sidecar, "sidecar")
         } else if embedded_timed {
@@ -496,6 +521,16 @@ impl App {
             (Some(entry.raw.clone()), entry.source.as_str())
         } else {
             (None, "none")
+        };
+        let (text, source) = if !pinned && text.as_deref()
+            .is_some_and(music_player_core::lyrics::is_censored_lyrics)
+        {
+            cached.as_ref().filter(|entry| {
+                !entry.raw.trim().is_empty()
+                    && !music_player_core::lyrics::is_censored_lyrics(&entry.raw)
+            }).map_or((text, source), |entry| (Some(entry.raw.clone()), entry.source.as_str()))
+        } else {
+            (text, source)
         };
         let mut lines = Vec::new();
         let has_text = text.is_some();
@@ -557,7 +592,7 @@ impl App {
         // Removing lyrics is an explicit per-track choice. A session provider
         // must not silently undo it; the Find lyrics action can still bypass
         // this pin when the user asks to search again.
-        if lyrics_removed {
+        if lyrics_removed || state.get_clearing_saved_lyrics() {
             state.set_lyrics_searching(false);
             return;
         }
@@ -600,9 +635,11 @@ impl App {
             return;
         }
 
-        // Preserve explicitly chosen lyrics (including an explicit removal).
-        // Timed local or cached lyrics also avoid an unnecessary online lookup.
-        if pinned || (self.lyrics_timed && !needs_word_timing_upgrade) {
+        // Keep manual choices pinned. A censored automatic match can still be
+        // upgraded even when it already has synchronized timestamps.
+        let needs_explicit_upgrade = self.lyrics_raw.as_deref()
+            .is_some_and(music_player_core::lyrics::is_censored_lyrics);
+        if pinned || (self.lyrics_timed && !needs_word_timing_upgrade && !needs_explicit_upgrade) {
             state.set_lyrics_searching(false);
             return;
         }
@@ -633,12 +670,18 @@ impl App {
                     .is_some_and(|matched| matched.timed && !cached_has_word_timing);
             if now.duration_since(cached_at) < duration && !cached_needs_word_timing {
                 if let Some(matched) = cached_match {
-                    if !has_local_lyrics || matched.timed {
+                    if !has_local_lyrics || self.can_upgrade_lyrics(&matched) {
                         self.apply_online_lyrics_match(&matched, &track.path, !already_persisted);
                         if !already_persisted {
                             self.lyrics_cache
                                 .insert(track.path.clone(), (cached_at, Some(matched), true));
                         }
+                        return;
+                    }
+                    if needs_explicit_upgrade
+                        && music_player_core::lyrics::is_censored_lyrics(&matched.raw)
+                    {
+                        state.set_lyrics_searching(false);
                         return;
                     }
                 } else if !has_local_lyrics {
@@ -684,6 +727,22 @@ impl App {
                 });
             });
         });
+    }
+
+    fn can_upgrade_lyrics(&self, matched: &music_player_core::lyrics::LyricsMatch) -> bool {
+        use music_player_core::lyrics::{is_censored_lyrics, providers::has_word_timing};
+        let Some(current) = self.lyrics_raw.as_deref() else {
+            return true;
+        };
+        let current_censored = is_censored_lyrics(current);
+        let incoming_censored = is_censored_lyrics(&matched.raw);
+        if current_censored != incoming_censored {
+            return current_censored;
+        }
+        (matched.timed && !self.lyrics_timed)
+            || (self.active_lyrics_style() == "Word by word"
+                && has_word_timing(&matched.raw)
+                && !has_word_timing(current))
     }
 
     fn apply_online_lyrics_match(
@@ -781,6 +840,25 @@ impl App {
             return;
         }
         let Some(doc) = &self.lyrics_doc else { return };
+        // Interpolate coarse native time samples only while playback advances.
+        let position_ms = if self.engine.is_playing() && self.active_lyrics_style() == "Word by word" {
+            let now = Instant::now();
+            let rate = self.engine.rate();
+            let (sample, since, last) = self.lyric_anchor.get_or_insert((position_ms, now, position_ms));
+            if *sample != position_ms {
+                if position_ms < *sample || position_ms.abs_diff(*last) > 350 {
+                    *last = position_ms;
+                }
+                *sample = position_ms;
+                *since = now;
+            }
+            let elapsed = (since.elapsed().as_secs_f32() * 1000.0 * rate) as u64;
+            *last = (*last).max(position_ms.saturating_add(elapsed.min(300)));
+            *last
+        } else {
+            self.lyric_anchor = None;
+            position_ms
+        };
         let active = doc.active_index(position_ms);
         let state = self.ui.global::<State>();
         let word_bytes = if self.active_lyrics_style() == "Word by word" {
@@ -790,13 +868,28 @@ impl App {
                     .words
                     .first()
                     .map_or(0, |word| word.text.len() - word.text.trim_start().len());
-                line.words
-                    .iter()
-                    .take_while(|word| word.time_ms <= adjusted)
-                    .map(|word| word.text.len())
-                    .sum::<usize>()
-                    .saturating_sub(leading)
-                    .min(line.text.len()) as i32
+                let mut bytes = 0;
+                for (index, word) in line.words.iter().enumerate() {
+                    if adjusted < word.time_ms { break; }
+                    let next = line.words.get(index + 1).map(|w| w.time_ms);
+                    let end = word.end_ms.filter(|&end| end > word.time_ms)
+                        .or_else(|| next.or(line.end_ms)
+                            .or_else(|| active.and_then(|i| doc.lines.get(i + 1)).map(|l| l.time_ms))
+                            .map(|end| end.min(word.time_ms.saturating_add(1200))))
+                        .unwrap_or(word.time_ms)
+                        .min(next.unwrap_or(u64::MAX));
+                    if adjusted < end {
+                        let body = word.text.trim_start();
+                        let count = body.chars().count();
+                        let shown = 1 + (u128::from(adjusted - word.time_ms) * count as u128
+                            / u128::from(end - word.time_ms)) as usize;
+                        bytes += word.text.len() - body.len()
+                            + body.char_indices().nth(shown).map_or(body.len(), |(i, _)| i);
+                        break;
+                    }
+                    bytes += word.text.len();
+                }
+                line.text.floor_char_boundary(bytes.saturating_sub(leading).min(line.text.len())) as i32
             })
         } else {
             0
@@ -1052,7 +1145,7 @@ impl App {
             }
             if (self.lyrics_session_provider.is_none() || session_only)
                 && self.lyrics_target.as_deref() == Some(&path)
-                && (session_only || !self.lyrics_timed)
+                && (session_only || matched.as_ref().is_none_or(|m| self.can_upgrade_lyrics(m)))
                 && (session_only || !pinned)
             {
                 if let Some(m) = matched.as_ref() {
@@ -1112,7 +1205,7 @@ impl App {
                         .ok()
                         .flatten()
                         .is_some_and(|entry| entry.pinned);
-                    if forced || (!self.lyrics_timed && !pinned) {
+                    if forced || (!pinned && self.can_upgrade_lyrics(&matched)) {
                         self.apply_online_lyrics_match(&matched, &path, !forced && !pinned);
                     }
                 } else if forced && !state.get_has_lyrics() {

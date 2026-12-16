@@ -85,10 +85,6 @@ impl App {
         state.set_can_go_forward(false);
         self.persist_view_context();
         self.refresh_view();
-        if view == "Duplicates" && self.duplicate_fingerprints_ready {
-            let sort = self.dup_sort.clone();
-            self.load_duplicates(&sort, self.dup_desc, 0);
-        }
         if view == "Queue" {
             self.publish_queue(true);
         }
@@ -114,6 +110,7 @@ impl App {
         }
         self.persist_view_context();
         self.tracks_offset = 0;
+        self.groups_offset = 0;
         self.refresh_view();
         if self.ui.global::<State>().get_view() == "Queue" {
             self.publish_queue(true);
@@ -140,6 +137,7 @@ impl App {
         }
         self.persist_view_context();
         self.tracks_offset = 0;
+        self.groups_offset = 0;
         self.refresh_view();
         if self.ui.global::<State>().get_view() == "Queue" {
             self.publish_queue(true);

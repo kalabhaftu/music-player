@@ -27,11 +27,22 @@ pub fn get(conn: &Connection, path: &str) -> Result<Option<CachedLyrics>> {
 }
 
 pub fn put(conn: &Connection, path: &str, value: &CachedLyrics) -> Result<()> {
+    let mut explicit_upgrade = false;
+    if !value.pinned {
+        if let Some(current) = get(conn, path)? {
+            let incoming_censored = crate::lyrics::is_censored_lyrics(&value.raw);
+            let current_censored = crate::lyrics::is_censored_lyrics(&current.raw);
+            if incoming_censored && !current_censored {
+                return Ok(());
+            }
+            explicit_upgrade = current_censored && !incoming_censored;
+        }
+    }
     conn.execute(
         "INSERT INTO lyrics_cache(path, raw, source, timed, pinned, updated_utc) VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
          ON CONFLICT(path) DO UPDATE SET raw=excluded.raw, source=excluded.source, timed=excluded.timed, pinned=excluded.pinned, updated_utc=excluded.updated_utc \
-         WHERE excluded.pinned = 1 OR (lyrics_cache.pinned = 0 AND excluded.timed >= lyrics_cache.timed)",
-        params![path, value.raw, value.source, value.timed as i64, value.pinned as i64, chrono::Utc::now().to_rfc3339()],
+         WHERE excluded.pinned = 1 OR (lyrics_cache.pinned = 0 AND (excluded.timed >= lyrics_cache.timed OR ?7))",
+        params![path, value.raw, value.source, value.timed as i64, value.pinned as i64, chrono::Utc::now().to_rfc3339(), explicit_upgrade],
     )?;
     Ok(())
 }

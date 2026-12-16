@@ -127,7 +127,7 @@ component QueueRow inherits Rectangle {
                     width: 30px;
                     height: 30px;
                     tint: Palette.muted-2;
-                    hover-tint: #ff5b74;
+                    hover-tint: Palette.text;
                     clicked => { root.remove(); }
                 }
             }
@@ -181,6 +181,7 @@ export component QueueView inherits Rectangle {
         content-width: self.visible-width;
         VerticalLayout {
             width: queue-sv.visible-width;
+            alignment: start;
             padding-left: State.window-width <= 650 ? 14px : 24px;
             padding-right: State.window-width <= 650 ? 14px : 24px;
             padding-top: 20px;
@@ -207,6 +208,7 @@ export component QueueView inherits Rectangle {
             }
             ActionBtn {
                 label: "Clear upcoming";
+                enabled: State.queue-items.length > 0;
                 clicked => { Actions.clear-queue(); }
             }
         }
@@ -246,6 +248,7 @@ export component NowPlayingView inherits Rectangle {
         content-width: self.visible-width;
         VerticalLayout {
             width: now-sv.visible-width;
+            alignment: start;
             padding-left: State.window-width <= 650 ? 14px : 24px;
             padding-right: State.window-width <= 650 ? 14px : 24px;
             padding-top: 20px;
@@ -272,12 +275,12 @@ export component NowPlayingView inherits Rectangle {
                     VerticalLayout {
                         spacing: 5px;
                         Text { text: "Now Playing"; color: Palette.text; font-size: 30px; font-weight: 700; letter-spacing: -0.65px; }
-                        Text { text: "Nothing is playing."; color: Palette.muted; font-size: 12px; }
                     }
                 }
                 EmptyState {
                     text: "Choose a song to begin";
-                    subtitle: "Playback stays active as you move between views.";
+                    action-label: "Browse songs";
+                    action => { Actions.set-view("Songs", "", "", ""); }
                 }
             }
         }
@@ -309,10 +312,8 @@ export component LyricsView inherits Rectangle {
                     font-weight: 700;
                     letter-spacing: -0.65px;
                 }
-                Text {
-                    text: State.has-track
-                        ? "\{State.current-title} · \{State.current-artist}" + (State.lyrics-source != "" && State.lyrics-source != "none" && !State.lyrics-removed ? " · " + (State.lyrics-source == "sidecar" ? "Sidecar file" : (State.lyrics-source == "embedded" ? "Embedded in audio tags" : (State.lyrics-source == "lrclib" ? "LRCLIB (online)" : State.lyrics-source))) : "")
-                        : "Choose a song to view lyrics.";
+                if State.has-track : Text {
+                    text: "\{State.current-title} · \{State.current-artist}" + (State.lyrics-source != "" && State.lyrics-source != "none" && !State.lyrics-removed ? " · " + (State.lyrics-source == "sidecar" ? "Sidecar file" : (State.lyrics-source == "embedded" ? "Embedded in audio tags" : (State.lyrics-source == "lrclib" ? "LRCLIB (online)" : State.lyrics-source))) : "");
                     color: Palette.muted;
                     font-size: 12px;
                     overflow: elide;
@@ -367,7 +368,7 @@ export component LyricsView inherits Rectangle {
                 active-color: Palette.text;
                 inactive-color: Palette.muted;
                 inactive-opacity: 0.42;
-                inactive-blur: 1.6px;
+                inactive-blur: 0px;
                 hover-bg: #ffffff10;
                 resume-bg: Palette.raised;
             }
@@ -375,23 +376,15 @@ export component LyricsView inherits Rectangle {
 
         if State.has-track && !State.has-lyrics : VerticalLayout {
             vertical-stretch: 1;
-            alignment: center;
-            spacing: 12px;
-            Text {
+            alignment: start;
+            spacing: 8px;
+            EmptyState {
                 text: State.lyrics-searching
                     ? "Finding lyrics…"
                     : (State.lyrics-removed ? "Lyrics removed" : "No lyrics found");
-                color: Palette.text;
-                font-size: 15px;
-                font-weight: 750;
-                horizontal-alignment: center;
+                subtitle: State.lyrics-searching ? "" :
+                    State.lyrics-removed ? "Find lyrics online or add your own." : "Search online or add lyrics for this track.";
             }
-            Text { text: State.lyrics-searching
-                ? "Searching " + (State.lyrics-session-provider != "" ? State.lyrics-session-provider : State.lyrics-provider) + " and its fallback sources."
-                : (State.lyrics-removed
-                    ? "Lyrics were removed from this track. Find them again online or add your own."
-                    : "Lyrics saved in the audio file or beside it load automatically. You can also search online.");
-                color: Palette.muted; font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
             if !State.lyrics-searching : HorizontalLayout {
                 alignment: center;
                 spacing: 8px;

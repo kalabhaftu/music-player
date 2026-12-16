@@ -28,15 +28,17 @@ export component SongsView inherits Rectangle {
         spacing: 0px;
 
         HorizontalLayout {
+            vertical-stretch: 0;
             VerticalLayout {
                 spacing: 5px;
-                Text { text: State.view-title; color: Palette.text; font-size: 30px; font-weight: 700; letter-spacing: -0.65px; }
-                Text { text: State.view-subtitle; color: Palette.muted; font-size: 12px; }
+                Text { text: State.view; color: Palette.text; font-size: 30px; font-weight: 700; letter-spacing: -0.65px; }
+                Text { text: (State.page-loading && State.tracks.length == 0) || State.page-load-failed ? " " : State.view-subtitle; color: Palette.muted; font-size: 12px; }
             }
             Rectangle { horizontal-stretch: 1; }
-            ActionBtn { label: "Play all"; primary: true; clicked => { Actions.play-view(State.view); } }
+            ActionBtn { label: "Play all"; primary: true; enabled: State.tracks.length > 0; clicked => { Actions.play-view(State.view); } }
             ActionBtn {
                 label: "Shuffle";
+                enabled: State.tracks.length > 0;
                 clicked => {
                     Actions.shuffle-view(State.view);
                 }
@@ -94,7 +96,16 @@ export component SongsView inherits Rectangle {
                 scrollable: true;
                 show-plays: State.view == "Most Played";
                 sort(column) => { Actions.sort-view(column); }
-                empty-text: State.view == "Videos" ? "No videos indexed. Enable video file types in scan exclusions." : "No tracks to show.";
+                empty-text: State.scan-active ? "Scanning library…" :
+                    State.view == "Videos" ? "No videos indexed" :
+                    State.view == "Favorites" ? "No favorites yet" :
+                    State.view == "With Lyrics" ? "No tracks with saved lyrics yet" :
+                    State.view == "Recently Played" || State.view == "Most Played" ? "No listening history yet" :
+                    "No tracks to show";
+                empty-subtitle: State.scan-active ? "" :
+                    State.view == "Videos" ? "Enable video file types in Folders & Files and scan folders containing videos." :
+                    State.view == "Favorites" ? "Select the heart next to a track to add it here." :
+                    State.view == "With Lyrics" ? "Tracks appear here after lyrics are found or saved." : "";
             }
         }
     }
@@ -127,6 +138,7 @@ export component GridView inherits Rectangle {
         }
         VerticalLayout {
             width: grid-sv.visible-width;
+            alignment: start;
             padding-left: State.window-width <= 650 ? 14px : 24px;
             padding-right: State.window-width <= 650 ? 14px : 24px;
             padding-top: 20px;
@@ -135,17 +147,56 @@ export component GridView inherits Rectangle {
 
         VerticalLayout {
             spacing: 5px;
+            vertical-stretch: 0;
             Text { text: root.title; color: Palette.text; font-size: 30px; font-weight: 700; letter-spacing: -0.65px; }
-            Text { text: root.title == "Albums" ? "\{State.groups-total} albums" : (root.title == "Artists" ? "\{State.groups-total} artists" : "\{State.groups-total} genres"); color: Palette.muted; font-size: 12px; }
+            Text {
+                text: State.groups-total == 1 ? (root.title == "Albums" ? "1 album" : root.title == "Artists" ? "1 artist" : "1 genre") :
+                    State.groups-total > 1 ? "\{State.groups-total} " + root.title.to-lowercase() : " ";
+                color: Palette.muted;
+                font-size: 12px;
+            }
+        }
+
+        if root.title == "Artists" : HorizontalLayout {
+            height: 44px;
+            spacing: 12px;
+            Text {
+                text: "Artist display";
+                color: Palette.text;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "Group collaborations under one artist or show every credit.";
+                color: Palette.muted;
+                font-size: 11px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            CustomSelect {
+                width: 196px;
+                options: ["All credited artists", "Primary artist"];
+                current-value: State.artist-display-mode;
+                selected(value) => { Actions.set-setting("artist-display-mode", value); }
+            }
         }
 
         Rectangle { height: 22px; }
 
-        if root.title != "Albums" || State.groups.length == 0 : GroupGrid {
+        if State.groups.length == 0 : EmptyState {
+            text: State.page-loading ? "Loading " + root.title.to-lowercase() + "…" :
+                State.page-load-failed ? "Could not load " + root.title.to-lowercase() :
+                State.scan-active ? "Scanning library…" : root.empty-text;
+            subtitle: !State.page-loading && !State.page-load-failed && !State.scan-active
+                ? (State.has-roots ? "Check the music folders and scan them from Folders." : "Add a music folder to start building your library.")
+                : "";
+        }
+        if root.title != "Albums" && State.groups.length > 0 : GroupGrid {
             scrollable: false;
             round: root.round;
             kind: root.title == "Albums" ? "album" : (root.title == "Artists" ? "artist" : (root.title == "Genres" ? "genre" : "folder"));
-            empty-text: root.empty-text;
         }
         if root.title == "Albums" && State.release-albums.length > 0 : VerticalLayout {
             spacing: 12px;
@@ -176,6 +227,7 @@ export component GridView inherits Rectangle {
             Rectangle { height: 12px; }
             ActionBtn {
                 label: "Load more";
+                enabled: !State.page-loading;
                 clicked => { Actions.load-more-groups(); }
             }
             Rectangle { height: 12px; }
@@ -212,6 +264,7 @@ export component FoldersView inherits Rectangle {
         }
         VerticalLayout {
             width: folders-sv.visible-width;
+            alignment: start;
             padding-left: folders-sv.visible-width <= 460px ? 14px : 24px;
             padding-right: folders-sv.visible-width <= 460px ? 14px : 24px;
             padding-top: 20px;
@@ -374,11 +427,14 @@ export component FoldersView inherits Rectangle {
                     letter-spacing: -0.65px;
                     vertical-alignment: center;
                 }
-                Text { text: "\{State.groups-total}"; color: Palette.muted; font-size: 16px; vertical-alignment: center; }
+                Text { text: State.groups-total > 0 ? "\{State.groups-total}" : ""; color: Palette.muted; font-size: 16px; vertical-alignment: center; }
             }
             Rectangle { height: 13px; }
             if State.groups.length == 0 : EmptyState {
-                text: "Indexed folders will appear here.";
+                text: State.page-loading ? "Loading folders…" : State.page-load-failed ? "Could not load folders" :
+                    State.scan-active ? "Indexing folders…" : "No indexed folders yet";
+                subtitle: !State.page-loading && !State.page-load-failed && !State.scan-active
+                    && State.has-roots ? "Scan your library roots to find music." : "";
             }
             if State.groups.length > 0 : GroupGrid {
                 scrollable: false;
@@ -391,6 +447,7 @@ export component FoldersView inherits Rectangle {
                 Rectangle { height: 12px; }
                 ActionBtn {
                     label: "Load more folders";
+                        enabled: !State.page-loading;
                     clicked => { Actions.load-more-groups(); }
                 }
             }

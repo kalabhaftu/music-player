@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Result};
 
-pub const SCHEMA_VERSION: i32 = 14;
+pub const SCHEMA_VERSION: i32 = 16;
 
 pub fn initialize_schema(conn: &Connection) -> Result<()> {
     // Migration gate (mirrors LibraryStore.cs): stamp PRAGMA user_version with the
@@ -9,7 +9,9 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
     let user_version: i32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap_or(0);
-    let _ = user_version;
+    if user_version < 16 {
+        conn.execute_batch("DROP VIEW IF EXISTS album_members;")?;
+    }
 
     // CREATE TABLE IF NOT EXISTS never adds columns to a database written by an
     // older build. Add the newer columns *before* their indexes are created, or
@@ -63,6 +65,43 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS ix_tracks_album ON tracks(album COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS ix_tracks_artwork_path ON tracks(artwork_path COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS ix_tracks_path_nocase ON tracks(path COLLATE NOCASE);
+
+        -- Some downloads tag individual tracks with a single title instead
+        -- of their album. Infer a display group only with corroborating tags.
+        CREATE VIEW IF NOT EXISTS album_members AS
+        WITH candidates AS (
+            SELECT path, artwork_path, year, trim(album) AS name, title,
+                   lower(trim(substr(artist, 1, instr(artist || ',', ',') - 1))) AS lead
+            FROM tracks WHERE unavailable = 0 AND track_number = 0
+              AND artwork_path IS NOT NULL AND artwork_path <> ''
+              AND lower(trim(album)) NOT IN ('', 'unknown album')
+              AND album NOT LIKE '%deluxe%' AND album NOT LIKE '%edition%'
+              AND album NOT LIKE '%remaster%' AND album NOT LIKE '%(live%'
+        ), releases AS (
+            SELECT artwork_path, year, lead, name, count(DISTINCT lower(title)) AS songs,
+                   max(lower(trim(title)) = lower(name)
+                       OR instr(lower(trim(title)), lower(name) || ' (') = 1
+                       OR instr(lower(trim(title)), lower(name) || ' feat') = 1) AS single_title
+            FROM candidates WHERE lead NOT IN ('', 'unknown artist')
+            GROUP BY artwork_path, year, lead, name COLLATE NOCASE
+        ), ranked AS (
+            SELECT *, rank() OVER (PARTITION BY artwork_path, year, lead ORDER BY songs DESC) AS place,
+                   count(*) OVER (PARTITION BY artwork_path, year, lead, songs) AS ties,
+                   count(*) OVER (PARTITION BY artwork_path, year, lead) AS names
+            FROM releases
+        ), corrections AS (
+            SELECT c.path, winner.name FROM candidates c
+            JOIN ranked src ON src.artwork_path=c.artwork_path AND src.year=c.year
+                AND src.lead=c.lead AND src.name=c.name COLLATE NOCASE
+            JOIN ranked winner ON winner.artwork_path=c.artwork_path AND winner.year=c.year
+                AND winner.lead=c.lead
+            WHERE winner.place = 1 AND winner.ties = 1 AND winner.songs >= 3
+              AND winner.names >= 3 AND src.single_title = 1
+              AND (src.songs * 2 <= winner.songs
+                   OR (winner.names >= 4 AND src.songs + 2 <= winner.songs))
+        )
+        SELECT t.*, coalesce(c.name, trim(t.album)) AS display_album
+        FROM tracks t LEFT JOIN corrections c ON c.path = t.path;
 
         CREATE TABLE IF NOT EXISTS playlists (
             id TEXT PRIMARY KEY,
@@ -159,8 +198,8 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS track_fingerprints (
             path TEXT PRIMARY KEY,
             file_size INTEGER NOT NULL,
-            audio_hash TEXT NOT NULL,
-            created_utc TEXT NOT NULL
+            modified_utc TEXT NOT NULL,
+            sha256 TEXT NOT NULL
         );
 
         -- Scan session state (LibraryScanSession.cs): unseen tracks under a
@@ -227,6 +266,27 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
         "#,
     )?;
 
+    // Upgrade the preview fingerprint layout while preserving old hashes.
+    // Empty timestamps make the detector recalculate those hashes safely.
+    if table_has_column(conn, "track_fingerprints", "audio_hash")? {
+        let migration = conn.unchecked_transaction()?;
+        migration.execute_batch(
+            "ALTER TABLE track_fingerprints RENAME TO track_fingerprints_legacy;
+             CREATE TABLE track_fingerprints (
+                 path TEXT PRIMARY KEY,
+                 file_size INTEGER NOT NULL,
+                 modified_utc TEXT NOT NULL,
+                 sha256 TEXT NOT NULL
+             );
+             INSERT INTO track_fingerprints(path, file_size, modified_utc, sha256)
+                 SELECT path, file_size, '', audio_hash FROM track_fingerprints_legacy;
+             DROP TABLE track_fingerprints_legacy;",
+        )?;
+        migration.commit()?;
+    }
+
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_fingerprint_hash ON track_fingerprints(sha256, path)", [])?;
+
     // FTS5 Virtual Table for Instant Search
     let fts_check: Result<i64, _> = conn.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tracks_fts'",
@@ -282,7 +342,7 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
 
     conn.execute(&format!("PRAGMA user_version = {}", SCHEMA_VERSION), [])?;
 
-    super::functions::register_query_functions(conn);
+    super::functions::register_query_functions(conn)?;
     deduplicate_verbatim_paths(conn)?;
 
     Ok(())

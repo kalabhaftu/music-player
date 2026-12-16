@@ -1,13 +1,17 @@
 [package]
 name = "music-player-app"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 
 [dependencies]
+ab_glyph = "0.2"
 music-player-core = { path = "../core" }
 slint = { version = "1.18.1", features = ["raw-window-handle-06", "unstable-winit-030"] }
 raw-window-handle = "0.6.2"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+png = "=0.18.1"
+sha2 = "=0.10.9"
+tempfile = "=3.27.0"
 directories = "=6.0.0"
 chrono = { version = "=0.4.45", features = ["serde"] }
 serde_json = "=1.0.154"
@@ -51,7 +55,6 @@ windows-sys = { version = "0.60", features = [
 [target.'cfg(not(windows))'.dependencies]
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 rfd = "0.15"
-ab_glyph = "0.2"
 
 [build-dependencies]
 slint-build = "1.18.1"

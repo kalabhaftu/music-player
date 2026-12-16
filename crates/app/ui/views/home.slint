@@ -1,6 +1,6 @@
 import { State, Actions } from "../state.slint";
 import { TrackItem, HomeCardItem } from "../models.slint";
-import { Palette, IcBtn, ActionBtn, HomeCardTile } from "../widgets.slint";
+import { Palette, IcBtn, ActionBtn, HomeCardTile, EmptyState } from "../widgets.slint";
 import { ScrollView } from "std-widgets.slint";
 
 export component HomeSectionHeader inherits Rectangle {
@@ -175,40 +175,69 @@ export component HomeCardGrid inherits Rectangle {
     }
 }
 
-export component HomeEmptyState inherits Rectangle {
-    VerticalLayout {
-        alignment: center;
-        padding-top: 70px;
-        padding-bottom: 70px;
-        padding-left: 20px;
-        padding-right: 20px;
-        spacing: 6px;
-        Text {
-            text: State.has-roots ? (State.scan-active ? "Scanning your music folders" : "No indexed tracks yet") : "No music folders added";
-            color: Palette.text;
-            font-size: 16px;
-            font-weight: 750;
-            horizontal-alignment: center;
+export component HomeEmptyState inherits EmptyState {
+    text: State.scan-active ? "Scanning your music folders…" :
+        State.has-roots ? "No indexed tracks yet" : "No music folders added";
+    subtitle: State.scan-active ? "" : State.has-roots
+        ? "Scan your selected folders to add tracks to the library." : "Add a folder to scan your local collection.";
+    action-label: State.scan-active ? "" : State.has-roots ? "Scan folders" : "Add music folder";
+    action => {
+        if (State.has-roots) { Actions.scan-library(); }
+        else { Actions.open-modal("folders"); }
+    }
+}
+
+component HomeMix inherits Rectangle {
+    in property <HomeCardItem> item;
+    in property <int> mix-index;
+    height: 76px;
+    border-radius: 12px;
+    background: hit.has-hover ? Palette.hover : Palette.raised;
+    animate background { duration: Palette.motion-fast; }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Actions.play-home-mix(root.mix-index, false); }
+    }
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 12px;
+        Rectangle {
+            width: 60px;
+            border-radius: 8px;
+            clip: true;
+            background: State.accent.with-alpha(0.16);
+            if root.item.has-cover : Image { source: root.item.cover; image-fit: cover; }
+            if !root.item.has-cover : Text {
+                text: root.item.initials;
+                color: Palette.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-weight: 700;
+            }
         }
-        Text {
-            text: State.has-roots
-                ? (State.scan-active ? "Tracks will appear here as the scan indexes your files." : "Scan your selected folders to add tracks to the library.")
-                : "Add a folder to scan your local collection.";
-            color: Palette.muted;
-            font-size: 11px;
-            horizontal-alignment: center;
+        VerticalLayout {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text { text: root.item.title; color: Palette.text; font-size: 15px; font-weight: 700; overflow: elide; }
+            Text { text: root.item.subtitle; color: Palette.muted; font-size: 12px; overflow: elide; }
         }
-        if !State.scan-active : VerticalLayout {
-            padding-top: 8px;
+        VerticalLayout {
+            alignment: center;
             HorizontalLayout {
-                alignment: center;
-                ActionBtn {
-                    label: State.has-roots ? "Scan folders" : "Add music folder";
-                    primary: true;
-                    clicked => {
-                        if (State.has-roots) { Actions.scan-library(); }
-                        else { Actions.open-modal("folders"); }
-                    }
+                spacing: 8px;
+                IcBtn {
+                    icon: @image-url("../../assets/icons/shuffle.svg");
+                    tooltip: "Shuffle mix";
+                    clicked => { Actions.play-home-mix(root.mix-index, true); }
+                }
+                IcBtn {
+                    icon: @image-url("../../assets/icons/play.svg");
+                    tooltip: "Play mix";
+                    tint: Palette.text;
+                    rest-background: Palette.control;
+                    clicked => { Actions.play-home-mix(root.mix-index, false); }
                 }
             }
         }
@@ -220,6 +249,7 @@ export component HomeView inherits Rectangle {
         content-width: self.visible-width;
         VerticalLayout {
             width: home-sv.visible-width;
+            alignment: start;
             padding-left: State.window-width <= 650 ? 14px : 24px;
             padding-right: State.window-width <= 650 ? 14px : 24px;
             padding-top: 20px;
@@ -232,7 +262,7 @@ export component HomeView inherits Rectangle {
                 VerticalLayout {
                 spacing: 5px;
                 Text {
-                    text: State.home-greeting != "" ? State.home-greeting : "Good afternoon";
+                    text: State.home-greeting != "" ? State.home-greeting : "Welcome";
                     color: Palette.text;
                     font-size: 28px;
                     font-weight: 700;
@@ -250,8 +280,18 @@ export component HomeView inherits Rectangle {
             if State.library-empty : HomeEmptyState {
             }
 
-            if !State.library-empty : VerticalLayout {
+            if State.page-load-failed && State.home-quick-tracks.length == 0 : EmptyState {
+                text: "Could not load the library";
+            }
+
+            if !State.library-empty && (!State.page-load-failed || State.home-quick-tracks.length > 0) : VerticalLayout {
                 spacing: 24px;
+
+                if State.home-mixes.length > 0 : VerticalLayout {
+                    spacing: 10px;
+                    HomeSectionHeader { title: "Made for you"; }
+                    for mix[index] in State.home-mixes : HomeMix { item: mix; mix-index: index; }
+                }
 
                 if State.home-quick-tracks.length > 0 : VerticalLayout {
                     spacing: 13px;
@@ -263,6 +303,32 @@ export component HomeView inherits Rectangle {
                     spacing: 13px;
                     HomeSectionHeader { title: "Recently played"; view: "Recently Played"; }
                     HomeCardGrid { items: State.home-recent-albums; }
+                }
+
+                if State.home-suggested.length > 0 : VerticalLayout {
+                    spacing: 13px;
+                    HomeSectionHeader { title: "Based on your listening"; view: "Songs"; }
+                    HomeQuickGrid { items: State.home-suggested; }
+                }
+                if State.home-added.length > 0 : VerticalLayout {
+                    spacing: 13px;
+                    HomeSectionHeader { title: "Recently added albums"; view: "Albums"; }
+                    HomeCardGrid { items: State.home-added; }
+                }
+                if State.home-rediscover.length > 0 : VerticalLayout {
+                    spacing: 13px;
+                    HomeSectionHeader { title: "Rediscover"; view: "Recently Played"; }
+                    HomeQuickGrid { items: State.home-rediscover; }
+                }
+                if State.home-insight != "" : Text {
+                    text: State.home-insight;
+                    color: Palette.muted;
+                    overflow: elide;
+                }
+                if State.home-most-played.length > 0 : VerticalLayout {
+                    spacing: 13px;
+                    HomeSectionHeader { title: "On repeat"; view: "Most Played"; }
+                    HomeQuickGrid { items: State.home-most-played; }
                 }
 
                 if State.home-library-cards.length > 0 : VerticalLayout {

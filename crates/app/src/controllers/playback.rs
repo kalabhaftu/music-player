@@ -486,6 +486,7 @@ impl App {
                             &format!("Could not start '{title}' ({path})."),
                             Some(&err),
                         );
+                        self.publish_playback();
                         return;
                     }
                     self.listening.reset_for_track();
@@ -533,7 +534,25 @@ impl App {
                         }
                     }
                 } else {
-                    let _ = self.engine.resume();
+                    let started = Instant::now();
+                    match self.engine.resume() {
+                        Ok(()) => LocalAppLog::shared().info(
+                            "playback",
+                            &format!(
+                                "Resume command returned in {} ms (LibVLC loaded: {}).",
+                                started.elapsed().as_millis(),
+                                self.engine.vlc_is_available()
+                            ),
+                        ),
+                        Err(error) => {
+                            LocalAppLog::shared().error(
+                                "playback",
+                                "Could not resume playback.",
+                                Some(&error),
+                            );
+                            self.show_notice("Could not resume playback.", NoticeSeverity::Error);
+                        }
+                    }
                 }
                 self.listening
                     .mark_resumed(self.engine.position_ms() as i64);
@@ -620,8 +639,17 @@ impl App {
             self.coordinator
                 .queue_mut()
                 .remove_paths(&[path.to_string()]);
-            self.refresh_view();
         }
+        // Both permanent removal and an offline drive change visible rows.
+        self.track_cache.remove(path);
+        if !confirmed_missing {
+            self.refresh_index_visibility();
+        }
+        self.invalidate_duplicate_fingerprints();
+        self.invalidate_view_caches();
+        self.refresh_playlists();
+        self.refresh_view();
+        self.publish_about();
         confirmed_missing
     }
 
@@ -652,6 +680,11 @@ impl App {
 
     pub(crate) fn poll_crossfade(&mut self) {
         let Some(outcome) = self.engine.poll_crossfade() else {
+            // A stop or media replacement can discard the fade machine between ticks.
+            // Only a live fade should keep the 20 ms polling timer running.
+            if !self.engine.crossfade_active() {
+                self.cancel_crossfade();
+            }
             return;
         };
         let path = self.crossfade_target_path.clone().unwrap_or_default();
@@ -743,7 +776,7 @@ impl App {
 
     pub(crate) fn cancel_crossfade(&mut self) {
         self.crossfade_timer.stop();
-        self.crossfade_target_path = None;
+        let target = self.crossfade_target_path.take();
         if !self.crossfade_in_progress {
             return;
         }
@@ -752,7 +785,7 @@ impl App {
             self.crossfade_source_index = None;
             self.crossfade_failure_source = None;
             self.listening.reset_for_track();
-            if let Some(path) = self.current.as_ref().map(|t| t.path.clone()) {
+            if let Some(path) = target {
                 if let Some(track) = self.resolve_track(&path) {
                     self.update_current_track(&track);
                 }

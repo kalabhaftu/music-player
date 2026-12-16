@@ -254,7 +254,7 @@ pub fn get_most_played(conn: &Connection, limit: u32) -> Result<Vec<Track>> {
 
 pub fn get_library_stats(conn: &Connection) -> Result<LibraryStats> {
     conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(file_size), 0) FROM tracks",
+        "SELECT COUNT(*), COALESCE(SUM(file_size), 0) FROM tracks WHERE unavailable = 0",
         [],
         |row| {
             Ok(LibraryStats {
@@ -302,28 +302,7 @@ pub fn count_tracks_under_root(conn: &Connection, root: &str) -> Result<i64> {
 }
 
 pub fn get_album_groups(conn: &Connection) -> Result<Vec<LibraryGroup>> {
-    let mut stmt = conn.prepare(
-        r#"
-        SELECT album, COUNT(*) as cnt, MAX(artwork_path), MAX(artist), MAX(year)
-        FROM tracks
-        WHERE album != ''
-        GROUP BY album COLLATE NOCASE
-        ORDER BY album COLLATE NOCASE ASC
-        "#,
-    )?;
-    let mut rows = stmt.query([])?;
-    let mut groups = Vec::new();
-    while let Some(row) = rows.next()? {
-        groups.push(LibraryGroup {
-            name: row.get(0)?,
-            track_count: row.get::<_, i64>(1)? as u32,
-            video_count: 0,
-            artwork_path: row.get(2)?,
-            artist: row.get(3)?,
-            year: row.get::<_, i64>(4).unwrap_or(0) as u32,
-        });
-    }
-    Ok(groups)
+    query_group_page(conn, "album", None, 0, u32::MAX, false).map(|(groups, _)| groups)
 }
 
 pub fn get_artist_groups(conn: &Connection) -> Result<Vec<LibraryGroup>> {
@@ -431,35 +410,21 @@ fn order_expression(sort: TrackSort, descending: bool) -> String {
     format!("{} {}", col, dir)
 }
 
-/// True when the duplicate-fingerprint cache holds rows for the current library.
-fn fingerprints_present(conn: &Connection) -> bool {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM track_fingerprints LIMIT 1)",
-        [],
-        |r| r.get::<_, i64>(0),
-    )
-    .map(|v| v != 0)
-    .unwrap_or(false)
+fn search_relevance_order() -> &'static str {
+    r#"CASE
+        WHEN musicplayer_contains(TRIM(t.title), ?)
+         AND musicplayer_contains(?, TRIM(t.title)) THEN 0
+        WHEN musicplayer_contains(t.title, ?) THEN 1
+        WHEN musicplayer_contains(t.artist, ?) THEN 2
+        WHEN musicplayer_contains(t.album, ?) THEN 3
+        WHEN musicplayer_contains(t.album_artist, ?) THEN 4
+        WHEN musicplayer_contains(t.genre, ?) THEN 5
+        WHEN musicplayer_contains(t.path, ?) THEN 6
+        ELSE 7
+    END"#
 }
 
-/// SQL fragment that excludes every copy of a duplicate set except the single
-/// deterministic representative (lowest path), mirroring the original
-/// `hideExactDuplicates` Songs-page behavior.
-fn duplicate_suppression_sql() -> &'static str {
-    r#"
-    AND t.path NOT IN (
-        SELECT t2.path FROM tracks t2
-        JOIN track_fingerprints f2 ON f2.path = t2.path
-        WHERE EXISTS (
-            SELECT 1 FROM track_fingerprints f3
-            WHERE f3.audio_hash = f2.audio_hash
-              AND f3.path < t2.path
-              AND EXISTS (SELECT 1 FROM tracks t3 WHERE t3.path = f3.path AND t3.unavailable = 0)
-        )
-    )"#
-}
-
-fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) {
+fn build_view_where(query: &TrackQuery, use_fts: bool, primary_artist: bool) -> (String, Vec<String>) {
     let mut clauses: Vec<String> = if query.include_unavailable {
         Vec::new()
     } else {
@@ -509,18 +474,23 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
     if let (Some(column), Some(value)) = (&query.group_column, &query.group_value) {
         match column.as_str() {
             "album" => {
-                clauses.push("t.album = ? COLLATE NOCASE".to_string());
-                params.push(value.clone());
+                clauses.push("(musicplayer_album(t.display_album) = musicplayer_album(?) COLLATE NOCASE OR trim(t.album) = trim(?) COLLATE NOCASE)".to_string());
+                params.extend([value.clone(), value.clone()]);
             }
             "artist" => {
-                // Multi-value artist lists are ';'-separated (1:1 with the
-                // original BuildTrackQuery artist predicate).
-                clauses.push(
-                    "(t.artist = ? COLLATE NOCASE OR t.artist LIKE (? || ';%') OR t.artist LIKE ('%; ' || ? || ';%') OR t.artist LIKE ('%; ' || ?) OR t.artist LIKE (? || ' feat%') OR t.artist LIKE (? || ' ft%'))"
-                        .to_string(),
-                );
-                for _ in 0..6 {
+                if primary_artist {
+                    clauses.push("musicplayer_primary_artist(t.album_artist, t.artist) = ? COLLATE NOCASE".to_string());
                     params.push(value.clone());
+                } else {
+                    // Multi-value artist lists are ';'-separated (1:1 with the
+                    // original BuildTrackQuery artist predicate).
+                    clauses.push(
+                        "(t.artist = ? COLLATE NOCASE OR t.artist LIKE (? || ';%') OR t.artist LIKE ('%; ' || ? || ';%') OR t.artist LIKE ('%; ' || ?) OR t.artist LIKE (? || ' feat%') OR t.artist LIKE (? || ' ft%'))"
+                            .to_string(),
+                    );
+                    for _ in 0..6 {
+                        params.push(value.clone());
+                    }
                 }
             }
             "genre" => {
@@ -557,32 +527,60 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
     (clauses.join(" AND "), params)
 }
 
+pub(super) fn distinct_recordings(source: &str, where_sql: &str) -> String {
+    format!("t.path IN (
+                SELECT MIN(t.path) FROM {source} t LEFT JOIN track_fingerprints f
+                ON f.path=t.path AND f.file_size=t.file_size AND f.modified_utc=t.modified_utc
+                WHERE {where_sql} GROUP BY COALESCE(f.sha256, 'path:' || t.path))")
+}
+
 /// Paginated track page for a view query: `(tracks, total_count)`.
 /// `hide_duplicates` only takes effect when a fingerprint cache exists.
 pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Track>, i64)> {
-    let suppression = if query.hide_duplicates && fingerprints_present(conn) {
-        duplicate_suppression_sql().to_string()
-    } else {
-        String::new()
-    };
-
-    let run_query = |use_fts: bool, include_suppression: bool| -> Result<(Vec<Track>, i64)> {
-        let (where_sql, params) = build_view_where(query, use_fts);
-        let sup = if include_suppression {
-            suppression.as_str()
+    let search_term = query.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let primary_artist = query.group_column.as_deref() == Some("artist")
+        && super::session::get_setting(conn, crate::settings::keys::ARTIST_DISPLAY_MODE)?
+            .as_deref() == Some("Primary artist");
+    let run_query = |use_fts: bool| -> Result<(Vec<Track>, i64)> {
+        let (mut where_sql, params) = build_view_where(query, use_fts, primary_artist);
+        if where_sql.is_empty() {
+            where_sql.push('1');
+        }
+        let source = if query.group_column.as_deref() == Some("album") {
+            "album_members"
         } else {
-            ""
+            "tracks"
         };
-        let order = order_expression(query.sort, query.descending);
+        // Choose the representative within this result, so an excluded folder
+        // or non-favorite copy cannot hide the only matching track.
+        if query.hide_duplicates {
+            where_sql = distinct_recordings(source, &where_sql);
+        }
+        let order = if search_term.is_some() {
+            format!(
+                "{}, {}",
+                search_relevance_order(),
+                order_expression(query.sort, query.descending)
+            )
+        } else {
+            order_expression(query.sort, query.descending)
+        };
         let sql = format!(
-            "SELECT t.* FROM tracks t WHERE {}{} ORDER BY {} LIMIT ? OFFSET ?",
-            where_sql, sup, order
+            "SELECT t.* FROM {source} t WHERE {} ORDER BY {}, t.path LIMIT ? OFFSET ?",
+            where_sql, order
         );
         let mut stmt = conn.prepare(&sql)?;
         let mut bound: Vec<Box<dyn rusqlite::ToSql>> = params
             .iter()
             .map(|p| Box::new(p.clone()) as Box<dyn rusqlite::ToSql>)
             .collect();
+        if let Some(term) = search_term {
+            // Exact track titles lead; title, artist, and album matches follow
+            // before the user's normal stable sort breaks ties.
+            for _ in 0..8 {
+                bound.push(Box::new(term.to_string()));
+            }
+        }
         bound.push(Box::new(query.page_size.max(1) as i64));
         bound.push(Box::new(query.offset as i64));
         let mut rows = stmt.query(rusqlite::params_from_iter(bound.iter().map(|b| b.as_ref())))?;
@@ -591,7 +589,7 @@ pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Tr
             tracks.push(row_to_track(row)?);
         }
 
-        let count_sql = format!("SELECT COUNT(*) FROM tracks t WHERE {}{}", where_sql, sup);
+        let count_sql = format!("SELECT COUNT(*) FROM {source} t WHERE {}", where_sql);
         let total: i64 =
             conn.query_row(&count_sql, rusqlite::params_from_iter(params.iter()), |r| {
                 r.get(0)
@@ -599,20 +597,12 @@ pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Tr
         Ok((tracks, total))
     };
 
-    let has_search = query
-        .search
-        .as_deref()
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
+    let has_search = search_term.is_some();
 
-    match run_query(true, true) {
+    match run_query(true) {
         Ok((tracks, total)) if !has_search || total > 0 => Ok((tracks, total)),
-        Ok(empty) => {
-            let _ = empty;
-            run_query(false, true).or_else(|_| run_query(false, false))
-        }
-        Err(_) if has_search => run_query(false, true).or_else(|_| run_query(false, false)),
-        Err(_) => run_query(false, false),
+        result if !has_search => result,
+        _ => run_query(false),
     }
 }
 
@@ -626,10 +616,13 @@ pub fn query_group_page(
     page_size: u32,
     hide_duplicates: bool,
 ) -> Result<(Vec<LibraryGroup>, i64)> {
+    let primary_artist = column == "artist"
+        && super::session::get_setting(conn, crate::settings::keys::ARTIST_DISPLAY_MODE)?
+            .as_deref() == Some("Primary artist");
     let (value_expr, artwork_expr, artist_expr, year_expr, where_name) = match column {
         "album" => (
-            "t.album",
-            "MAX(NULLIF(t.artwork_path, ''))",
+            "musicplayer_album(t.display_album)",
+            "musicplayer_cover(t.artwork_path, t.title)",
             "COALESCE(NULLIF(MIN(t.album_artist), ''), MIN(t.artist))",
             "MIN(t.year)",
             "t.album",
@@ -658,6 +651,16 @@ pub fn query_group_page(
         _ => return Ok((Vec::new(), 0)),
     };
 
+    let (value_expr, where_name) = if primary_artist {
+        (
+            "musicplayer_primary_artist(t.album_artist, t.artist)",
+            "musicplayer_primary_artist(t.album_artist, t.artist)",
+        )
+    } else {
+        (value_expr, where_name)
+    };
+
+    let source = if column == "album" { "album_members" } else { "tracks" };
     let search_terms = search
         .unwrap_or_default()
         .split_whitespace()
@@ -686,16 +689,7 @@ pub fn query_group_page(
     }
     let where_clause = predicates.join(" AND ");
     let count_expr = if hide_duplicates {
-        let has_sha256: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('track_fingerprints') WHERE name = 'sha256')",
-            [],
-            |row| row.get(0),
-        )?;
-        if has_sha256 {
-            "COUNT(DISTINCT COALESCE((SELECT 'sha256:' || f.file_size || ':' || f.sha256 FROM track_fingerprints f WHERE f.path = t.path AND f.file_size = t.file_size AND f.modified_utc = t.modified_utc), 'path:' || t.path))"
-        } else {
-            "COUNT(DISTINCT COALESCE((SELECT 'sha256:' || f.file_size || ':' || f.audio_hash FROM track_fingerprints f WHERE f.path = t.path AND f.file_size = t.file_size), 'path:' || t.path))"
-        }
+        "COUNT(DISTINCT COALESCE((SELECT f.sha256 FROM track_fingerprints f WHERE f.path = t.path AND f.file_size = t.file_size AND f.modified_utc = t.modified_utc), 'path:' || t.path))"
     } else {
         "COUNT(*)"
     };
@@ -710,12 +704,12 @@ pub fn query_group_page(
         r#"
         WITH groups AS (
             SELECT {} AS value, {} AS cnt, {} AS video_cnt, {} AS artwork, {} AS artist, {} AS year
-            FROM tracks t
+            FROM {source} t
             WHERE {}
             GROUP BY value COLLATE NOCASE
         )
         SELECT value, cnt, video_cnt, artwork, artist, year FROM groups
-        ORDER BY value COLLATE NOCASE ASC
+        ORDER BY (value = ?{} COLLATE NOCASE) DESC, value COLLATE NOCASE ASC
         LIMIT ?{} OFFSET ?{}
         "#,
         value_expr,
@@ -725,6 +719,7 @@ pub fn query_group_page(
         artist_expr,
         year_expr,
         where_clause,
+        search_terms.len() + 3,
         search_terms.len() + 1,
         search_terms.len() + 2
     );
@@ -737,6 +732,8 @@ pub fn query_group_page(
         .collect();
     page_bound.push(&page_limit);
     page_bound.push(&page_offset);
+    let exact = search.unwrap_or_default().trim();
+    page_bound.push(&exact);
 
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params_from_iter(page_bound))?;
@@ -753,7 +750,7 @@ pub fn query_group_page(
     }
 
     let count_sql = format!(
-        "SELECT COUNT(*) FROM (SELECT {} AS value FROM tracks t WHERE {} GROUP BY value COLLATE NOCASE)",
+        "SELECT COUNT(*) FROM (SELECT {} AS value FROM {source} t WHERE {} GROUP BY value COLLATE NOCASE)",
         value_expr, where_clause
     );
     let total: i64 = conn.query_row(
@@ -793,10 +790,23 @@ pub fn smart_autoplay_tracks(
     for path in exclude_paths {
         excluded.insert(path_key(path));
     }
+    let hide = super::session::get_setting(conn, crate::settings::keys::HIDE_DUPLICATES)?
+        .is_none_or(|value| value != "false");
+    let mut hashes = std::collections::HashSet::new();
+    if hide {
+        let mut lookup = conn.prepare("SELECT f.sha256 FROM track_fingerprints f
+            JOIN tracks t USING(path, file_size, modified_utc) WHERE t.path = ? COLLATE NOCASE")?;
+        for path in std::iter::once(current_path).chain(exclude_paths.iter().map(String::as_str)) {
+            if let Some(hash) = lookup.query_map([path], |row| row.get::<_, String>(0))?.next() {
+                hashes.insert(hash?);
+            }
+        }
+    }
     let mut stmt = conn.prepare(
         r#"
-        SELECT path, artist FROM tracks
-        WHERE unavailable = 0 AND path != '' AND duration_ms > 0
+        SELECT t.path, t.artist, f.sha256 FROM tracks t
+        LEFT JOIN track_fingerprints f USING(path, file_size, modified_utc)
+        WHERE unavailable = 0 AND t.path != '' AND duration_ms > 0
         ORDER BY (
             (CASE WHEN ?1 != '' AND genre = ?1 COLLATE NOCASE THEN 3.0 ELSE 0.0 END) +
             (CASE WHEN ?2 != '' AND artist = ?2 COLLATE NOCASE THEN 1.0 ELSE 0.0 END) +
@@ -816,6 +826,9 @@ pub fn smart_autoplay_tracks(
     while let Some(row) = rows.next()? {
         let path: String = row.get(0)?;
         if excluded.contains(&path_key(&path)) || !crate::cue::playable_exists(&path) {
+            continue;
+        }
+        if hide && row.get::<_, Option<String>>(2)?.is_some_and(|hash| !hashes.insert(hash)) {
             continue;
         }
         let candidate_artist: String = row.get(1)?;
@@ -853,10 +866,13 @@ pub fn set_track_unavailable(conn: &Connection, path: &str, unavailable: bool) -
 
 /// Marks every track under an unavailable root (prefix match) as unavailable.
 pub fn mark_tracks_under_root_unavailable(conn: &Connection, root_prefix: &str) -> Result<u32> {
-    let pattern = format!("{}%", root_prefix.trim_end_matches(['/', '\\']));
+    if root_prefix.trim().is_empty() { return Ok(0); }
+    let root = root_prefix.trim_end_matches(['/', '\\']);
     let count = conn.execute(
-        "UPDATE tracks SET unavailable = 1 WHERE path LIKE ?1",
-        rusqlite::params![pattern],
+        "UPDATE tracks SET unavailable = 1 WHERE unavailable = 0
+         AND substr(path,1,length(?1)) = ?1 COLLATE NOCASE
+         AND substr(path,length(?1)+1,1) IN ('/', char(92))",
+        [root],
     )?;
     Ok(count as u32)
 }
@@ -878,15 +894,25 @@ pub fn get_track_paths_page(
             vec![value.trim_end_matches(['/', '\\']).to_string()],
         ),
         (Some("album"), Some(value)) => (
-            "SELECT path FROM tracks WHERE album = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?"
+            "SELECT path FROM album_members WHERE musicplayer_album(display_album) = musicplayer_album(?) COLLATE NOCASE AND unavailable=0 ORDER BY path LIMIT ? OFFSET ?"
                 .to_string(),
             vec![value.to_string()],
         ),
-        (Some("artist"), Some(value)) => (
-            "SELECT path FROM tracks WHERE artist = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?"
-                .to_string(),
-            vec![value.to_string()],
-        ),
+        (Some("artist"), Some(value)) => {
+            let primary_artist = super::session::get_setting(conn, crate::settings::keys::ARTIST_DISPLAY_MODE)?
+                .as_deref() == Some("Primary artist");
+            if primary_artist {
+                (
+                    "SELECT path FROM tracks WHERE musicplayer_primary_artist(album_artist, artist) = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?".to_string(),
+                    vec![value.to_string()],
+                )
+            } else {
+                (
+                    "SELECT path FROM tracks WHERE artist = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?".to_string(),
+                    vec![value.to_string()],
+                )
+            }
+        }
         (Some("genre"), Some(value)) => (
             "SELECT path FROM tracks WHERE genre = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?"
                 .to_string(),
@@ -1010,11 +1036,11 @@ pub fn find_album_artwork(conn: &Connection, album: &str) -> Result<Option<Strin
         return Ok(None);
     }
     let mut stmt = conn.prepare(
-        "SELECT artwork_path FROM tracks WHERE album = ?1 COLLATE NOCASE AND artwork_path IS NOT NULL AND artwork_path != '' LIMIT 1",
+        "SELECT musicplayer_cover(artwork_path, title) FROM album_members
+         WHERE musicplayer_album(display_album) = musicplayer_album(?1) COLLATE NOCASE AND unavailable=0",
     )?;
-    let mut rows = stmt.query(rusqlite::params![trimmed])?;
-    if let Some(row) = rows.next()? {
-        let path: String = row.get(0)?;
+    let cover: Option<String> = stmt.query_row([trimmed], |row| row.get(0))?;
+    if let Some(path) = cover {
         if crate::cue::playable_exists(&path) {
             return Ok(Some(path));
         }

@@ -9,6 +9,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_scan_library(move || {
             let mut app = a.borrow_mut();
+            app.refresh_index_visibility();
             let mut roots = app.settings.library_roots();
             let ignored = app.settings.ignored_directories();
             let extra = app
@@ -63,6 +64,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                     a.borrow_mut().add_root(&path);
                 }
             } else {
+                app.refresh_index_visibility();
                 app.start_scan(&roots, true);
             }
         });
@@ -154,7 +156,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_prepare_duplicates(move || {
             let mut app = a.borrow_mut();
-            app.duplicate_fingerprints_ready = false;
+            app.invalidate_duplicate_fingerprints();
             app.start_duplicate_load();
         });
     }
@@ -170,6 +172,9 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_load_more_groups(move || {
             let mut app = a.borrow_mut();
+            if app.ui.global::<State>().get_page_loading() {
+                return;
+            }
             app.groups_offset += 60;
             app.refresh_view();
         });

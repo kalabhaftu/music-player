@@ -207,10 +207,14 @@ pub fn tracks(conn: &Connection, rules: &SmartPlaylist) -> Result<Vec<Track>> {
         i64::from(rules.limit)
     };
     bindings.push(Value::Integer(limit));
+    let mut predicate = format!("t.unavailable=0 AND ({})", clauses.join(join));
+    if super::session::get_setting(conn, crate::settings::keys::HIDE_DUPLICATES)?
+        .is_none_or(|value| value == "true") {
+        predicate = super::tracks::distinct_recordings("tracks", &predicate);
+    }
     let sql = format!(
-        "SELECT t.* FROM tracks t WHERE t.unavailable=0 AND ({})
+        "SELECT t.* FROM tracks t WHERE {predicate}
         ORDER BY {order}, t.path COLLATE NOCASE LIMIT ?{}",
-        clauses.join(join),
         bindings.len()
     );
     let mut statement = conn.prepare(&sql)?;

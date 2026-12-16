@@ -800,13 +800,15 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 
 #[cfg(windows)]
 pub fn restore_window(hwnd: isize) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_RESTORE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, ShowWindow, SW_RESTORE};
     if hwnd == 0 {
         return;
     }
     unsafe {
         let h = hwnd as HWND;
-        let _ = ShowWindow(h, SW_RESTORE);
+        if IsIconic(h) != 0 {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
         let _ = SetForegroundWindow(h);
     }
 }

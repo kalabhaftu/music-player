@@ -3,6 +3,42 @@ import { LyricLineItem } from "../models.slint";
 import { Palette, DelayedTooltip } from "palette.slint";
 import { IcBtn, CustomSelect } from "controls.slint";
 
+component LyricLabel inherits Rectangle {
+    in property <string> text;
+    in property <color> ink;
+    in property <length> size;
+    in property <int> weight: 400;
+    in property <bool> align-left;
+    in property <length> radius;
+    width: 100%;
+    height: native-label.preferred-height;
+    clip: true;
+    property <image> empty-mask;
+    property <image> mask: radius > 0px
+        ? Actions.lyric-mask(text, round(self.width / 1px), round(self.height / 1px),
+            round(size / 1px), align-left, round(radius / 1px * 10))
+        : empty-mask;
+    if root.mask.width > 0 : Image {
+        width: 100%;
+        height: 100%;
+        source: root.mask;
+        image-fit: fill;
+        colorize: root.ink;
+    }
+    native-label := Text {
+        visible: root.mask.width == 0;
+        width: 100%;
+        text: root.text;
+        color: root.ink;
+        font-size: root.size;
+        font-weight: root.weight;
+        vertical-alignment: center;
+        horizontal-alignment: root.align-left ? left : center;
+        wrap: word-wrap;
+    }
+    animate opacity { duration: Palette.motion-slow; }
+}
+
 export component SyncedLyricsList inherits Rectangle {
     in property <bool> left-aligned: false;
     in property <length> top-pad: 100px;
@@ -32,8 +68,10 @@ export component SyncedLyricsList inherits Rectangle {
     property <float> untimed-progress: State.progress;
     property <length> untimed-content-h: col.preferred-height;
     property <length> scroll-target: 0px;
+    property <length> device-pixel: 1phx;
+    property <length> untimed-destination: 0px;
     animate scroll-target {
-        duration: State.motion-style == "Off" ? (State.lyrics-timed ? 0ms : 250ms) : (State.lyrics-timed ? Palette.motion-slow : 420ms);
+        duration: State.lyrics-timed ? Palette.motion-slow : 300ms;
         easing: State.lyrics-timed ? ease-out : linear;
     }
     function sync-untimed-scroll() {
@@ -44,9 +82,11 @@ export component SyncedLyricsList inherits Rectangle {
         let target = max-neg >= 0px
             ? 0px
             : max-neg * clamp((State.progress - 0.06) / 0.86, 0.0, 1.0);
-        if (target == root.scroll-target) {
-            flickable.content-y = target;
-        } else {
+        // Compare against the commanded destination rather than the
+        // interpolated position. Ignore subpixel reversals in the audio clock.
+        if (target != root.untimed-destination
+            && (target < root.untimed-destination || target - root.untimed-destination >= root.device-pixel)) {
+            root.untimed-destination = target;
             root.scroll-target = target;
         }
     }
@@ -61,7 +101,10 @@ export component SyncedLyricsList inherits Rectangle {
         }
     }
     changed scroll-target => {
-        if (!State.lyrics-scroll-paused) { flickable.content-y = root.scroll-target; }
+        if (!State.lyrics-scroll-paused) {
+            flickable.content-y = State.lyrics-timed ? root.scroll-target
+                : round(root.scroll-target / root.device-pixel) * root.device-pixel;
+        }
     }
     init => {
         if (State.lyrics-timed) { root.scroll-to-active(); }
@@ -92,7 +135,11 @@ export component SyncedLyricsList inherits Rectangle {
     changed active-line-y => { root.scroll-to-active(); }
     changed scroll-seq => {
         if (State.lyrics-timed) { root.scroll-to-active(); }
-        else { root.sync-untimed-scroll(); }
+        else {
+            root.untimed-destination = 0px;
+            root.scroll-target = 0px;
+            root.sync-untimed-scroll();
+        }
     }
     changed height => {
         if (State.lyrics-timed) { root.scroll-to-active(); }
@@ -131,6 +178,9 @@ export component SyncedLyricsList inherits Rectangle {
                 width: 100%;
                 height: line-inner.preferred-height;
                 border-radius: 12px;
+                // Translate cached glyphs with the scroll instead of rasterizing them
+                // at a different fractional baseline on every frame.
+                cache-rendering-hint: !State.lyrics-timed;
                 background: line.selected
                     ? Palette.selection.with-alpha(0.14)
                     : (line-ta.has-hover && State.lyrics-timed ? root.hover-bg : transparent);
@@ -138,12 +188,19 @@ export component SyncedLyricsList inherits Rectangle {
                 border-color: Palette.selection.with-alpha(0.42);
                 animate background { duration: Palette.motion-fast; }
 
-                property <bool> is-current: index == State.lyrics-active-line;
+                property <bool> is-current: State.lyrics-timed && index == State.lyrics-active-line;
                 property <int> focus-distance: State.lyrics-active-line < 0 ? 999 : (index > State.lyrics-active-line ? index - State.lyrics-active-line : State.lyrics-active-line - index);
                 property <float> falloff-opacity: focus-distance == 999 ? root.inactive-opacity : (focus-distance == 1 ? max(root.inactive-opacity, 0.62) : (focus-distance == 2 ? max(root.inactive-opacity, 0.50) : (focus-distance == 3 ? max(root.inactive-opacity, 0.42) : root.inactive-opacity)));
-                property <length> line-blur: !State.lyrics-timed || State.lyrics-active-line < 0 || is-current || root.inactive-blur <= 0px
-                    ? 0px
-                    : (focus-distance == 1 ? min(root.inactive-blur, 0.8px) : (focus-distance == 2 ? min(root.inactive-blur, 1.2px) : (focus-distance == 3 ? min(root.inactive-blur, 1.8px) : root.inactive-blur)));
+                property <bool> word-sync: root.display-style == "Word by word" && line.has-words;
+                property <bool> blur-enabled: State.lyric-blur-scope == "All timed lyrics"
+                    || (self.word-sync ? State.lyric-blur-scope == "Word timing only" : State.lyric-blur-scope == "Line timing only");
+                property <length> line-blur: root.inactive-blur <= 0px || !State.lyrics-timed
+                    || !self.blur-enabled || self.is-current || line.selected || line-ta.has-hover
+                    || self.y + flickable.content-y >= flickable.height
+                    || self.y + self.height + flickable.content-y <= 0px
+                    || (State.lyric-blur-mode == "Distant lines only" && focus-distance <= 1)
+                    ? 0px : (State.lyric-blur-mode == "Progressive" && focus-distance == 1
+                        ? root.inactive-blur * 0.65 : root.inactive-blur);
                 property <length> box-y: self.y;
                 changed is-current => {
                     if (self.is-current && self.y > 0px) {
@@ -184,38 +241,14 @@ export component SyncedLyricsList inherits Rectangle {
                     padding-right: 14px;
                     alignment: center;
 
-                    if !line-box.is-current || !line.has-words || root.display-style != "Word by word" : Rectangle {
-                        width: 100%;
-                        height: regular-text.preferred-height;
-                        clip: true;
-                        if !line-box.is-current && line-box.line-blur > 0px : Text {
-                            x: line-box.line-blur * 0.35;
-                            y: line-box.line-blur * 0.2;
-                            width: 100%;
-                            height: parent.height;
-                            text: line.text;
-                            color: root.inactive-color;
-                            opacity: line-box.falloff-opacity * 0.24;
-                            font-size: root.inactive-font-size;
-                            font-weight: root.inactive-font-weight;
-                            vertical-alignment: center;
-                            horizontal-alignment: root.left-aligned ? left : center;
-                            wrap: word-wrap;
-                            animate opacity { duration: root.lyric-transition; }
-                        }
-                        regular-text := Text {
-                            width: 100%;
-                            text: line.text;
-                            color: line-box.is-current ? root.active-color : root.inactive-color;
-                            opacity: line-box.is-current ? 1.0 : (line-ta.has-hover ? 0.9 : line-box.falloff-opacity);
-                            font-size: line-box.is-current ? root.active-font-size : root.inactive-font-size;
-                            font-weight: line-box.is-current ? root.active-font-weight : root.inactive-font-weight;
-                            vertical-alignment: center;
-                            horizontal-alignment: root.left-aligned ? left : center;
-                            wrap: word-wrap;
-                            animate color { duration: root.lyric-transition; }
-                            animate opacity { duration: root.lyric-transition; }
-                        }
+                    if !line-box.is-current || !line-box.word-sync : LyricLabel {
+                        text: line.text;
+                        radius: line-box.line-blur;
+                        align-left: root.left-aligned;
+                        ink: line-box.is-current ? root.active-color : root.inactive-color;
+                        opacity: line-box.is-current ? 1.0 : (line-ta.has-hover ? 0.9 : line-box.falloff-opacity);
+                        size: line-box.is-current ? root.active-font-size : root.inactive-font-size;
+                        weight: line-box.is-current ? root.active-font-weight : root.inactive-font-weight;
                     }
                     if line-box.is-current && line.has-words && root.display-style == "Word by word" : Rectangle {
                         width: 100%;
@@ -243,37 +276,34 @@ export component SyncedLyricsList inherits Rectangle {
                             wrap: word-wrap;
                             single-line: false;
                             enabled: false;
-                            color: root.inactive-color;
+                            color: root.active-color.with-alpha(0.42);
                             selection-foreground-color: root.active-color;
                             selection-background-color: transparent;
                         }
                     }
-                    if root.display-style == "Word by word" && line.backing != "" : Text {
-                        width: 100%;
+                    if root.display-style == "Word by word" && line.backing != "" : LyricLabel {
+                        radius: line-box.line-blur;
                         text: line.backing;
-                        color: line-box.is-current ? root.active-color : root.inactive-color;
+                        ink: line-box.is-current ? root.active-color : root.inactive-color;
                         opacity: line-box.is-current ? 0.62 : root.inactive-opacity;
-                        font-size: root.inactive-font-size;
-                        horizontal-alignment: root.left-aligned ? left : center;
-                        wrap: word-wrap;
+                        size: root.inactive-font-size;
+                        align-left: root.left-aligned;
                     }
-                    if root.display-style == "Word by word" && line.translation != "" : Text {
-                        width: 100%;
+                    if line.translation != "" : LyricLabel {
+                        radius: line-box.line-blur;
                         text: line.translation;
-                        color: root.inactive-color;
+                        ink: root.inactive-color;
                         opacity: line-box.is-current ? 0.9 : root.inactive-opacity;
-                        font-size: root.inactive-font-size;
-                        horizontal-alignment: root.left-aligned ? left : center;
-                        wrap: word-wrap;
+                        size: root.inactive-font-size;
+                        align-left: root.left-aligned;
                     }
-                    if root.display-style == "Word by word" && line.romanization != "" && line.romanization != line.translation : Text {
-                        width: 100%;
+                    if root.display-style == "Word by word" && line.romanization != "" && line.romanization != line.translation : LyricLabel {
+                        radius: line-box.line-blur;
                         text: line.romanization;
-                        color: root.inactive-color;
+                        ink: root.inactive-color;
                         opacity: line-box.is-current ? 0.72 : root.inactive-opacity;
-                        font-size: root.inactive-font-size;
-                        horizontal-alignment: root.left-aligned ? left : center;
-                        wrap: word-wrap;
+                        size: root.inactive-font-size;
+                        align-left: root.left-aligned;
                     }
                 }
             }

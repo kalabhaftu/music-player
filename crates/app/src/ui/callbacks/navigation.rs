@@ -102,7 +102,23 @@ pub(crate) fn setting_matches_query(haystack: &str, query: &str) -> bool {
     let h_raw = haystack.to_lowercase();
     let h_norm = normalize_search_text(haystack);
     let h_compact = h_norm.replace(' ', "");
-    q.split_whitespace().all(|token| {
+    let tokens: Vec<_> = q.split_whitespace().collect();
+    let meaningful: Vec<_> = tokens
+        .iter()
+        .copied()
+        .filter(|token| {
+            !matches!(
+                *token,
+                "a" | "all" | "an" | "and" | "by" | "for" | "in" | "of" | "the" | "to"
+            )
+        })
+        .collect();
+    let tokens = if meaningful.is_empty() {
+        tokens
+    } else {
+        meaningful
+    };
+    tokens.into_iter().all(|token| {
         let token_norm = normalize_search_text(token);
         let token_compact = token_norm.replace(' ', "");
         h_raw.contains(token)

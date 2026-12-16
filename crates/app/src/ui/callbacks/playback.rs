@@ -7,6 +7,15 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     // Playback.
     {
         let a = app.clone();
+        ui.global::<Actions>().on_play_home_mix(move |index, shuffle| {
+            let mut app = a.borrow_mut();
+            if let Some(paths) = app.home_mixes.get(index as usize).cloned() {
+                app.play_collection(paths, shuffle);
+            }
+        });
+    }
+    {
+        let a = app.clone();
         ui.global::<Actions>().on_play_track(move |id| {
             let mut app = a.borrow_mut();
             let state = app.ui.global::<State>();
@@ -144,6 +153,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                     group_column: Some(column.to_string()),
                     group_value: Some(value.to_string()),
                     sort: music_player_core::TrackSort::Title,
+                    hide_duplicates: app.should_hide_duplicates("Songs"),
                     page_size: 10_000,
                     ..Default::default()
                 };

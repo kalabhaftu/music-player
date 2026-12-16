@@ -379,9 +379,13 @@ impl AudioEngine {
     pub fn new() -> Self {
         let vlc = Self::try_init_vlc("Off");
         if vlc.is_none() {
+            #[cfg(windows)]
+            let message = "LibVLC is unavailable. Playback will try Windows MCI.";
+            #[cfg(not(windows))]
+            let message = "LibVLC is unavailable. Playback requires the LibVLC runtime.";
             crate::log::LocalAppLog::shared().warning(
                 "audio-engine",
-                "LibVLC is unavailable. Audio playback will fall back to platform native audio (MCI).",
+                message,
             );
         }
         Self::with_vlc(vlc)
@@ -484,11 +488,17 @@ impl AudioEngine {
         } else {
             None
         };
-        self.cue_range = chapter.map(|chapter| (chapter.start_ms(), chapter.end_ms()));
+        let cue_range = chapter.map(|chapter| (chapter.start_ms(), chapter.end_ms()));
 
         self.cancel_crossfade_core();
         self.media_generation += 1;
         let generation = self.media_generation;
+        self.current_path = None;
+        self.status = PlaybackStatus::Stopped;
+        self.reconcile_start = None;
+        self.duration_ms = 0;
+        self.cue_range = None;
+        self.video_track = false;
         let volume = self.volume;
         let eq_preset = self.equalizer_preset.clone();
         let eq_bands = self.equalizer_bands;
@@ -499,8 +509,6 @@ impl AudioEngine {
             self.playback_rate
         };
         let video_hwnd = if is_video { self.video_hwnd } else { 0 };
-        self.video_track = is_video;
-
         if let Some(ref mut vlc) = self.vlc {
             unsafe {
                 // Release the previous player and media (stop, detach, release).
@@ -530,16 +538,15 @@ impl AudioEngine {
                     handle.player,
                 );
 
-                let played = (vlc.fn_player_play)(handle.player) == 0;
-                vlc.active = Some(handle);
-
-                if !played {
-                    self.status = PlaybackStatus::Stopped;
+                if (vlc.fn_player_play)(handle.player) != 0 {
                     return Err("LibVLC could not start playback".into());
                 }
+                vlc.active = Some(handle);
             }
 
             self.current_path = Some(path_str);
+            self.cue_range = cue_range;
+            self.video_track = is_video;
             self.status = PlaybackStatus::Playing;
             self.reconcile_start = Some((generation, Instant::now()));
             return Ok(());
@@ -573,18 +580,21 @@ impl AudioEngine {
                     self.duration_ms = len;
                 }
             }
-            let _ = Self::send_mci("play mp_audio");
+            if let Err(error) = Self::send_mci("play mp_audio") {
+                let _ = Self::send_mci("close mp_audio");
+                self.duration_ms = 0;
+                return Err(error);
+            }
             let _ = self.set_volume(self.volume);
             self.current_path = Some(path_str);
+            self.video_track = is_video;
             self.status = PlaybackStatus::Playing;
             Ok(())
         }
 
         #[cfg(not(windows))]
         {
-            self.current_path = Some(path_str);
-            self.status = PlaybackStatus::Playing;
-            Ok(())
+            Err("LibVLC is unavailable. Install the LibVLC runtime to play audio.".into())
         }
     }
 
@@ -671,6 +681,7 @@ impl AudioEngine {
 
     pub fn pause(&mut self) -> Result<(), String> {
         self.cancel_crossfade_core();
+        self.reconcile_start = None;
         if let Some(ref vlc) = self.vlc {
             if let Some(ref active) = vlc.active {
                 unsafe {
@@ -692,15 +703,11 @@ impl AudioEngine {
     }
 
     pub fn resume(&mut self) -> Result<(), String> {
-        let volume = self.volume;
         if let Some(ref vlc) = self.vlc {
             if let Some(ref active) = vlc.active {
-                unsafe {
-                    (vlc.fn_audio_set_volume)(active.player, volume as i32);
-                    (vlc.fn_player_set_pause)(active.player, 0);
-                }
+                // Resume the existing stream without touching the live audio gain.
+                unsafe { (vlc.fn_player_set_pause)(active.player, 0) };
                 self.status = PlaybackStatus::Playing;
-                self.reconcile_start = Some((self.media_generation, Instant::now()));
                 return Ok(());
             }
         }

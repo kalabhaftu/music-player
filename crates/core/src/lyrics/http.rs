@@ -135,6 +135,17 @@ pub fn get_with_headers(
     bearer: Option<&str>,
 ) -> Result<HttpResponse, String> {
     let (host, _) = split_https_url(url)?;
+    // Some public mirrors require credentials or have exhausted their quota.
+    // Do not repeat a known rejection for every track in a prefetch batch.
+    use std::sync::{LazyLock, Mutex};
+    use std::time::Instant;
+    static DENIED: LazyLock<Mutex<std::collections::HashMap<String, Instant>>> =
+        LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+    let endpoint = url.split('?').next().unwrap_or(url);
+    if bearer.is_none() && DENIED.lock().unwrap_or_else(|e| e.into_inner())
+        .get(endpoint).is_some_and(|at| at.elapsed() < Duration::from_secs(300)) {
+        return Err(format!("{host} recently denied access. Trying other sources."));
+    }
     // Keep provider requests on the same bounded recovery policy. LRCLIB is
     // often used for the first lookup, so giving it fewer attempts made weak
     // connections look like an immediate no-match while fallbacks kept going.
@@ -160,6 +171,11 @@ pub fn get_with_headers(
                 std::thread::sleep(delay);
             }
             Ok(response) => {
+                if bearer.is_none() && matches!(response.status, 401 | 402) {
+                    let mut denied = DENIED.lock().unwrap_or_else(|e| e.into_inner());
+                    denied.retain(|_, at| at.elapsed() < Duration::from_secs(300));
+                    if denied.len() < 32 { denied.insert(endpoint.to_owned(), Instant::now()); }
+                }
                 if response.status == 429 {
                     crate::log::LocalAppLog::shared().warning(
                         "lyrics-network",

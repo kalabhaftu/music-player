@@ -262,6 +262,47 @@ fn test_vlc_initializes() {
 }
 
 #[test]
+fn bilingual_lrc_preserves_translations_and_ignores_a_stray_note() {
+    use music_player_core::lyrics::{format_lrc, parse_lrc};
+    let bilingual = parse_lrc("[00:01][00:05]Bonjour\nHello\n[00:02]Au revoir\nGoodbye");
+    assert_eq!(bilingual.lines[0].translation, "Hello");
+    assert_eq!(bilingual.lines[1].translation, "Goodbye");
+    assert_eq!(bilingual.lines[2].translation, "Hello");
+
+    let mut sparse = bilingual;
+    sparse.lines[1].translation.clear();
+    sparse.lines[2].translation.clear();
+    assert_eq!(parse_lrc(&format_lrc(&sparse)), sparse);
+    let note = parse_lrc("[00:01]First line\nA stray note\n[00:02]Second line");
+    assert!(note.lines.iter().all(|line| line.translation.is_empty()));
+}
+
+#[test]
+fn rejected_vlc_media_path_leaves_transport_stopped() {
+    let mut engine = AudioEngine::new();
+    assert!(engine.vlc_is_available());
+    let folder = tempfile::tempdir().unwrap();
+    let track = folder.path().join("previous.wav");
+    write_test_wav(&track, 1000);
+    engine.play_track(&track).unwrap();
+
+    let error = engine.play_track("bad\0name.mp4").unwrap_err();
+    assert!(error.contains("Invalid path"));
+    assert!(!engine.is_playing());
+    assert!(!engine.is_video_mode());
+    assert_eq!(engine.duration_ms(), 0);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn playback_without_libvlc_returns_an_error() {
+    let mut engine = AudioEngine::deferred();
+    let error = engine.play_track("example.wav").unwrap_err();
+    assert!(error.contains("LibVLC is unavailable"));
+    assert!(!engine.is_playing());
+}
+
+#[test]
 fn test_vlc_runtime_eq_and_dual_volume() {
     let mut engine = AudioEngine::new();
     assert!(engine.vlc_is_available());
@@ -909,4 +950,53 @@ fn extract_palette_from_color_derives_dark_and_light_wcag_palettes() {
     assert!(light.is_light);
     assert!(light.text_primary.contrast_ratio(light.background) >= 4.5);
     assert_ne!(light.raised, light.background);
+}
+
+#[test]
+fn calibration_shifts_following_lines_and_word_markers() {
+    use music_player_core::lyrics::calibrate_lrc;
+
+    let original = "[ar:Artist]\n[00:57]Intro\n[01:00]<01:00.500>One\n[01:03][02:03]Two\n[01:06]Three";
+    let edited = original.replacen("[01:00]", "[01:03]", 1);
+    assert_eq!(
+        calibrate_lrc(original, &edited).unwrap(),
+        "[ar:Artist]\n[00:57]Intro\n[01:03]<01:03.500>One\n[01:06.000][02:06.000]Two\n[01:09.000]Three",
+    );
+}
+
+#[test]
+fn calibration_rejects_ambiguous_and_negative_shifts() {
+    use music_player_core::lyrics::calibrate_lrc;
+
+    let original = "[00:02]One\n[00:03]Two";
+    assert!(calibrate_lrc(original, "[00:01]One\n[00:02]Two").is_err());
+    assert!(calibrate_lrc("[00:02]<00:01>One", "[00:00]<00:01>One").is_err());
+    assert_eq!(calibrate_lrc(original, original).unwrap(), original);
+}
+
+#[test]
+fn lyric_sidecar_replacement_preserves_previous_contents_on_failure() {
+    use music_player_core::lyrics::{read_sidecar, sidecar_path, write_sidecar};
+
+    let folder = tempfile::tempdir().unwrap();
+    let track = folder.path().join("test.flac");
+    write_sidecar(&track, "[00:01]original").unwrap();
+    write_sidecar(&track, "[00:02]replacement").unwrap();
+    assert_eq!(read_sidecar(&track).as_deref(), Some("[00:02]replacement"));
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(sidecar_path(&track))
+            .unwrap();
+        assert!(write_sidecar(&track, "[00:03]must not replace the locked file").is_err());
+        drop(locked);
+        assert_eq!(read_sidecar(&track).as_deref(), Some("[00:02]replacement"));
+    }
+
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    assert!(sidecar_path(&track).is_file());
 }

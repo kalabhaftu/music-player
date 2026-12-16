@@ -3,8 +3,13 @@
 #[cfg(windows)]
 use std::ptr;
 
-use image::{imageops, ImageEncoder, Rgba, RgbaImage};
+use image::{imageops, Rgba, RgbaImage};
 use music_player_core::Track;
+use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::{BufReader, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 #[cfg(windows)]
 use windows::core::{w, PCWSTR};
 #[cfg(windows)]
@@ -19,7 +24,7 @@ use windows::Win32::Graphics::GdiPlus::{
     TextRenderingHintAntiAlias, UnitPixel,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) enum ShareCardTheme {
     Artwork,
     Vibrant,
@@ -38,7 +43,7 @@ impl ShareCardTheme {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) enum ShareCardSize {
     Portrait,
     Square,
@@ -73,15 +78,139 @@ struct CardColors {
     muted_text: u32,
 }
 
-/// Renders a Spotify-inspired lyric card as a shareable PNG.
-pub(crate) fn render_png(
+#[derive(serde::Serialize)]
+pub(crate) struct ShareCardOptions {
+    pub accent: [u8; 3],
+    pub theme: ShareCardTheme,
+    pub size: ShareCardSize,
+    pub show_brand: bool,
+}
+
+pub(crate) enum ShareExport {
+    Saved(PathBuf),
+    Identical(PathBuf),
+}
+
+const VERSION_KEY: &str = "Music Player lyric card v1";
+
+pub(crate) fn export_card(
+    destination: &Path,
     track: &Track,
     quote_lines: &[String],
-    accent: [u8; 3],
-    theme: ShareCardTheme,
-    size: ShareCardSize,
-    show_brand: bool,
-) -> Result<Vec<u8>, String> {
+    timing: &[Option<music_player_core::lyrics::LyricsLine>],
+    offset_ms: i64,
+    options: &ShareCardOptions,
+) -> Result<ShareExport, String> {
+    static EXPORT_LOCK: Mutex<()> = Mutex::new(());
+    let cover_bytes = track
+        .artwork_path
+        .as_deref()
+        .and_then(|path| fs::read(path).ok());
+    let cover_digest = cover_bytes
+        .as_ref()
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)));
+    let identity = serde_json::to_vec(&(
+        &track.title,
+        &track.artist,
+        quote_lines,
+        timing,
+        offset_ms,
+        options,
+        cover_digest,
+    ))
+    .map_err(|error| error.to_string())?;
+    let fingerprint = format!("{:x}", Sha256::digest(identity));
+    let directory = destination.parent().ok_or("Choose a destination folder.")?;
+    let _lock = EXPORT_LOCK.lock().map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(directory)
+        .map_err(|error| error.to_string())?
+        .flatten()
+    {
+        let path = entry.path();
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        {
+            continue;
+        }
+        if card_fingerprint_matches(&path, &fingerprint) {
+            return Ok(ShareExport::Identical(path));
+        }
+    }
+
+    let card = render_card(track, quote_lines, cover_bytes.as_deref(), options)?;
+    let temporary =
+        tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
+    let mut encoder = png::Encoder::new(temporary.as_file(), card.width(), card.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .add_itxt_chunk(VERSION_KEY.into(), fingerprint)
+        .map_err(|error| error.to_string())?;
+    let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+    writer
+        .write_image_data(card.as_raw())
+        .map_err(|error| error.to_string())?;
+    writer.finish().map_err(|error| error.to_string())?;
+
+    let stem = destination
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Lyrics");
+    let ratio = match options.size {
+        ShareCardSize::Portrait => "4x5",
+        ShareCardSize::Square => "1x1",
+        ShareCardSize::Story => "9x16",
+    };
+    let suffix = format!("{:?} {ratio}", options.theme);
+    let mut path = destination.to_owned();
+    let mut temporary = temporary;
+    for index in 1.. {
+        match temporary.persist_noclobber(&path) {
+            Ok(_) => return Ok(ShareExport::Saved(path)),
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+                temporary = error.file;
+                path = if index == 1 {
+                    destination.with_file_name(format!("{stem} - {suffix}.png"))
+                } else {
+                    destination.with_file_name(format!("{stem} - {suffix} ({index}).png"))
+                };
+            }
+            Err(error) => return Err(error.error.to_string()),
+        }
+    }
+    unreachable!()
+}
+
+fn card_fingerprint_matches(path: &Path, fingerprint: &str) -> bool {
+    // Skip directories and special files before attempting to open an image.
+    if !path.is_file() {
+        return false;
+    }
+    let Some(reader) = File::open(path)
+        .ok()
+        .and_then(|file| png::Decoder::new(BufReader::new(file)).read_info().ok())
+    else {
+        return false;
+    };
+    reader.info().utf8_text.iter().any(|chunk| {
+        chunk.keyword == VERSION_KEY && chunk.get_text().is_ok_and(|value| value == fingerprint)
+    })
+}
+
+/// Renders a Spotify-inspired lyric card as a shareable PNG.
+fn render_card(
+    track: &Track,
+    quote_lines: &[String],
+    cover_bytes: Option<&[u8]>,
+    options: &ShareCardOptions,
+) -> Result<RgbaImage, String> {
+    let ShareCardOptions {
+        accent,
+        theme,
+        size,
+        show_brand,
+    } = *options;
     let clean_lines: Vec<String> = quote_lines
         .iter()
         .map(|line| line.trim().to_string())
@@ -96,11 +225,8 @@ pub(crate) fn render_png(
     }
 
     let (card_w, card_h) = size.dimensions();
-    let cover = track
-        .artwork_path
-        .as_deref()
-        .filter(|path| !path.trim().is_empty())
-        .and_then(|path| image::open(path).ok())
+    let cover = cover_bytes
+        .and_then(|bytes| image::load_from_memory(bytes).ok())
         .map(|image| image.to_rgba8())
         .or_else(|| {
             image::load_from_memory(include_bytes!("../assets/MusicPlayer-dark.png"))
@@ -108,10 +234,7 @@ pub(crate) fn render_png(
                 .map(|image| image.to_rgba8())
         });
 
-    let dominant = cover
-        .as_ref()
-        .map(extract_vibrant_color)
-        .unwrap_or(accent);
+    let dominant = cover.as_ref().map(extract_vibrant_color).unwrap_or(accent);
     let mut card = make_background(cover.as_ref(), dominant, accent, theme, card_w, card_h);
     let palette = card_colors(theme, dominant);
 
@@ -129,9 +252,21 @@ pub(crate) fn render_png(
     let cover_size: u32 = 136;
 
     if let Some(cover) = cover {
-        let cover_tile =
-            resize_crop_to_fill(&cover, cover_size, cover_size, imageops::FilterType::Lanczos3);
-        draw_rounded_shadow(&mut card, inner_x, inner_y + 6, cover_size, cover_size, 22, 95);
+        let cover_tile = resize_crop_to_fill(
+            &cover,
+            cover_size,
+            cover_size,
+            imageops::FilterType::Lanczos3,
+        );
+        draw_rounded_shadow(
+            &mut card,
+            inner_x,
+            inner_y + 6,
+            cover_size,
+            cover_size,
+            22,
+            95,
+        );
         overlay_rounded(&mut card, &cover_tile, inner_x, inner_y, 20);
         draw_rounded_rect_border(
             &mut card,
@@ -163,16 +298,7 @@ pub(crate) fn render_png(
 
     apply_rounded_corners(&mut card, 48);
 
-    let mut output = Vec::new();
-    image::codecs::png::PngEncoder::new(&mut output)
-        .write_image(
-            card.as_raw(),
-            card_w,
-            card_h,
-            image::ExtendedColorType::Rgba8,
-        )
-        .map_err(|error| format!("Could not encode the lyric card as PNG: {error}"))?;
-    Ok(output)
+    Ok(card)
 }
 
 fn card_colors(theme: ShareCardTheme, dominant: [u8; 3]) -> CardColors {

@@ -76,6 +76,7 @@ struct ShellState {
     hwnd: HWND,
     commands: Option<Sender<MediaCommand>>,
     smtc: Option<SystemMediaTransportControls>,
+    smtc_button_token: Option<i64>,
     smtc_meta: Option<SmtcMetadata>,
     smtc_playing: Option<bool>,
     taskbar: Option<ITaskbarList3>,
@@ -94,6 +95,7 @@ impl Default for ShellState {
             hwnd: HWND(std::ptr::null_mut()),
             commands: None,
             smtc: None,
+            smtc_button_token: None,
             smtc_meta: None,
             smtc_playing: None,
             taskbar: None,
@@ -153,15 +155,15 @@ pub fn attach_main_window(hwnd: isize, commands: Sender<MediaCommand>) -> bool {
     ensure_com();
     let window = HWND(hwnd as *mut core::ffi::c_void);
 
-    let smtc = match unsafe { create_smtc(window, commands.clone()) } {
-        Ok(controls) => Some(controls),
+    let (smtc, smtc_button_token) = match unsafe { create_smtc(window, commands.clone()) } {
+        Ok((controls, token)) => (Some(controls), Some(token)),
         Err(error) => {
             log_warning(
                 "system-media-controls",
                 "Could not initialize Windows media controls.",
                 &error,
             );
-            None
+            (None, None)
         }
     };
     let smtc_available = smtc.is_some();
@@ -190,6 +192,7 @@ pub fn attach_main_window(hwnd: isize, commands: Sender<MediaCommand>) -> bool {
         state.hwnd = window;
         state.commands = Some(commands);
         state.smtc = smtc;
+        state.smtc_button_token = smtc_button_token;
         state.smtc_meta = None;
         state.smtc_playing = None;
         state.icons = icons;
@@ -225,6 +228,20 @@ pub fn detach() {
         }
     }
     TASKBAR_MESSAGE.set(0);
+    let (controls, token) = SHELL.with(|cell| {
+        let mut state = cell.borrow_mut();
+        (state.smtc.take(), state.smtc_button_token.take())
+    });
+    if let Some(controls) = controls {
+        if let Some(token) = token {
+            if let Err(error) = controls.RemoveButtonPressed(token) {
+                log_warning("system-media-controls", "Could not unregister media buttons.", &error);
+            }
+        }
+        if let Err(error) = controls.SetIsEnabled(false) {
+            log_warning("system-media-controls", "Could not disable media controls.", &error);
+        }
+    }
     SHELL.with(|cell| {
         let mut state = cell.borrow_mut();
         unsafe {
@@ -245,7 +262,6 @@ pub fn detach() {
         }
         state.icons = ThumbIcons::default();
         state.taskbar = None;
-        state.smtc = None;
         state.smtc_meta = None;
         state.commands = None;
         state.buttons_added = false;
@@ -260,7 +276,7 @@ pub fn detach() {
 unsafe fn create_smtc(
     hwnd: HWND,
     commands: Sender<MediaCommand>,
-) -> windows::core::Result<SystemMediaTransportControls> {
+) -> windows::core::Result<(SystemMediaTransportControls, i64)> {
     // `ISystemMediaTransportControlsInterop` is implemented by the activation
     // factory of the runtime class itself; there is no separate "…Interop"
     // class (RoGetActivationFactory then fails with REGDB_E_CLASSNOTREG).
@@ -272,7 +288,7 @@ unsafe fn create_smtc(
     controls.SetIsPauseEnabled(true)?;
     controls.SetIsNextEnabled(true)?;
     controls.SetIsPreviousEnabled(true)?;
-    controls.ButtonPressed(&TypedEventHandler::new(
+    let token = controls.ButtonPressed(&TypedEventHandler::new(
         move |_,
               args: windows::core::Ref<
             windows::Media::SystemMediaTransportControlsButtonPressedEventArgs,
@@ -298,7 +314,7 @@ unsafe fn create_smtc(
             Ok(())
         },
     ))?;
-    Ok(controls)
+    Ok((controls, token))
 }
 
 /// Pushes the current track/state into the shell surfaces every clock tick.

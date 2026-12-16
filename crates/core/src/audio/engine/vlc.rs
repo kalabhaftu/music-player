@@ -325,7 +325,9 @@ impl AudioEngine {
                 .map(|symbol| *symbol);
 
             const ARGS: &[&[u8]] = &[
+                #[cfg(windows)]
                 b"--aout=directsound\0",
+                #[cfg(windows)]
                 b"--directx-volume=0\0",
                 b"--no-video-title-show\0",
                 b"--no-volume-save\0",
@@ -419,6 +421,10 @@ impl AudioEngine {
         device: &str,
         is_video: bool,
     ) {
+        if !cfg!(windows) {
+            // Let LibVLC select the native audio output on Linux and macOS.
+            return;
+        }
         if is_video {
             if let Some(output_set) = vlc.fn_audio_output_set {
                 let name = CString::new("mmdevice").unwrap();
@@ -593,6 +599,9 @@ impl AudioEngine {
                     (vlc.fn_media_add_option)(media, opt.as_ptr());
                 }
             }
+        } else {
+            // A local audio queue entry does not need a video decoder or output.
+            (vlc.fn_media_add_option)(media, c":no-video".as_ptr());
         }
         Ok(media)
     }

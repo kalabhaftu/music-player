@@ -14,7 +14,7 @@ impl App {
         let mut smart_cards: Vec<PlaylistCardItem> = smart_specs
             .iter()
             .map(|(view, description)| {
-                let query = match *view {
+                let mut query = match *view {
                     "Most Played" => TrackQuery {
                         most_played: true,
                         sort: TrackSort::PlayCount,
@@ -35,6 +35,7 @@ impl App {
                         ..TrackQuery::default()
                     },
                 };
+                query.hide_duplicates = self.should_hide_duplicates(view);
                 let count = self
                     .store
                     .query_track_page(&query)
@@ -56,6 +57,7 @@ impl App {
                 .store
                 .query_track_page(&TrackQuery {
                     extension_filter: Some(video_extensions),
+                    hide_duplicates: self.should_hide_duplicates("Videos"),
                     page_size: 1,
                     ..TrackQuery::default()
                 })
@@ -131,6 +133,14 @@ impl App {
         state.set_playlist_names(ui_model(names).into());
     }
 
+    pub(crate) fn publish_lyric_blur(&self) {
+        use music_player_core::settings::keys as k;
+        let s = &self.settings;
+        let state = self.ui.global::<State>();
+        state.set_lyric_blur_scope(ss(s.raw(k::LYRIC_BLUR_SCOPE).unwrap_or_else(|| "All timed lyrics".into())));
+        state.set_lyric_blur_mode(ss(s.raw(k::LYRIC_BLUR_MODE).unwrap_or_else(|| "Progressive".into())));
+    }
+
     pub(crate) fn publish_settings_initial(&mut self) {
         self.publish_settings_inner(false);
     }
@@ -191,6 +201,10 @@ impl App {
         state.set_lyrics_provider(ss(s
             .raw("lyrics-provider")
             .unwrap_or_else(|| "LRCLIB".into())));
+        state.set_artist_display_mode(ss(s
+            .raw(k::ARTIST_DISPLAY_MODE)
+            .unwrap_or_else(|| "All credited artists".into())));
+        self.publish_lyric_blur();
         state.set_lyrics_style(ss(s
             .raw("lyrics-style")
             .unwrap_or_else(|| "Classic".into())));

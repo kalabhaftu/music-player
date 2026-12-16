@@ -319,3 +319,42 @@ fn track_page_passes_database_failure_to_the_view_controller() {
     let result = load_track_page(&store, TrackQuery::default(), false);
     assert!(result.is_err());
 }
+
+#[test]
+#[cfg(windows)]
+fn lyric_cards_distinguish_ratios_and_timestamps_without_overwriting() {
+    use crate::lyrics_share::{export_card, ShareCardOptions, ShareCardSize, ShareCardTheme, ShareExport};
+    use music_player_core::{lyrics::LyricsLine, Track};
+
+    let folder = tempfile::tempdir().unwrap();
+    let destination = folder.path().join("Song - Lyrics.png");
+    let track = Track::unavailable_placeholder("Song.flac");
+    let lines = ["Selected lyric".to_owned()];
+    let mut timing = [Some(LyricsLine { time_ms: 1000, text: lines[0].clone(), ..Default::default() })];
+    let mut options = ShareCardOptions {
+        accent: [120, 200, 100],
+        theme: ShareCardTheme::Artwork,
+        size: ShareCardSize::Portrait,
+        show_brand: true,
+    };
+    let first = export_card(&destination, &track, &lines, &timing, 0, &options).unwrap();
+    assert!(matches!(first, ShareExport::Saved(path) if path == destination));
+    let original = std::fs::read(&destination).unwrap();
+    let renamed = folder.path().join("My card.png");
+    std::fs::rename(&destination, &renamed).unwrap();
+    assert!(matches!(
+        export_card(&destination, &track, &lines, &timing, 0, &options).unwrap(),
+        ShareExport::Identical(path) if path == renamed
+    ));
+    std::fs::rename(&renamed, &destination).unwrap();
+
+    options.size = ShareCardSize::Square;
+    let square = export_card(&destination, &track, &lines, &timing, 0, &options).unwrap();
+    assert!(matches!(square, ShareExport::Saved(path) if path.ends_with("Song - Lyrics - Artwork 1x1.png")));
+
+    timing[0].as_mut().unwrap().time_ms = 1_250;
+    options.size = ShareCardSize::Portrait;
+    let shifted = export_card(&destination, &track, &lines, &timing, 0, &options).unwrap();
+    assert!(matches!(shifted, ShareExport::Saved(path) if path.ends_with("Song - Lyrics - Artwork 4x5.png")));
+    assert_eq!(std::fs::read(&destination).unwrap(), original);
+}

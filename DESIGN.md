@@ -76,6 +76,9 @@ When artwork is missing, player surfaces use the Music Player headphones fallbac
   - Hosts **Queue** (`QueueRow`: `52px` height, `6px` radius) and **Track Info** (`InfoRow`: `34px` height, `9px` label / `11px` value).
 - **Content Grid Spacing:**
   - `Palette.card-gap(browse-width)` = `clamp(browse-width * 0.05px, 10px, 20px)`.
+- **Page status:**
+  - Keep headings and controls at the top while data loads, arrives, or fails. Use the shared `EmptyState` below them with a short title, a next step when needed, and existing theme tokens.
+  - Show an empty result after the current query succeeds. Avoid displaying a zero count while waiting, and keep header geometry fixed as counts and status text change. Active scans and query errors need their own messages.
 - **Embedded Video Host (`video_window.slint` + `video_window.rs`):**
   - Video controls and the LibVLC render surface are hosted as native child windows inside the main player window. Playback does not open a second visible top-level window. The host provides speed, subtitle, repeat, snapshot, and fullscreen (`F11` / `Esc`) controls.
 
@@ -116,3 +119,29 @@ Smart playlists have a rule editor for matching all or any rules, sorting and an
 ## 6. Local diagnostics
 
 The log folder is `%LOCALAPPDATA%\MusicPlayer\Logs`. Daily entries include UTC time, severity, subsystem, and worker thread identity, and retain contextual error details for lyrics networking, library scans, playback, settings exports, and other failed operations. HTTPS lyrics requests log service host and status without writing search queries or response bodies; transient network errors include retry attempts, and exhausted failures retain the Windows transport error code. The log exporter returns filesystem/ZIP errors to the UI instead of producing an empty archive. Unhandled crashes write a location, thread, message, and captured backtrace to `crash.log`; failures to write logs are also reported to stderr and a fallback logger file where possible.
+
+### Playback and lyric motion
+
+The Wave seek bar draws repeated strips of the vector curve only along played progress. Keep phase changes on the strip position and reserve curve geometry changes for the amplitude transition. A moving strip stays vector drawn so the renderer can place it between pixels. The covered main player bar stops its wave and visualizer animations when immersive playback opens. The existing UI clock also suspends decorative playback motion and fast word-timing updates while the main window is hidden or minimized.
+
+Untimed lyrics scroll by moving the viewport over fixed rows. Keep text metrics stable while scrolling and cache the untimed rows so their glyphs move together. Manual scrolling pauses automatic movement until the user resumes it.
+
+### Lyric search and destructive actions
+
+Keep lyric results left aligned with a reserved trailing timing badge. Clip long titles and details to one line each, and show the full value on hover when it is clipped. While a search runs, disable Search and show its progress once in the results area.
+
+Destructive buttons and menu items use the active palette. Stronger borders or label weight can distinguish them, while the verb and confirmation communicate what the action removes. Error and availability indicators retain their status colors.
+
+
+### Lyrics editing and discovery
+
+- Keep the current line number, playback, stamp, and timing controls together. Stamping advances to the next non-empty line. Nudging stays on the selected line. Shifting later lines is opt-in.
+- Keep the focused lyric native and sharp. Reuse bounded alpha masks for visible inactive lines only. Preserve native text when a font, script, or wrap cannot be rendered safely.
+- Home recommendations use listening history on the device. Hide empty sections. Keep user-authored queue and playlist repetitions intact when filtering automatic lists.
+
+### Immersive focus and Home mixes
+
+- The Lyrics page is always sharp. In immersive views the same blur policy covers the lead, backing vocals, translation and romanization. Clear hovered, selected, active and untimed text immediately. Keep blur patterns independent of opacity.
+- Use filled surfaces for buttons, switches and closed selectors. Preserve focus, selection and input boundaries.
+- Show playable mixes before shortcuts. Reuse bounded discovery results, vary the order daily, and omit mixes without enough eligible songs.
+- The Artists page can group every credited performer or one primary artist. Prefer the album-artist tag, fall back to the leading artist credit, and never rewrite track metadata. Persist this browse preference locally and keep artist counts and detail pages in the selected mode.

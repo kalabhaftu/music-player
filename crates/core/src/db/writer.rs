@@ -30,7 +30,7 @@ impl LibraryWriter {
              PRAGMA busy_timeout = 5000;",
         )?;
         super::schema::initialize_schema(&initial_conn)?;
-        super::functions::register_query_functions(&initial_conn);
+        super::functions::register_query_functions(&initial_conn)?;
 
         std::thread::Builder::new()
             .name("library-db-writer".to_string())
@@ -78,7 +78,9 @@ impl LibraryWriter {
     {
         self.sender
             .send(Box::new(move |conn: &mut Connection| {
-                let _ = f(conn);
+                if let Err(error) = f(conn) {
+                    crate::LocalAppLog::shared().error("database", "Background write failed", Some(&error));
+                }
             }))
             .map_err(|_| rusqlite::Error::ExecuteReturnedResults)
     }

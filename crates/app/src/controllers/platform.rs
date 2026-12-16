@@ -579,6 +579,14 @@ impl App {
             }
         }
 
+        if self.ui.global::<State>().get_view() == "Home" {
+            let state = self.ui.global::<State>();
+            let greeting = Self::home_greeting();
+            if state.get_home_greeting() != greeting {
+                state.set_home_greeting(ss(greeting));
+            }
+        }
+
         // Search debouncing (150 ms).
         if let Some((when, query)) = self.search_debounce.clone() {
             if Instant::now() >= when {
@@ -609,12 +617,6 @@ impl App {
             }
         }
         for payload in activations {
-            if payload.verb == "play"
-                && self.settings.bool_or("mini-player-on-open", false)
-                && !self.ui.global::<State>().get_mini_player_mode()
-            {
-                self.toggle_mini_player();
-            }
             if payload.verb == "addtoqueue" {
                 self.add_external_files_to_queue(&payload.paths);
             } else if payload.verb == "createplaylist" {
@@ -1121,7 +1123,10 @@ impl App {
             "auto-open-side-panel" => "autoOpenPanel",
             "auto-load-lyrics" => "autoLoadLyrics",
             "lyrics-provider" => "lyricsProvider",
+            "lyric-blur-scope" => "lyricBlurScope",
+            "lyric-blur-mode" => "lyricBlurMode",
             "lyrics-style" => "lyricsStyle",
+            "artist-display-mode" => "artistDisplayMode",
             "seek-from-lyrics" => "seekFromLyrics",
             "show-list-artwork" => "showArtwork",
             "show-list-artist" => "showArtist",
@@ -1152,7 +1157,7 @@ impl App {
             | "accentColor" | "solidBgColor" | "windowTransparency" | "selectionColorMode" | "selectionColor"
             | "navigationWidth" | "browseWidth" | "motionStyle" | "transparentWindow"
             | "hideDuplicates" | "autoplaySimilar" | "autoOpenPanel" | "autoLoadLyrics"
-            | "lyricsProvider" | "lyricsStyle" | "seekFromLyrics" | "showArtwork"
+            | "lyricsProvider" | "lyricsStyle" | "lyricBlurScope" | "lyricBlurMode" | "artistDisplayMode" | "seekFromLyrics" | "showArtwork"
             | "showArtist" | "showAlbum" | "showAdded" | "showYear" | "showDuration"
             | "showFavorite" | "checkUpdates" | "minimizeToTray" | "rightPanelOpen"
             | "rightPanelWidth" | "tagBackupMaxMb" | "dropQueuePosition" => {
@@ -1161,6 +1166,10 @@ impl App {
                 }
             }
             _ => self.settings.set_raw(name, value),
+        }
+        if matches!(name, "lyric-blur-scope" | "lyric-blur-mode") {
+            self.publish_lyric_blur();
+            return;
         }
         // Enabling transparent window from 0% opacity immediately reveals Acrylic blur.
         if name == "transparent-window"
@@ -1197,6 +1206,12 @@ impl App {
         }
         // Keep the live UI in sync with settings without waiting for restart.
         self.publish_settings();
+        if name == "artist-display-mode" {
+            self.group_view_cache.clear();
+            self.track_view_cache.clear();
+            self.refresh_view();
+            return;
+        }
         if lyrics_provider_changed && self.lyrics_session_provider.is_none() {
             if let Some(track) = self
                 .current
@@ -1220,6 +1235,12 @@ impl App {
         }
         self.invalidate_view_caches();
         self.refresh_view();
+        if name == "hide-exact-duplicates"
+            && value == "true"
+            && !self.duplicate_fingerprints_ready
+        {
+            self.start_duplicate_load();
+        }
     }
 
     /// Port of `MainWindow.WindowsShell.CheckForUpdatesAsync(force: false)`.

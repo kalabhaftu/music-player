@@ -76,8 +76,6 @@ export component TextBtn inherits Rectangle {
     min-width: 34px;
     height: 34px;
     border-radius: 6px;
-    border-width: root.primary || root.danger ? 1px : 0px;
-    border-color: root.danger ? #ff5b7455 : State.accent;
     background: !root.enabled ? Palette.panel-2 : (area.pressed ? Palette.border-soft : (root.primary ? State.accent : (area.has-hover ? Palette.overlay : Palette.panel-2)));
     opacity: root.enabled ? 1.0 : 0.35;
     animate background { duration: Palette.motion-fast; }
@@ -89,7 +87,7 @@ export component TextBtn inherits Rectangle {
 
     Text {
         text: root.label;
-        color: !root.enabled ? Palette.muted : (root.primary ? Palette.accent-ink : (root.danger ? #ff5b74 : (area.has-hover ? Palette.text : Palette.text-subtle)));
+        color: !root.enabled ? Palette.muted : (root.primary ? Palette.accent-ink : (area.has-hover || root.danger ? Palette.text : Palette.text-subtle));
         font-size: 12px;
         font-weight: 700;
         vertical-alignment: center;
@@ -108,9 +106,8 @@ export component CustomSelect inherits Rectangle {
     min-width: 90px;
     height: 34px;
     border-radius: 8px;
-    border-width: 1px;
-    border-color: area.has-hover && root.enabled ? State.accent.with-alpha(0.45) : Palette.border;
-    background: Palette.panel-2;
+    background: area.has-hover && root.enabled ? Palette.hover : Palette.control;
+    animate background { duration: Palette.motion-fast; }
 
     property <length> raw-list-h: max(38px, root.options.length * 30px + 8px);
     property <length> desired-popup-h: min(root.max-popup-height, raw-list-h);
@@ -232,15 +229,13 @@ export component ActionBtn inherits Rectangle {
     horizontal-stretch: 0;
     height: 34px;
     border-radius: 999px;
-    border-width: root.primary ? 0px : 1px;
-    border-color: root.danger ? #ff5b7466 : Palette.border;
     background: !root.enabled
         ? Palette.panel-2
         : (root.primary
             ? (State.artwork-palette-v2
                 ? (area.has-hover ? State.accent.with-alpha(0.86) : State.accent)
                 : (area.has-hover ? #ffffff : #f4f6f3))
-            : (root.danger ? (area.has-hover ? #ff5b7444 : #ff5b7422) : (area.has-hover ? Palette.hover : Palette.control)));
+            : (area.has-hover ? Palette.hover : (root.danger ? Palette.raised : Palette.control)));
     opacity: root.enabled ? 1.0 : 0.42;
     animate background { duration: Palette.motion-fast; }
 
@@ -260,14 +255,14 @@ export component ActionBtn inherits Rectangle {
                 source: root.icon;
                 width: 16px;
                 height: 16px;
-                colorize: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger ? #ff5b74 : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff)));
+                colorize: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger || State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff));
             }
         }
         VerticalLayout {
             alignment: center;
             Text {
                 text: root.label;
-                color: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger ? #ff5b74 : (State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff)));
+                color: !root.enabled ? Palette.muted : (root.primary ? (State.artwork-palette-v2 ? Palette.accent-ink : #0a0b0a) : (root.danger || State.artwork-palette-v2 || Palette.is-light ? Palette.text : #ffffff));
                 font-size: 11px;
                 font-weight: 700;
                 vertical-alignment: center;
@@ -284,11 +279,9 @@ export component CustomToggle inherits Rectangle {
     width: 36px;
     height: 20px;
     border-radius: 10px;
-    border-width: 1px;
-    border-color: root.checked ? State.accent : Palette.border-hover;
-    background: root.checked ? State.accent.with-alpha(0.30) : Palette.control;
+    background: root.checked ? State.accent.with-alpha(toggle-area.has-hover ? 0.46 : 0.34)
+        : (toggle-area.has-hover ? Palette.hover : Palette.text.with-alpha(0.16));
     animate background { duration: Palette.motion-fast; }
-    animate border-color { duration: Palette.motion-fast; }
 
     thumb := Rectangle {
         x: root.checked ? (parent.width - self.width - 3px) : 3px;
@@ -301,7 +294,7 @@ export component CustomToggle inherits Rectangle {
         animate background { duration: Palette.motion-fast; }
     }
 
-    TouchArea {
+    toggle-area := TouchArea {
         clicked => {
             root.toggled(!root.checked);
         }
@@ -316,10 +309,10 @@ export component EmptyState inherits Rectangle {
     callback action();
 
     VerticalLayout {
-        alignment: center;
+        alignment: start;
         spacing: 6px;
-        padding-top: 70px;
-        padding-bottom: 70px;
+        padding-top: 24px;
+        padding-bottom: 24px;
         padding-left: 20px;
         padding-right: 20px;
         Text {
@@ -328,12 +321,14 @@ export component EmptyState inherits Rectangle {
             font-size: 16px;
             font-weight: 700;
             horizontal-alignment: center;
+            wrap: word-wrap;
         }
         if root.subtitle != "" : Text {
             text: root.subtitle;
             color: Palette.muted;
-            font-size: 11px;
+            font-size: 12px;
             horizontal-alignment: center;
+            wrap: word-wrap;
         }
         if root.action-label != "" : Rectangle { height: 8px; }
         if root.action-label != "" : HorizontalLayout {

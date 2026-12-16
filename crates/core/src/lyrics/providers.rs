@@ -360,18 +360,15 @@ fn is_better_match(
 ) -> bool {
     let candidate_explicit = !is_censored_lyrics(&candidate.raw);
     let current_explicit = !is_censored_lyrics(&current.raw);
+    if candidate_explicit != current_explicit {
+        return candidate_explicit;
+    }
     if prefer_word_timing {
-        // In Word-by-Word mode, never throw away word-timed lyrics just to fall
-        // back to line-only/plain lyrics; prefer explicit word-timed first, then
-        // censored word-timed, then explicit synced/plain.
         let candidate_word_timed = has_word_timing(&candidate.raw);
         let current_word_timed = has_word_timing(&current.raw);
         if candidate_word_timed != current_word_timed {
             return candidate_word_timed;
         }
-    }
-    if candidate_explicit != current_explicit {
-        return candidate_explicit;
     }
     if candidate.timed != current.timed {
         return candidate.timed;
@@ -381,12 +378,12 @@ fn is_better_match(
 
 fn lyrics_plus(q: &Query) -> Option<String> {
     const MIRRORS: &[&str] = &[
-        "https://lyricsplus.binimum.org/v2/lyrics/get",
-        "https://lyricsplus.atomix.one/v2/lyrics/get",
         "https://lyricsplus.prjktla.my.id/v2/lyrics/get",
         "https://lyricsplus.prjktla.workers.dev/v2/lyrics/get",
         "https://lyricsplus-seven.vercel.app/v2/lyrics/get",
         "https://lyrics-plus-backend.vercel.app/v2/lyrics/get",
+        "https://lyricsplus.binimum.org/v2/lyrics/get",
+        "https://lyricsplus.atomix.one/v2/lyrics/get",
     ];
     let duration = q.duration.to_string();
     let fields = [
@@ -396,24 +393,32 @@ fn lyrics_plus(q: &Query) -> Option<String> {
         ("duration", duration.as_str()),
         ("isrc", q.isrc.as_str()),
     ];
-    let lines = std::thread::scope(|scope| {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        for mirror in MIRRORS {
-            let sender = sender.clone();
-            let fields = &fields;
-            scope.spawn(move || {
-                let response = json(mirror, fields, None).and_then(|value| {
-                    value["lyrics"]
-                        .as_array()
-                        .filter(|lines| !lines.is_empty())
-                        .cloned()
-                });
-                let _ = sender.send(response);
-            });
-        }
-        drop(sender);
-        receiver.into_iter().flatten().next()
-    })?;
+    // Limit each lookup to two concurrent requests and stop dispatching
+    // additional mirrors as soon as one returns usable lyrics.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for lane in 0..2 {
+        let sender = sender.clone();
+        let done = done.clone();
+        let owned = fields.map(|(key, value)| (key, value.to_owned()));
+        std::thread::spawn(move || {
+            use std::sync::atomic::Ordering;
+            let fields = owned.each_ref().map(|(key, value)| (*key, value.as_str()));
+            for &mirror in MIRRORS.iter().skip(lane).step_by(2) {
+                if done.load(Ordering::Acquire) { break; }
+                if let Some(lines) = json(mirror, &fields, None).and_then(|value| {
+                    value["lyrics"].as_array().filter(|lines| lines.iter()
+                        .any(|line| number(&line["time"]).is_some())).cloned()
+                }) {
+                    done.store(true, Ordering::Release);
+                    let _ = sender.send(lines);
+                    break;
+                }
+            }
+        });
+    }
+    drop(sender);
+    let lines = receiver.recv().ok()?;
     let mut doc = LyricsDocument::default();
     for line in &lines {
         let Some(start) = number(&line["time"]) else {
@@ -759,33 +764,29 @@ fn search_lokal_fallback(
             } else {
                 0
             };
-            // When Word-by-Word mode is active, keep word-timed results ahead of
-            // line-only/plain results while still preferring explicit over censored
-            // within word-timed providers (and within line/plain providers).
-            let primary_tier = if prefer_word_timing && word_timed {
-                if explicit { 4 } else { 3 }
-            } else if explicit {
-                2
-            } else {
-                1
-            };
             (
-                (primary_tier, rating, std::cmp::Reverse(index)),
+                (explicit, prefer_word_timing && word_timed, rating, std::cmp::Reverse(index)),
                 result,
             )
         })
         .max_by_key(|(rank, _)| *rank)
         .map(|(_, result)| result);
-    if best.is_some() {
+    if best.as_ref().is_some_and(|result| !is_censored_lyrics(&result.raw)) {
         return Ok(best);
     }
     if excluded
         .iter()
         .any(|item| item.eq_ignore_ascii_case("lyrics.ovh"))
     {
-        return Ok(None);
+        return Ok(best);
     }
-    ovh::search(&track.title, &track.artist)
+    match ovh::search(&track.title, &track.artist) {
+        Ok(Some(candidate)) if best.as_ref().is_none_or(|current| {
+            is_better_match(&candidate, current, prefer_word_timing)
+        }) => Ok(Some(candidate)),
+        Err(error) if best.is_none() => Err(error),
+        _ => Ok(best),
+    }
 }
 
 /// Fetch a track using the chosen policy. Local and cached lyrics are resolved

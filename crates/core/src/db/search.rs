@@ -1,6 +1,6 @@
-use super::tracks::row_to_track;
+use super::tracks::{query_track_page, TrackQuery};
 use crate::models::Track;
-use rusqlite::{params, Connection, Result};
+use rusqlite::{Connection, Result};
 
 /// Builds the FTS5 MATCH expression for a free-text query: whitespace-split
 /// words, alphanumeric-filtered, quoted-prefix form joined with AND. Empty
@@ -48,50 +48,13 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: u32) -> Result<Vec<T
         return Ok(Vec::new());
     }
 
-    let mut tracks = Vec::new();
-    let fts_query = fts_query_string(trimmed);
-    if !fts_query.trim().is_empty() {
-        if let Ok(mut stmt) = conn.prepare(
-            r#"
-            SELECT t.*
-            FROM tracks t
-            JOIN tracks_fts f ON t.rowid = f.rowid
-            WHERE tracks_fts MATCH ?1
-            ORDER BY rank
-            LIMIT ?2
-            "#,
-        ) {
-            if let Ok(mut rows) = stmt.query(params![fts_query, limit as i64]) {
-                while let Some(row) = rows.next()? {
-                    tracks.push(row_to_track(row)?);
-                }
-            }
-        }
-    }
-
-    // Fallback case-insensitive search when FTS yields nothing (short tokens,
-    // punctuation, or a C#-created case-sensitive trigram FTS index).
-    if tracks.is_empty() {
-        let mut clauses = Vec::new();
-        let mut search_params = Vec::new();
-        push_unicode_search_clauses(trimmed, "", &mut clauses, &mut search_params);
-        if !clauses.is_empty() {
-            let sql = format!(
-                "SELECT * FROM tracks WHERE {} ORDER BY title COLLATE NOCASE LIMIT ?",
-                clauses.join(" AND ")
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let mut bound: Vec<Box<dyn rusqlite::ToSql>> = search_params
-                .into_iter()
-                .map(|p| Box::new(p) as Box<dyn rusqlite::ToSql>)
-                .collect();
-            bound.push(Box::new(limit as i64));
-            let mut rows = stmt.query(rusqlite::params_from_iter(bound.iter().map(|b| b.as_ref())))?;
-            while let Some(row) = rows.next()? {
-                tracks.push(row_to_track(row)?);
-            }
-        }
-    }
-
-    Ok(tracks)
+    if limit == 0 { return Ok(Vec::new()); }
+    let query = TrackQuery {
+        search: Some(trimmed.to_owned()),
+        page_size: limit,
+        hide_duplicates: super::session::get_setting(conn, crate::settings::keys::HIDE_DUPLICATES)?
+            .is_none_or(|value| value == "true"),
+        ..TrackQuery::default()
+    };
+    query_track_page(conn, &query).map(|(tracks, _)| tracks)
 }

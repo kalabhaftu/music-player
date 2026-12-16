@@ -1,5 +1,6 @@
 use super::super::query_dispatcher::*;
 use crate::*;
+use slint::Model;
 
 
 
@@ -362,6 +363,7 @@ impl App {
         self.advance_query_generation();
         let ui = self.ui.clone_strong();
         let state = ui.global::<State>();
+        state.set_page_load_failed(false);
         let view = state.get_view().to_string();
         let search = state.get_view_search().to_string();
         let group_column = state.get_view_group_column().to_string();
@@ -369,6 +371,7 @@ impl App {
         let playlist_id = state.get_view_playlist_id().to_string();
         let sort_name = state.get_view_sort().to_string();
         let descending = state.get_view_descending();
+        let artist_display_mode = state.get_artist_display_mode().to_string();
         if view != "Search" {
             state.set_search_results_query(ss(""));
         } else if search != state.get_search_results_query().as_str() {
@@ -402,6 +405,10 @@ impl App {
             return;
         }
         if view == "Playlist" {
+            if !self.duplicate_fingerprints_ready && !self.ui.global::<State>().get_duplicate_load_failed()
+                && self.should_hide_duplicates("Songs") {
+                self.start_duplicate_load();
+            }
             self.publish_playlist(&playlist_id, &playing);
             self.ui
                 .global::<State>()
@@ -426,33 +433,39 @@ impl App {
                 | "Genre"
                 | "Folder"
         );
+        if !self.duplicate_fingerprints_ready && !self.ui.global::<State>().get_duplicate_load_failed()
+            && self.should_hide_duplicates("Songs")
+            && (track_view || matches!(view.as_str(), "Home" | "Playlists" | "Albums" | "Artists" | "Genres" | "Folders"))
+        {
+            self.start_duplicate_load();
+        }
         if !track_view {
-            let total_tracks = if view == "Home" {
-                self.store
-                    .get_library_stats()
-                    .map(|stats| stats.total_tracks)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
+            if matches!(view.as_str(), "Albums" | "Artists" | "Genres" | "Folders") {
+                self.ui
+                    .global::<State>()
+                    .set_has_roots(!self.settings.library_roots().is_empty());
+                self.publish_groups(&view, &search);
+                return;
+            }
             if view == "Home" {
                 self.publish_home(&playing);
             }
-            if matches!(view.as_str(), "Albums" | "Artists" | "Genres" | "Folders") {
-                self.publish_groups(&view, &search);
-            }
-            if view == "Duplicates" && !self.duplicate_fingerprints_ready {
+            if view == "Duplicates" {
                 self.start_duplicate_load();
             }
             let state = self.ui.global::<State>();
             state.set_has_roots(!self.settings.library_roots().is_empty());
-            state.set_library_empty(view == "Home" && total_tracks == 0);
             state.set_page_loading(false);
             return;
         }
+        // A cached list still needs the header for the newly selected album.
+        if matches!(view.as_str(), "Album" | "Artist" | "Genre" | "Folder") {
+            self.publish_detail_hero(&view, &group_value);
+        }
         let cache_key = format!(
-            "{}:{}:{}:{}:{}:{}:{}",
-            view, search, group_column, group_value, sort_name, descending, self.tracks_offset
+            "{}:{}:{}:{}:{}:{}:{}:{}",
+            view, search, group_column, group_value, sort_name, descending, self.tracks_offset,
+            if view == "Artist" { artist_display_mode.as_str() } else { "" }
         );
         if view != "Search" {
             if let Some((epoch, cached_items, cached_paths, cached_id_map, cached_total)) =
@@ -561,30 +574,18 @@ impl App {
             self.publish_search_counts(&search);
         }
 
-        // Home sections.
-        if view == "Home" {
-            self.publish_home(&playing);
-        }
-        if matches!(view.as_str(), "Albums" | "Artists" | "Genres" | "Folders") {
-            self.publish_groups(&view, &search);
-        }
-        if view == "Playlist" {
-            self.publish_playlist(&playlist_id, &playing);
-        }
-        if matches!(view.as_str(), "Album" | "Artist" | "Genre" | "Folder") {
-            self.publish_detail_hero(&view, &group_value);
-        }
-        if view == "Duplicates" && !self.duplicate_fingerprints_ready {
-            self.start_duplicate_load();
+    }
+
+    pub(crate) fn home_greeting() -> &'static str {
+        match chrono::Local::now().hour() {
+            5..=11 => "Good morning",
+            12..=17 => "Good afternoon",
+            _ => "Good evening",
         }
     }
 
     pub(crate) fn publish_home(&mut self, playing: &str) {
-        let greeting = match chrono::Local::now().hour() {
-            5..=11 => "Good morning",
-            12..=17 => "Good afternoon",
-            _ => "Good evening",
-        };
+        let greeting = Self::home_greeting();
         let hide_dupes = self
             .settings
             .bool_or(music_player_core::settings::keys::HIDE_DUPLICATES, true);
@@ -629,11 +630,15 @@ impl App {
                 .unwrap_or_default();
         }
 
-        let total_tracks = self
-            .store
-            .get_library_stats()
-            .map(|stats| stats.total_tracks)
-            .unwrap_or(0);
+        let track_count = self.store.get_library_stats().map(|stats| stats.total_tracks);
+        if let Err(error) = &track_count {
+            LocalAppLog::shared().error(
+                "library-query",
+                "Could not load the Home track count.",
+                Some(&error.to_string()),
+            );
+        }
+        let total_tracks = track_count.as_ref().copied().unwrap_or(0);
         let subtitle = if !recent.is_empty() {
             "Pick up where you left off.".to_string()
         } else if total_tracks > 0 {
@@ -647,19 +652,19 @@ impl App {
             .enumerate()
             .map(|(i, track)| self.track_to_ui(track, i as i32 + 1, playing))
             .collect();
+        self.query_dispatcher.dispatch(QueryTask {
+            generation: self.query_generation,
+            epoch: self.library_epoch,
+            payload: QueryPayload::Home { hide_duplicates: hide_dupes },
+            store: self.store.clone(),
+            ui_weak: self.ui.as_weak(),
+        });
         let mut album_seen = HashSet::new();
         let recent_album_items: Vec<HomeCardItem> = recent
             .iter()
             .filter(|track| !track.album.trim().is_empty())
             .filter(|track| {
-                album_seen.insert((
-                    track.album.clone(),
-                    if track.album_artist.trim().is_empty() {
-                        track.artist.clone()
-                    } else {
-                        track.album_artist.clone()
-                    },
-                ))
+                album_seen.insert(track.album.trim().to_lowercase())
             })
             .take(5)
             .map(|track| {
@@ -678,7 +683,7 @@ impl App {
             })
             .collect();
 
-        let playlists = self.store.get_playlists().unwrap_or_default();
+        let playlists = &self.playlists;
         let mut library_cards: Vec<HomeCardItem> = Vec::new();
         let (library_title, library_view) = if !playlists.is_empty() {
             library_cards.extend(playlists.iter().take(5).map(|playlist| HomeCardItem {
@@ -715,6 +720,8 @@ impl App {
         };
 
         let state = self.ui.global::<State>();
+        state.set_page_load_failed(track_count.is_err());
+        state.set_library_empty(matches!(track_count, Ok(0)));
         state.set_home_greeting(ss(greeting));
         state.set_home_subtitle(ss(subtitle));
         state.set_home_quick_tracks(ui_model(quick_items.clone()).into());
@@ -725,6 +732,100 @@ impl App {
         state.set_home_library_card_rows(ui_model(chunk_home_cards(library_cards, 5)).into());
         state.set_home_library_title(ss(library_title));
         state.set_home_library_view(ss(library_view));
+    }
+
+    pub(crate) fn publish_discovery(&mut self, frequent: &[Track], added: &[Track], older: &[Track]) {
+        let state = self.ui.global::<State>();
+        if state.get_view() != "Home" { return; }
+        let mut seen = state.get_home_quick_tracks().iter().map(|item| item.id.to_string()).collect::<HashSet<_>>();
+        drop(state);
+        let playing = self.current.as_ref().map(|t| t.path.clone()).unwrap_or_default();
+        self.publish_home_mixes(frequent, added, older, &playing);
+        let mut cards = |tracks: &[&Track]| {
+            tracks.iter().filter(|t| seen.insert(t.id())).take(6).enumerate()
+                .map(|(i, t)| self.track_to_ui(t, i as i32 + 1, &playing)).collect::<Vec<_>>()
+        };
+        let repeat = cards(&frequent.iter().collect::<Vec<_>>());
+        let favorites = frequent.iter().take(10).collect::<Vec<_>>();
+        let suggested = cards(&added.iter().filter(|t| t.play_count == 0 && favorites.iter().any(|f|
+            (!t.genre.is_empty() && t.genre.eq_ignore_ascii_case(&f.genre))
+                || (!t.artist.is_empty() && t.artist.eq_ignore_ascii_case(&f.artist))
+        )).collect::<Vec<_>>());
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(30);
+        let rediscover = cards(&older.iter().filter(|t| t.last_played_utc.is_some_and(|time| time < cutoff)).collect::<Vec<_>>());
+        let mut albums = HashSet::new();
+        let added_cards = added.iter().filter(|t| !t.album.trim().is_empty()
+            && albums.insert(t.album.trim().to_lowercase())).take(5)
+            .map(|t| self.home_track_card(t, &t.album, &t.artist, "album", &playing)).collect::<Vec<_>>();
+        let state = self.ui.global::<State>();
+        state.set_home_most_played(ui_model(repeat).into());
+        state.set_home_suggested(ui_model(suggested).into());
+        state.set_home_rediscover(ui_model(rediscover).into());
+        state.set_home_added(ui_model(added_cards).into());
+        state.set_home_insight(ss(frequent.first().map(|t|
+            format!("Most played · {} · {} plays", t.title, t.play_count)).unwrap_or_default()));
+    }
+
+    // Reuse the three bounded discovery pages. A daily seed keeps the queue
+    // stable across navigation without rescanning the library or the filesystem.
+    fn publish_home_mixes(&mut self, frequent: &[Track], added: &[Track], older: &[Track], playing: &str) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let day = chrono::Local::now().date_naive();
+        let mut recordings = HashSet::new();
+        let videos = self.all_video_extensions();
+        let mut pool: Vec<_> = frequent.iter().chain(older).chain(added).filter(|t| {
+            let video = Path::new(&t.path).extension().and_then(|e| e.to_str())
+                .is_some_and(|ext| videos.contains(&format!(".{}", ext.to_ascii_lowercase())));
+            !video && !t.unavailable && recordings.insert((
+                t.title.trim().to_lowercase(), t.artist.trim().to_lowercase(), t.duration_ms / 1000,
+            ))
+        }).collect();
+        let affinity = |t: &Track| frequent.iter().take(10).any(|f|
+            (!t.artist.is_empty() && t.artist.eq_ignore_ascii_case(&f.artist))
+            || (!t.genre.is_empty() && t.genre.eq_ignore_ascii_case(&f.genre)));
+        pool.sort_by_cached_key(|t| {
+            let mut hash = DefaultHasher::new();
+            (day, &t.path).hash(&mut hash);
+            hash.finish()
+        });
+        let mut cards = Vec::new();
+        self.home_mixes.clear();
+        for (kind, title) in ["Daily mix", "Fresh finds", "Back in rotation"].iter().enumerate() {
+            let mut candidates: Vec<_> = pool.iter().copied().filter(|t| match kind {
+                1 => t.play_count == 0 && !t.favorite,
+                2 => t.play_count > 0 && t.last_played_utc.is_some_and(|last|
+                    day.signed_duration_since(last.with_timezone(&chrono::Local).date_naive()).num_days() >= 14),
+                _ => true,
+            }).collect();
+            if candidates.len() < 2 || (kind != 0 && candidates.len() == pool.len()) { continue; }
+            let mut per_artist = std::collections::HashMap::new();
+            let mut familiar = 0;
+            let mut discovery = 0;
+            let mut ranked: Vec<_> = candidates.drain(..).map(|t| {
+                let artist = t.artist.split([',', ';']).next().unwrap_or("").trim().to_lowercase();
+                let count = per_artist.entry(artist).or_insert(0usize);
+                let round = *count;
+                *count += 1;
+                let rank = if t.favorite || t.play_count > 0 {
+                    familiar += 1;
+                    familiar * 2
+                } else {
+                    discovery += 1;
+                    discovery * 2 + 1
+                };
+                ((t.path == playing, round, !affinity(t), rank), t)
+            }).collect();
+            ranked.sort_by_key(|(key, _)| *key);
+            candidates.extend(ranked.into_iter().take(24).map(|(_, t)| t));
+            let paths: Vec<_> = candidates.iter().map(|t| t.path.clone()).collect();
+            let artists = candidates.iter().take(3).map(|t| t.artist.split(',').next().unwrap_or("").trim())
+                .filter(|a| !a.is_empty()).collect::<Vec<_>>().join(", ");
+            let subtitle = format!("{} songs · {}", paths.len(), artists);
+            let cover = candidates.iter().find(|t| t.artwork_path.is_some()).copied().unwrap_or(candidates[0]);
+            cards.push(self.home_track_card(cover, title, &subtitle, "mix", playing));
+            self.home_mixes.push(paths);
+        }
+        self.ui.global::<State>().set_home_mixes(ui_model(cards).into());
     }
 
     pub(crate) fn home_track_card(
@@ -782,6 +883,7 @@ impl App {
     }
 
     pub(crate) fn publish_groups(&mut self, view: &str, search: &str) {
+        self.ui.global::<State>().set_page_load_failed(false);
         let hide_dupes = self
             .settings
             .bool_or(music_player_core::settings::keys::HIDE_DUPLICATES, true);
@@ -793,7 +895,10 @@ impl App {
             "Search" => "album",
             _ => "album",
         };
-        let cache_key = format!("{}:{}:{}", view, search, hide_dupes);
+        let artist_display_mode = self.settings.raw(music_player_core::settings::keys::ARTIST_DISPLAY_MODE)
+            .unwrap_or_else(|| "All credited artists".into());
+        let cache_key = format!("{}:{}:{}:{}", view, search, hide_dupes,
+            if view == "Artists" { artist_display_mode.as_str() } else { "" });
         if self.groups_offset == 0 && view != "Search" {
             if let Some((epoch, cached_items, cached_total)) = self.group_view_cache.get(&cache_key)
             {
@@ -805,6 +910,7 @@ impl App {
                     state.set_groups(ui_model(self.group_items.clone()).into());
                     state.set_group_rows(ui_model(rows).into());
                     state.set_groups_total(*cached_total as i32);
+                    state.set_page_loading(false);
                     self.publish_release_categories();
                     return;
                 }
@@ -812,6 +918,14 @@ impl App {
         }
         let state = self.ui.global::<State>();
         state.set_page_loading(true);
+        if self.groups_offset == 0 {
+            self.group_items.clear();
+            self.group_total = 0;
+            state.set_groups(ui_model(Vec::<GroupItem>::new()).into());
+            state.set_group_rows(ui_model(chunk_groups(Vec::new())).into());
+            state.set_groups_total(0);
+            self.publish_release_categories();
+        }
         self.query_dispatcher.dispatch(QueryTask {
             generation: self.query_generation,
             epoch: self.library_epoch,
@@ -913,26 +1027,43 @@ impl App {
             self.id_to_path
                 .insert(current.path.clone(), current.path.clone());
         }
-        let Some(playlist) = self.store.get_playlist(playlist_id).ok().flatten() else {
+        let playlist_result = self.store.get_playlist(playlist_id);
+        let Some(playlist) = playlist_result.as_ref().ok().and_then(Option::as_ref) else {
             let state = self.ui.global::<State>();
-            state.set_playlist_name(ss("Playlist not found."));
+            if let Err(error) = &playlist_result {
+                LocalAppLog::shared().error(
+                    "library-query",
+                    "Could not load playlist.",
+                    Some(&error.to_string()),
+                );
+            }
+            state.set_page_load_failed(playlist_result.is_err());
+            state.set_playlist_name(ss("Playlist"));
             state.set_playlist_track_total(0);
-            state.set_playlist_empty_message(ss("This playlist is empty."));
+            state.set_playlist_empty_message(ss("Playlist not found"));
             state.set_tracks(ui_model(Vec::<TrackItem>::new()).into());
             state.set_tracks_total(0);
             state.set_can_load_more(false);
             state.set_page_loading(false);
-            state.set_view_title(ss("Playlist not found."));
+            state.set_view_title(ss("Playlist"));
             state.set_view_subtitle(ss(""));
             return;
         };
         let search = self.ui.global::<State>().get_view_search().to_string();
         let offset = self.tracks_offset.min(u32::MAX as usize) as u32;
         let page_size = TRACK_PAGE_SIZE.min(u32::MAX as usize) as u32;
-        let (entries, total) = self
+        let page = self
             .store
-            .get_playlist_entries_page(playlist_id, Some(&search), offset, page_size)
-            .unwrap_or_default();
+            .get_playlist_entries_page(playlist_id, Some(&search), offset, page_size);
+        let page_failed = page.is_err();
+        if let Err(error) = &page {
+            LocalAppLog::shared().error(
+                "library-query",
+                "Could not load playlist tracks.",
+                Some(&error.to_string()),
+            );
+        }
+        let (entries, total) = page.unwrap_or_default();
         let items: Vec<TrackItem> = entries
             .iter()
             .map(|entry| {
@@ -948,13 +1079,14 @@ impl App {
             })
             .collect();
         let state = self.ui.global::<State>();
+        state.set_page_load_failed(page_failed);
         state.set_playlist_tracks(ui_model(items.clone()).into());
         state.set_playlist_name(ss(&playlist.name));
         state.set_playlist_track_total(total as i32);
         state.set_playlist_empty_message(ss(if total == 0 && !search.trim().is_empty() {
-            "No tracks match this search. Try another title, artist, or album."
+            "No tracks match this search"
         } else if total == 0 {
-            "This playlist is empty. Add tracks from your library to get started."
+            "This playlist is empty"
         } else {
             ""
         }));

@@ -226,7 +226,54 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>()
-            .on_stamp_lyric_position(move || a.borrow_mut().stamp_lyric_position());
+            .on_stamp_lyric_position(move |caret, delta, shift| a.borrow_mut().stamp_lyric_position(caret, delta, shift));
+    }
+    ui.global::<Actions>().on_lyric_mask(crate::lyric_mask::render);
+    ui.global::<Actions>().on_lyric_cursor(|text, caret, direction| {
+        let at = text.floor_char_boundary((caret.max(0) as usize).min(text.len()));
+        let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+        match direction {
+            -1 => text[..start.saturating_sub(1)].rfind('\n').map_or(0, |i| i + 1) as i32,
+            1 => text[at..].find('\n').map_or(start, |i| at + i + 1) as i32,
+            _ => 1 + text[..at].bytes().filter(|&b| b == b'\n').count() as i32,
+        }
+    });
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_lyric_history(move |direction, caret| a.borrow_mut().lyric_history(direction, caret));
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_preview_lyric_calibration(move || {
+            a.borrow_mut().preview_lyric_calibration();
+        });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_find_from_lyric_editor(move || {
+            let mut app = a.borrow_mut();
+            if let Some(path) = app.edit_target.take() {
+                app.open_find_lyrics(&path);
+            }
+        });
+    }
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_clear_saved_lyrics(move || {
+            let mut app = a.borrow_mut();
+            if app.ui.global::<State>().get_clearing_saved_lyrics() {
+                return;
+            }
+            app.confirm_action = Some(ConfirmAction::ClearSavedLyrics);
+            let state = app.ui.global::<State>();
+            state.set_confirm_message(ss(
+                "Clear saved lyrics for indexed songs? This deletes .lrc and .ttml sidecars and removes embedded lyrics when supported. Audio is kept.",
+            ));
+            state.set_confirm_button_label(ss("Clear all saved lyrics"));
+            state.set_confirm_danger(true);
+            app.open_modal("confirm");
+            app.ui.global::<State>().set_modal_title(ss("Clear all saved lyrics?"));
+        });
     }
     {
         let a = app.clone();

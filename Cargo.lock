@@ -2912,7 +2912,7 @@ dependencies = [
 
 [[package]]
 name = "music-player-app"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "ab_glyph",
  "chrono",
@@ -2920,12 +2920,15 @@ dependencies = [
  "directories",
  "image",
  "music-player-core",
+ "png",
  "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
+ "sha2",
  "slint",
  "slint-build",
+ "tempfile",
  "ureq",
  "windows",
  "windows-sys 0.60.2",
@@ -2934,7 +2937,7 @@ dependencies = [
 
 [[package]]
 name = "music-player-core"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2950,6 +2953,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "ureq",
  "walkdir",
  "windows-sys 0.60.2",

@@ -492,29 +492,9 @@ fn temporary_path(original: &Path, purpose: &str) -> PathBuf {
     ))
 }
 
-/// Atomically replaces target with source, with safe rollback and fallback
-/// handling for Windows filesystem semantics.
+/// Stage beside the original so the replacement can be one filesystem rename.
 fn safe_atomic_replace(source: &Path, target: &Path) -> std::io::Result<()> {
-    if fs::rename(source, target).is_ok() {
-        return Ok(());
-    }
-    let old_backup = temporary_path(target, "old_backup");
-    if fs::rename(target, &old_backup).is_ok() {
-        match fs::rename(source, target) {
-            Ok(()) => {
-                let _ = fs::remove_file(&old_backup);
-                Ok(())
-            }
-            Err(e) => {
-                let _ = fs::rename(&old_backup, target);
-                Err(e)
-            }
-        }
-    } else {
-        fs::copy(source, target)?;
-        let _ = fs::remove_file(source);
-        Ok(())
-    }
+    fs::rename(source, target)
 }
 
 /// Cleans up any leftover `.musicplayer-*` or `.tmp` files in a directory after a crash.

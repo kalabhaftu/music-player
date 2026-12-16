@@ -4,6 +4,36 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-16
+
+- Keep the regular Lyrics page clear. Immersive lyrics now support timing-specific blur, three blur patterns and clear text on hover, including backing vocals and translations.
+- Home offers playable daily, discovery and rediscovery mixes based on local listening. Shared buttons, selectors and switches use filled surfaces without resting outlines.
+- Album cards use the cover shared by the most distinct songs. Reopening cached albums refreshes the header, and shared art alone cannot move a track to a different release.
+- Search keeps songs visible when the query matches their album, with exact track-title matches ranked first.
+- Artists can be grouped by every credited performer or by one primary artist, saved as a local preference without changing track credits.
+
+- Edit lyrics with line navigation, playback, 100 ms adjustments, optional shifts of later lines and undo/redo. Timed words now highlight progressively and inactive lines reuse blurred text.
+- Home adds recently added albums, listening suggestions, rediscovery and a most-played insight. Settings search includes more actions and dropdown values.
+- Group disc-number variants, prioritize exact album matches and apply duplicate hiding to smart playlists and their counts. Recheck offline tracks when returning to the player.
+- Reduce repeated album queries and rejected lyrics requests. Report failed background writes and avoid repeatedly scanning a page after failed cleanup.
+
+- Hide unreachable tracks across the library on startup, rescan and failed playback. Retain offline folder settings for reconnection.
+- Group likely split albums using matching artwork, lead artist, year and track titles without modifying embedded tags. Limit concurrent LyricsPlus mirror requests.
+
+- Stamp the current lyric line at the playhead and advance to the next line. LyricsPlus can return before slower mirrors finish.
+- Show albums above songs in Search and keep exact album contents in the album card. Home adds an On repeat section and refreshes its local greeting.
+- Compare MP3 audio across folders even when leading ID3 tags differ. Duplicate filtering now checks timestamps consistently and applies to group shuffle and Auto DJ.
+
+- Opening a song in an already running player keeps the current window mode. Resuming audio reuses the existing output without rewriting its volume. Audio-only files skip video decoding, and Linux and macOS use LibVLC's native audio output selection.
+- Untimed lyrics scroll as steady rows. The Wave seek bar, visualizer, and word-timing clock stop their extra updates while the window is hidden or minimized.
+- Failed audio starts report the playback error and clear stale transport state.
+- The lyrics editor can shift later line and word timestamps after one line start is edited. Lyric card exports recognize identical versions and save changed versions with a design and ratio suffix when the default name is occupied. Lyric sidecar saves replace files atomically and report storage errors instead of treating a cache-only write as success.
+- Synchronized lyrics display translations supplied by the source, including bilingual LRC. Automatic lookup can upgrade censored lyrics to an explicit match without replacing a pinned manual choice.
+- Albums, Artists, Genres, Folders, and Search wait for the current query before showing empty results. Library, playlist, queue, lyrics, duplicate review, and listening-stat views use compact status layouts so headings stay in place. Track Info actions share the available row width.
+- Preview a timestamp shift before saving, reopen the saved offset, and switch from editing to Find lyrics with a line or word timing preference. Playback settings can clear saved lyrics and their sidecars after confirmation.
+- Find lyrics uses consistent rows, truncates long results with hover details, and shows a single search indicator. Destructive controls follow the active theme.
+- Search ranks exact track-title matches ahead of broader album and metadata matches. Duplicate filtering now migrates the stored fingerprint schema and prepares hashes on first use, including after library or tag updates; Settings search ignores common filler words and includes the saved-lyrics cleanup action.
+
 ## [2.3.0]
 
 - **Cross-Platform Linux & macOS Support:** Added native Linux (`x86_64` `.AppImage` and `.tar.gz`) and macOS (`arm64` & `x64` self-signed `.app`/`.dmg`) builds, LibVLC dynamic library resolution, cross-platform HTTP/dialog/font backends (`ureq`, `rfd`, `ab_glyph`), desktop integration metadata (`music-player.desktop`), and unified cross-platform CI and release workflows aligned at `v2.3.0`.

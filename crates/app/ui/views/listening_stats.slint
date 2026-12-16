@@ -379,6 +379,7 @@ export component ListeningStatsView inherits Rectangle {
         content-width: self.visible-width;
         VerticalLayout {
             width: scroll.visible-width;
+            alignment: start;
             padding-left: 24px;
             padding-right: 24px;
             padding-top: 22px;
@@ -411,17 +412,18 @@ export component ListeningStatsView inherits Rectangle {
                 }
             }
 
-            if State.stats-loading : EmptyState { text: "Loading listening stats"; }
-            if State.stats-error != "" : EmptyState { text: State.stats-error; }
-            if !State.stats-loading && State.stats-error == "" : VerticalLayout {
+            if State.stats-loading || State.stats-error != "" : EmptyState {
+                text: State.stats-loading ? "Loading listening stats…" : State.stats-error;
+            }
+            if !State.stats-loading && State.stats-error == "" && State.stats-total-plays == "0" : EmptyState {
+                text: "No listening history yet";
+                subtitle: "Play a few tracks to see your listening stats.";
+            }
+            if !State.stats-loading && State.stats-error == "" && State.stats-total-plays != "0" : VerticalLayout {
                 spacing: 16px;
 
                 if State.stats-tracks.length > 0 : ListeningSpotlight {
                     item: State.stats-tracks[0];
-                }
-                if State.stats-tracks.length == 0 : EmptyState {
-                    text: "Your listening story starts here";
-                    subtitle: "Play a few tracks and your most played music will appear here.";
                 }
 
                 HorizontalLayout {

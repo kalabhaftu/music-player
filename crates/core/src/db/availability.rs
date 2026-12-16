@@ -37,7 +37,7 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
             "SELECT DISTINCT playlist_id FROM playlist_tracks WHERE track_path = ?1 COLLATE NOCASE",
         )?;
         let rows = stmt.query_map(params![path], |r| r.get::<_, String>(0))?;
-        affected.extend(rows.flatten());
+        affected.extend(rows.collect::<Result<Vec<_>>>()?);
     }
     affected.sort();
     affected.dedup();
@@ -68,7 +68,7 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
                 "SELECT track_path FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
             )?;
             let rows = stmt.query_map(params![playlist_id], |r| r.get::<_, String>(0))?;
-            rows.flatten().collect()
+            rows.collect::<Result<Vec<_>>>()?
         };
         conn.execute(
             "DELETE FROM playlist_tracks WHERE playlist_id = ?1",
@@ -86,7 +86,7 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
     let queue: Vec<String> = {
         let mut stmt = conn.prepare("SELECT track_path FROM playback_queue ORDER BY position")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        rows.flatten().collect()
+        rows.collect::<Result<Vec<_>>>()?
     };
     let queue: Vec<String> = queue
         .into_iter()
@@ -139,7 +139,8 @@ pub fn purge_deleted_tracks(conn: &Connection, paths: &[String]) -> Result<usize
             },
             queue_index: kept_before - 1,
         };
-        let payload = serde_json::to_string(&pruned).unwrap_or_default();
+        let payload = serde_json::to_string(&pruned)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         conn.execute(
             "INSERT INTO playback_session (id, payload) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
             params![payload],
