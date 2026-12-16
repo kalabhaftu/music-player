@@ -615,7 +615,7 @@ pub fn query_group_page(
     let (value_expr, artwork_expr, artist_expr, year_expr, where_name) = match column {
         "album" => (
             "musicplayer_album(t.display_album)",
-            "MAX(NULLIF(t.artwork_path, ''))",
+            "musicplayer_cover(t.artwork_path, t.title)",
             "COALESCE(NULLIF(MIN(t.album_artist), ''), MIN(t.artist))",
             "MIN(t.year)",
             "t.album",
@@ -878,7 +878,7 @@ pub fn get_track_paths_page(
             vec![value.trim_end_matches(['/', '\\']).to_string()],
         ),
         (Some("album"), Some(value)) => (
-            "SELECT path FROM tracks WHERE album = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?"
+            "SELECT path FROM album_members WHERE musicplayer_album(display_album) = musicplayer_album(?) COLLATE NOCASE AND unavailable=0 ORDER BY path LIMIT ? OFFSET ?"
                 .to_string(),
             vec![value.to_string()],
         ),
@@ -1010,11 +1010,11 @@ pub fn find_album_artwork(conn: &Connection, album: &str) -> Result<Option<Strin
         return Ok(None);
     }
     let mut stmt = conn.prepare(
-        "SELECT artwork_path FROM tracks WHERE album = ?1 COLLATE NOCASE AND artwork_path IS NOT NULL AND artwork_path != '' LIMIT 1",
+        "SELECT musicplayer_cover(artwork_path, title) FROM album_members
+         WHERE musicplayer_album(display_album) = musicplayer_album(?1) COLLATE NOCASE AND unavailable=0",
     )?;
-    let mut rows = stmt.query(rusqlite::params![trimmed])?;
-    if let Some(row) = rows.next()? {
-        let path: String = row.get(0)?;
+    let cover: Option<String> = stmt.query_row([trimmed], |row| row.get(0))?;
+    if let Some(path) = cover {
         if crate::cue::playable_exists(&path) {
             return Ok(Some(path));
         }

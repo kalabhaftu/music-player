@@ -1,9 +1,35 @@
 use rusqlite::{Connection, functions::FunctionFlags};
 use std::path::Path;
 
+// A download watermark or a duplicated single must not win just because
+// its cache filename sorts last. Each distinct song votes once per cover.
+struct AlbumCover;
+type Votes = std::collections::BTreeMap<String, std::collections::HashSet<String>>;
+
+impl rusqlite::functions::Aggregate<Votes, Option<String>> for AlbumCover {
+    fn init(&self, _: &mut rusqlite::functions::Context<'_>) -> rusqlite::Result<Votes> {
+        Ok(Votes::new())
+    }
+
+    fn step(&self, ctx: &mut rusqlite::functions::Context<'_>, votes: &mut Votes) -> rusqlite::Result<()> {
+        if let Some(path) = ctx.get::<Option<String>>(0)?.filter(|p| !p.is_empty()) {
+            votes.entry(path).or_default().insert(ctx.get::<String>(1)?.trim().to_lowercase());
+        }
+        Ok(())
+    }
+
+    fn finalize(&self, _: &mut rusqlite::functions::Context<'_>, votes: Option<Votes>) -> rusqlite::Result<Option<String>> {
+        Ok(votes.and_then(|v| v.into_iter().max_by_key(|(_, songs)| songs.len()).map(|(path, _)| path)))
+    }
+}
+
 /// Registers deterministic scalar helpers used by view queries
 /// (mirrors LibraryStore.Open's `musicplayer_directory` function).
 pub fn register_query_functions(conn: &Connection) -> rusqlite::Result<()> {
+    conn.create_aggregate_function(
+        "musicplayer_cover", 2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, AlbumCover,
+    )?;
     conn.create_scalar_function(
         "musicplayer_album",
         1,

@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Result};
 
-pub const SCHEMA_VERSION: i32 = 15;
+pub const SCHEMA_VERSION: i32 = 16;
 
 pub fn initialize_schema(conn: &Connection) -> Result<()> {
     // Migration gate (mirrors LibraryStore.cs): stamp PRAGMA user_version with the
@@ -9,7 +9,9 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
     let user_version: i32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap_or(0);
-    let _ = user_version;
+    if user_version < 16 {
+        conn.execute_batch("DROP VIEW IF EXISTS album_members;")?;
+    }
 
     // CREATE TABLE IF NOT EXISTS never adds columns to a database written by an
     // older build. Add the newer columns *before* their indexes are created, or
@@ -77,7 +79,9 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
               AND album NOT LIKE '%remaster%' AND album NOT LIKE '%(live%'
         ), releases AS (
             SELECT artwork_path, year, lead, name, count(DISTINCT lower(title)) AS songs,
-                   max(instr(lower(title), lower(name)) = 1) AS single_title
+                   max(lower(trim(title)) = lower(name)
+                       OR instr(lower(trim(title)), lower(name) || ' (') = 1
+                       OR instr(lower(trim(title)), lower(name) || ' feat') = 1) AS single_title
             FROM candidates WHERE lead NOT IN ('', 'unknown artist')
             GROUP BY artwork_path, year, lead, name COLLATE NOCASE
         ), ranked AS (
@@ -87,10 +91,14 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
             FROM releases
         ), corrections AS (
             SELECT c.path, winner.name FROM candidates c
-            JOIN ranked src USING(artwork_path, year, lead, name)
-            JOIN ranked winner USING(artwork_path, year, lead)
+            JOIN ranked src ON src.artwork_path=c.artwork_path AND src.year=c.year
+                AND src.lead=c.lead AND src.name=c.name COLLATE NOCASE
+            JOIN ranked winner ON winner.artwork_path=c.artwork_path AND winner.year=c.year
+                AND winner.lead=c.lead
             WHERE winner.place = 1 AND winner.ties = 1 AND winner.songs >= 3
-              AND winner.names >= 3 AND src.single_title = 1 AND src.songs < winner.songs
+              AND winner.names >= 3 AND src.single_title = 1
+              AND (src.songs * 2 <= winner.songs
+                   OR (winner.names >= 4 AND src.songs + 2 <= winner.songs))
         )
         SELECT t.*, coalesce(c.name, trim(t.album)) AS display_album
         FROM tracks t LEFT JOIN corrections c ON c.path = t.path;

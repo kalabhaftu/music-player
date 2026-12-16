@@ -3636,3 +3636,35 @@ fn queue_snapshot_rolls_back_when_an_insert_fails() {
     assert!(save_playback_queue(&conn, &replacement).is_err());
     assert_eq!(load_playback_queue(&conn).unwrap(), original);
 }
+
+#[test]
+fn album_cover_votes_ignore_copied_files_and_keep_legitimate_tracks() {
+    let store = LibraryStore::in_memory().unwrap();
+    for (index, title) in ["First", "Second", "Third", "Third", "Third"].iter().enumerate() {
+        let mut t = sample_track(&format!("track-{index}.mp3"), title, "Band", "Record");
+        t.artwork_path = Some(if index < 2 { "album.jpg" } else { "watermark.jpg" }.into());
+        store.upsert_track(&t).unwrap();
+    }
+    let (groups, total) = store.query_group_page("album", None, 0, 10, false).unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(groups[0].track_count, 5);
+    assert_eq!(groups[0].artwork_path.as_deref(), Some("album.jpg"));
+}
+
+#[test]
+fn shared_art_does_not_merge_a_title_prefix_or_another_artist() {
+    let store = LibraryStore::in_memory().unwrap();
+    for (i, (title, artist, album)) in [
+        ("Opening", "Band", "Record"), ("Middle", "Band", "Record"),
+        ("Finale", "Band", "Record"), ("Single (feat. Guest)", "Band", "Single"),
+        ("Moonlight", "Band", "Moon"), ("Other", "Different", "Other"),
+    ].into_iter().enumerate() {
+        let mut t = sample_track(&format!("{i}.mp3"), title, artist, album);
+        t.track_number = 0;
+        t.artwork_path = Some("shared.jpg".into());
+        store.upsert_track(&t).unwrap();
+    }
+    let (groups, _) = store.query_group_page("album", None, 0, 10, false).unwrap();
+    let names: Vec<_> = groups.iter().map(|g| (g.name.as_str(), g.track_count)).collect();
+    assert_eq!(names, [("Moon", 1), ("Other", 1), ("Record", 4)]);
+}
