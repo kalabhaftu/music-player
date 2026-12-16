@@ -302,28 +302,7 @@ pub fn count_tracks_under_root(conn: &Connection, root: &str) -> Result<i64> {
 }
 
 pub fn get_album_groups(conn: &Connection) -> Result<Vec<LibraryGroup>> {
-    let mut stmt = conn.prepare(
-        r#"
-        SELECT album, COUNT(*) as cnt, MAX(artwork_path), MAX(artist), MAX(year)
-        FROM tracks
-        WHERE album != ''
-        GROUP BY album COLLATE NOCASE
-        ORDER BY album COLLATE NOCASE ASC
-        "#,
-    )?;
-    let mut rows = stmt.query([])?;
-    let mut groups = Vec::new();
-    while let Some(row) = rows.next()? {
-        groups.push(LibraryGroup {
-            name: row.get(0)?,
-            track_count: row.get::<_, i64>(1)? as u32,
-            video_count: 0,
-            artwork_path: row.get(2)?,
-            artist: row.get(3)?,
-            year: row.get::<_, i64>(4).unwrap_or(0) as u32,
-        });
-    }
-    Ok(groups)
+    query_group_page(conn, "album", None, 0, u32::MAX, false).map(|(groups, _)| groups)
 }
 
 pub fn get_artist_groups(conn: &Connection) -> Result<Vec<LibraryGroup>> {
@@ -495,7 +474,7 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
     if let (Some(column), Some(value)) = (&query.group_column, &query.group_value) {
         match column.as_str() {
             "album" => {
-                clauses.push("(t.display_album = trim(?) COLLATE NOCASE OR trim(t.album) = trim(?) COLLATE NOCASE)".to_string());
+                clauses.push("(musicplayer_album(t.display_album) = musicplayer_album(?) COLLATE NOCASE OR trim(t.album) = trim(?) COLLATE NOCASE)".to_string());
                 params.extend([value.clone(), value.clone()]);
             }
             "artist" => {
@@ -547,6 +526,13 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
     (clauses.join(" AND "), params)
 }
 
+pub(super) fn distinct_recordings(source: &str, where_sql: &str) -> String {
+    format!("t.path IN (
+                SELECT MIN(t.path) FROM {source} t LEFT JOIN track_fingerprints f
+                ON f.path=t.path AND f.file_size=t.file_size AND f.modified_utc=t.modified_utc
+                WHERE {where_sql} GROUP BY COALESCE(f.sha256, 'path:' || t.path))")
+}
+
 /// Paginated track page for a view query: `(tracks, total_count)`.
 /// `hide_duplicates` only takes effect when a fingerprint cache exists.
 pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Track>, i64)> {
@@ -564,10 +550,7 @@ pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Tr
         // Choose the representative within this result, so an excluded folder
         // or non-favorite copy cannot hide the only matching track.
         if query.hide_duplicates {
-            where_sql = format!("t.path IN (
-                SELECT MIN(t.path) FROM {source} t LEFT JOIN track_fingerprints f
-                ON f.path=t.path AND f.file_size=t.file_size AND f.modified_utc=t.modified_utc
-                WHERE {where_sql} GROUP BY COALESCE(f.sha256, 'path:' || t.path))");
+            where_sql = distinct_recordings(source, &where_sql);
         }
         let order = if search_term.is_some() {
             format!(
@@ -631,7 +614,7 @@ pub fn query_group_page(
 ) -> Result<(Vec<LibraryGroup>, i64)> {
     let (value_expr, artwork_expr, artist_expr, year_expr, where_name) = match column {
         "album" => (
-            "t.display_album",
+            "musicplayer_album(t.display_album)",
             "MAX(NULLIF(t.artwork_path, ''))",
             "COALESCE(NULLIF(MIN(t.album_artist), ''), MIN(t.artist))",
             "MIN(t.year)",
@@ -710,7 +693,7 @@ pub fn query_group_page(
             GROUP BY value COLLATE NOCASE
         )
         SELECT value, cnt, video_cnt, artwork, artist, year FROM groups
-        ORDER BY value COLLATE NOCASE ASC
+        ORDER BY (value = ?{} COLLATE NOCASE) DESC, value COLLATE NOCASE ASC
         LIMIT ?{} OFFSET ?{}
         "#,
         value_expr,
@@ -720,6 +703,7 @@ pub fn query_group_page(
         artist_expr,
         year_expr,
         where_clause,
+        search_terms.len() + 3,
         search_terms.len() + 1,
         search_terms.len() + 2
     );
@@ -732,6 +716,8 @@ pub fn query_group_page(
         .collect();
     page_bound.push(&page_limit);
     page_bound.push(&page_offset);
+    let exact = search.unwrap_or_default().trim();
+    page_bound.push(&exact);
 
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params_from_iter(page_bound))?;

@@ -69,7 +69,7 @@ impl ReaderPool {
              PRAGMA mmap_size = 134217728;
              PRAGMA query_only = ON;",
         )?;
-        super::functions::register_query_functions(&conn);
+        super::functions::register_query_functions(&conn)?;
         Ok(conn)
     }
 
@@ -81,32 +81,26 @@ impl ReaderPool {
             });
         }
 
-        let count = self.created_count.load(Ordering::SeqCst);
-        if count < self.max_readers {
-            if self
-                .created_count
-                .compare_exchange(count, count + 1, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
+        // Competing readers may reserve different slots. Recheck capacity
+        // after a failed open, which returns a slot but sends no connection.
+        let conn = loop {
+            if self.created_count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < self.max_readers).then_some(count + 1)
+            }).is_ok() {
                 match Self::open_reader(&self.db_path) {
-                    Ok(conn) => {
-                        return Ok(PooledReader {
-                            conn: Some(conn),
-                            sender: self.sender.clone(),
-                        });
-                    }
-                    Err(e) => {
-                        self.created_count.fetch_sub(1, Ordering::SeqCst);
-                        return Err(e);
+                    Ok(conn) => break conn,
+                    Err(error) => {
+                        self.created_count.fetch_sub(1, Ordering::Release);
+                        return Err(error);
                     }
                 }
             }
-        }
-
-        let conn = self
-            .receiver
-            .recv()
-            .map_err(|_| rusqlite::Error::ExecuteReturnedResults)?;
+            match self.receiver.recv_timeout(std::time::Duration::from_millis(250)) {
+                Ok(conn) => break conn,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err(rusqlite::Error::InvalidQuery),
+            }
+        };
         Ok(PooledReader {
             conn: Some(conn),
             sender: self.sender.clone(),

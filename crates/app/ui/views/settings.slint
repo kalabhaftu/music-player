@@ -526,30 +526,14 @@ export component SettingsView inherits Rectangle {
     property <length> scroll-pos: max(0px, -settings-scroll.content-y);
     property <string> watched-section: State.settings-section;
     property <string> search-query: State.view == "Settings" ? State.view-search : "";
-    property <bool> has-any-match:
-        row-theme.is-match || row-accent.is-match
-        || (State.accent-mode == "Solid" && row-solid-bg.is-match)
-        || row-immersive-layout.is-match
-        || ((State.accent-mode == "ArtworkV2" || State.accent-mode == "Solid") && row-immersive-bg.is-match)
-        || row-custom-accent.is-match || row-accent-color.is-match
-        || row-transparent.is-match || row-transparency.is-match || row-mini-on-open.is-match
-        || row-motion.is-match || row-presets.is-match || row-indexed.is-match
-        || row-backups.is-match || row-dupes.is-match || row-col-artwork.is-match
-        || row-col-artist.is-match || row-col-album.is-match || row-col-added.is-match
-        || row-col-year.is-match || row-col-duration.is-match || row-col-fav.is-match
-        || row-autoplay.is-match || row-seekbar-style.is-match || row-ab-repeat.is-match || row-visualizer.is-match
-        || row-sleep.is-match || row-replaygain.is-match || row-gapless.is-match
-        || row-drop-queue.is-match || row-open-panel.is-match || row-auto-lyrics.is-match
-        || row-lyrics-provider.is-match || row-lyrics-style.is-match || row-seek-lyrics.is-match
-        || row-lyrics-storage.is-match || row-tray.is-match || row-nav-width.is-match
-        || row-browse-width.is-match || row-nav-order.is-match || row-updates.is-match
-        || row-version.is-match || row-privacy.is-match;
+    property <length> search-target: root.search-query == "" ? -1px : root.first-match-y();
+    property <bool> has-any-match: root.search-target >= 0px;
     changed watched-section => {
         root.scroll-only-to(self.watched-section);
     }
-    changed search-query => {
+    changed search-target => {
         if (self.search-query != "") {
-            let target-y = root.first-match-y();
+            let target-y = root.search-target;
             if (target-y >= 0px) {
                 settings-scroll.content-y = -max(0px, min(target-y - 14px, max(0px, settings-content.preferred-height - settings-scroll.visible-height)));
             }
@@ -564,7 +548,7 @@ export component SettingsView inherits Rectangle {
         root.scroll-pos >= library-section.y - 60px ? "Library" :
         "Appearance";
 
-    function first-match-y() -> length {
+    pure function first-match-y() -> length {
         if (row-theme.is-match) { return appearance-section.y + row-theme.y; }
         if (row-accent.is-match) { return appearance-section.y + row-accent.y; }
         if (State.accent-mode == "Solid" && row-solid-bg.is-match) { return appearance-section.y + row-solid-bg.y; }
@@ -608,6 +592,15 @@ export component SettingsView inherits Rectangle {
         if (row-updates.is-match) { return about-section.y + row-updates.y; }
         if (row-version.is-match) { return about-section.y + row-version.y; }
         if (row-privacy.is-match) { return about-section.y + row-privacy.y; }
+        if (Actions.setting-matches("Scan library rescan Find duplicates Rebuild index reconcile", root.search-query)) { return library-section.y + scan-actions.y; }
+        if (Actions.setting-matches("Music folders add remove watch files roots directories", root.search-query)) { return folders-section.y; }
+        if (Actions.setting-matches("Formats file types exclusions ignore directories extensions audio video select all mp3 flac wav mp4 mkv", root.search-query)) { return folders-section.y + exclusions.y; }
+        if (Actions.setting-matches("Equalizer EQ audio output device crossfade", root.search-query)) { return playback-section.y + eq-actions.y; }
+        if (Actions.setting-matches("Clear all saved lyrics remove delete files", root.search-query)) { return playback-section.y + lyrics-actions.y; }
+        if (Actions.setting-matches("Backup Back up restore library import export settings playlists", root.search-query)) { return system-section.y + backup-actions.y; }
+        if (Actions.setting-matches("Choose default music player apps open export logs restart app", root.search-query)) { return system-section.y + row-tray.y; }
+        if (Actions.setting-matches("About music player help keyboard shortcuts check updates github releases", root.search-query)) { return about-section.y; }
+        if (Actions.setting-matches("MIT license LGPL third party notices source code dependencies", root.search-query)) { return about-section.y + row-privacy.y; }
         return -1px;
     }
 
@@ -739,7 +732,7 @@ export component SettingsView inherits Rectangle {
                         row-theme := SettingComboRow {
                             label: "Color theme";
                             description: "System, light, or dark.";
-                            keywords: "appearance colour dark light system";
+                            keywords: "appearance colour dark light system System Light Dark";
                             search-query: root.search-query;
                             options: ["System", "Light", "Dark"];
                             value: State.theme;
@@ -748,7 +741,7 @@ export component SettingsView inherits Rectangle {
                         row-accent := SettingComboRow {
                             label: "Accent style";
                             description: State.transparent-window ? "Choose the accent for active controls; transparent surfaces stay neutral." : "Keep the Music Player lime, sample album artwork, or build an adaptive palette from a solid background color.";
-                            keywords: "color colour artwork theme palette v2 adaptive solid background";
+                            keywords: "color colour artwork theme palette v2 adaptive solid background Lime Album artwork Album artwork v2 Solid color";
                             search-query: root.search-query;
                             options: ["Lime", "Album artwork", "Album artwork v2", "Solid color"];
                             value: State.accent-mode == "Native" ? "Lime" : (State.accent-mode == "ArtworkV2" ? "Album artwork v2" : (State.accent-mode == "Solid" ? "Solid color" : "Album artwork"));
@@ -856,7 +849,7 @@ export component SettingsView inherits Rectangle {
                         row-immersive-layout := SettingComboRow {
                             label: "Immersive player layout";
                             description: "Choose the classic player or a larger artwork and lyrics layout.";
-                            keywords: "immersive player layout artwork lyrics v2";
+                            keywords: "immersive player layout artwork lyrics v2 Classic V2";
                             search-query: root.search-query;
                             options: ["Classic", "V2"];
                             value: State.immersive-layout;
@@ -868,7 +861,7 @@ export component SettingsView inherits Rectangle {
                             clip: true;
                             label: "Immersive background";
                             description: State.transparent-window ? "Unavailable while Transparent window is enabled." : "Use adaptive palette colors or the blurred album artwork backdrop.";
-                            keywords: "immersive background blurred adaptive v2";
+                            keywords: "immersive background blurred adaptive v2 Adaptive colors Blurred artwork";
                             search-query: root.search-query;
                             options: ["Adaptive colors", "Blurred artwork"];
                             value: State.immersive-v2-style == "Blurred" ? "Blurred artwork" : "Adaptive colors";
@@ -929,7 +922,7 @@ export component SettingsView inherits Rectangle {
                         row-motion := SettingComboRow {
                             label: "Navigation motion";
                             description: "Off is immediate. Subtle is the default; Expressive adds a little more travel.";
-                            keywords: "animation transition smooth subtle expressive";
+                            keywords: "animation transition smooth subtle expressive Off Subtle Expressive";
                             search-query: root.search-query;
                             options: ["Off", "Subtle", "Expressive"];
                             value: State.motion-style;
@@ -1050,7 +1043,7 @@ export component SettingsView inherits Rectangle {
                         }
 
                         Rectangle { height: 12px; }
-                        HorizontalLayout {
+                        scan-actions := HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
                             ActionBtn { label: "Scan library"; primary: true; clicked => { Actions.scan-library(); } }
@@ -1082,7 +1075,7 @@ export component SettingsView inherits Rectangle {
 
                         Rectangle { height: 1px; background: Palette.border; }
                         SectionTitle { text: "Formats & exclusions"; font-size: 12px; letter-spacing: 0px; }
-                        ExclusionsPanel { }
+                        exclusions := ExclusionsPanel { }
                     }
 
                     Rectangle { height: 1px; background: Palette.border; }
@@ -1163,7 +1156,7 @@ export component SettingsView inherits Rectangle {
                         row-seekbar-style := SettingComboRow {
                             label: "Seek bar style";
                             description: "Choose the standard progress bar or the flowing wave style for playback seek bars.";
-                            keywords: "seekbar seek bar progress wave wavy android player playback";
+                            keywords: "seekbar seek bar progress wave wavy android player playback Standard Wave";
                             search-query: root.search-query;
                             options: ["Standard", "Wave"];
                             value: State.seekbar-style;
@@ -1188,7 +1181,7 @@ export component SettingsView inherits Rectangle {
                         row-sleep := SettingComboRow {
                             label: "Sleep timer";
                             description: "Pause playback after the selected time. The timer resets when the app closes.";
-                            keywords: "sleep timer pause bedtime";
+                            keywords: "sleep timer pause bedtime Off End of track 5 minutes 15 minutes 30 minutes 45 minutes 1 hour 90 minutes 2 hours";
                             search-query: root.search-query;
                             options: ["Off", "End of track", "5 minutes", "15 minutes", "30 minutes", "45 minutes", "1 hour", "90 minutes", "2 hours"];
                             value: State.sleep-timer-choice;
@@ -1197,7 +1190,7 @@ export component SettingsView inherits Rectangle {
                         row-replaygain := SettingComboRow {
                             label: "ReplayGain";
                             description: "Apply saved track or album loudness tags during playback. Album mode keeps intentional level differences within an album.";
-                            keywords: "replaygain replay gain loudness normalize track album volume";
+                            keywords: "replaygain replay gain loudness normalize track album volume Off Track Album";
                             search-query: root.search-query;
                             options: ["Off", "Track", "Album"];
                             value: State.replay-gain-mode;
@@ -1214,7 +1207,7 @@ export component SettingsView inherits Rectangle {
                         row-drop-queue := SettingComboRow {
                             label: "Files dropped into the queue";
                             description: "Choose whether the queue drop zone inserts files after the current song or at the end.";
-                            keywords: "drag drop queue play next end files";
+                            keywords: "drag drop queue play next end files Play next End of queue";
                             search-query: root.search-query;
                             options: ["Play next", "End of queue"];
                             value: State.drop-queue-position;
@@ -1239,7 +1232,7 @@ export component SettingsView inherits Rectangle {
                         row-lyrics-provider := SettingComboRow {
                             label: "Automatic lyrics providers";
                             description: "Online sources receive track metadata. Lokal providers prefer word timing. Spicy Lyrics requires MUSIC_PLAYER_SPICY_LYRICS_KEY.";
-                            keywords: "lyrics provider online lrclib ovh";
+                            keywords: "lyrics provider online lrclib ovh LRCLIB LRCLIB + lyrics.ovh Lokal providers BiniLyrics BetterLyrics BetterLyrics Portato LyricsPlus Unison KuGou Spicy Lyrics lyrics.ovh";
                             search-query: root.search-query;
                             options: ["LRCLIB", "LRCLIB + lyrics.ovh", "Lokal providers", "BiniLyrics", "BetterLyrics", "BetterLyrics Portato", "LyricsPlus", "Unison", "KuGou", "Spicy Lyrics", "lyrics.ovh"];
                             value: State.lyrics-provider;
@@ -1248,7 +1241,7 @@ export component SettingsView inherits Rectangle {
                         row-lyrics-style := SettingComboRow {
                             label: "Lyrics style";
                             description: "Choose classic lines or highlight individual words when the lyrics include word timing.";
-                            keywords: "lyrics animation style karaoke word timing";
+                            keywords: "lyrics animation style karaoke word timing Classic Word by word";
                             search-query: root.search-query;
                             options: ["Classic", "Word by word"];
                             value: State.lyrics-style;
@@ -1265,20 +1258,20 @@ export component SettingsView inherits Rectangle {
                         row-lyrics-storage := SettingComboRow {
                             label: "Lyrics storage";
                             description: "Choose where manually saved lyrics are written. Automatically fetched lyrics are kept in the library cache.";
-                            keywords: "embed sidecar lrc file clear saved remove delete cleanup";
+                            keywords: "embed sidecar lrc file clear saved remove delete cleanup Embed in audio file Save beside audio file";
                             search-query: root.search-query;
                             options: ["Embed in audio file", "Save beside audio file"];
                             value: State.lyrics-embed ? "Embed in audio file" : "Save beside audio file";
                             changed(value) => { Actions.set-setting("lyrics-storage-mode", value == "Save beside audio file" ? "sidecar" : "embed"); }
                         }
                         Rectangle { height: 10px; }
-                        HorizontalLayout {
+                        eq-actions := HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
                             ActionBtn { label: "Equalizer & audio output"; clicked => { Actions.set-view("Audio", "", "", ""); } }
                         }
                         Rectangle { height: 10px; }
-                        HorizontalLayout {
+                        lyrics-actions := HorizontalLayout {
                             alignment: start;
                             ActionBtn {
                                 label: State.clearing-saved-lyrics ? "Clearing saved lyrics…" : "Clear all saved lyrics";
@@ -1305,7 +1298,7 @@ export component SettingsView inherits Rectangle {
                             wrap: word-wrap;
                         }
                         Rectangle { height: 6px; }
-                        HorizontalLayout {
+                        backup-actions := HorizontalLayout {
                             spacing: 8px;
                             alignment: start;
                             ActionBtn { label: "Back up library…"; clicked => { Actions.export-library-backup(); } }

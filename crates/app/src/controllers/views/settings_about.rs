@@ -14,7 +14,7 @@ impl App {
         let mut smart_cards: Vec<PlaylistCardItem> = smart_specs
             .iter()
             .map(|(view, description)| {
-                let query = match *view {
+                let mut query = match *view {
                     "Most Played" => TrackQuery {
                         most_played: true,
                         sort: TrackSort::PlayCount,
@@ -35,6 +35,7 @@ impl App {
                         ..TrackQuery::default()
                     },
                 };
+                query.hide_duplicates = self.should_hide_duplicates(view);
                 let count = self
                     .store
                     .query_track_page(&query)
@@ -56,6 +57,7 @@ impl App {
                 .store
                 .query_track_page(&TrackQuery {
                     extension_filter: Some(video_extensions),
+                    hide_duplicates: self.should_hide_duplicates("Videos"),
                     page_size: 1,
                     ..TrackQuery::default()
                 })

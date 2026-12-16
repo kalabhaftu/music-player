@@ -1,5 +1,6 @@
 use super::super::query_dispatcher::*;
 use crate::*;
+use slint::Model;
 
 
 
@@ -403,6 +404,10 @@ impl App {
             return;
         }
         if view == "Playlist" {
+            if !self.duplicate_fingerprints_ready && !self.ui.global::<State>().get_duplicate_load_failed()
+                && self.should_hide_duplicates("Songs") {
+                self.start_duplicate_load();
+            }
             self.publish_playlist(&playlist_id, &playing);
             self.ui
                 .global::<State>()
@@ -429,7 +434,7 @@ impl App {
         );
         if !self.duplicate_fingerprints_ready && !self.ui.global::<State>().get_duplicate_load_failed()
             && self.should_hide_duplicates("Songs")
-            && (track_view || matches!(view.as_str(), "Home" | "Albums" | "Artists" | "Genres" | "Folders"))
+            && (track_view || matches!(view.as_str(), "Home" | "Playlists" | "Albums" | "Artists" | "Genres" | "Folders"))
         {
             self.start_duplicate_load();
         }
@@ -644,20 +649,13 @@ impl App {
             .enumerate()
             .map(|(i, track)| self.track_to_ui(track, i as i32 + 1, playing))
             .collect();
-        let frequent = self.store.query_track_page(&TrackQuery {
-            most_played: true,
-            hide_duplicates: hide_dupes,
-            sort: TrackSort::PlayCount,
-            descending: true,
-            page_size: 12,
-            ..TrackQuery::default()
-        }).map(|(tracks, _)| tracks).unwrap_or_else(|err| {
-            LocalAppLog::shared().warning("home", &format!("Most played unavailable ({err})"));
-            Vec::new()
+        self.query_dispatcher.dispatch(QueryTask {
+            generation: self.query_generation,
+            epoch: self.library_epoch,
+            payload: QueryPayload::Home { hide_duplicates: hide_dupes },
+            store: self.store.clone(),
+            ui_weak: self.ui.as_weak(),
         });
-        let frequent_items = frequent.iter().filter(|t| !quick.iter().take(6).any(|q| q.path == t.path))
-            .take(6).enumerate().map(|(i, t)| self.track_to_ui(t, i as i32 + 1, playing)).collect::<Vec<_>>();
-        self.ui.global::<State>().set_home_most_played(ui_model(frequent_items).into());
         let mut album_seen = HashSet::new();
         let recent_album_items: Vec<HomeCardItem> = recent
             .iter()
@@ -682,7 +680,7 @@ impl App {
             })
             .collect();
 
-        let playlists = self.store.get_playlists().unwrap_or_default();
+        let playlists = &self.playlists;
         let mut library_cards: Vec<HomeCardItem> = Vec::new();
         let (library_title, library_view) = if !playlists.is_empty() {
             library_cards.extend(playlists.iter().take(5).map(|playlist| HomeCardItem {
@@ -731,6 +729,37 @@ impl App {
         state.set_home_library_card_rows(ui_model(chunk_home_cards(library_cards, 5)).into());
         state.set_home_library_title(ss(library_title));
         state.set_home_library_view(ss(library_view));
+    }
+
+    pub(crate) fn publish_discovery(&mut self, frequent: &[Track], added: &[Track], older: &[Track]) {
+        let state = self.ui.global::<State>();
+        if state.get_view() != "Home" { return; }
+        let mut seen = state.get_home_quick_tracks().iter().map(|item| item.id.to_string()).collect::<HashSet<_>>();
+        drop(state);
+        let playing = self.current.as_ref().map(|t| t.path.clone()).unwrap_or_default();
+        let mut cards = |tracks: &[&Track]| {
+            tracks.iter().filter(|t| seen.insert(t.id())).take(6).enumerate()
+                .map(|(i, t)| self.track_to_ui(t, i as i32 + 1, &playing)).collect::<Vec<_>>()
+        };
+        let repeat = cards(&frequent.iter().collect::<Vec<_>>());
+        let favorites = frequent.iter().take(10).collect::<Vec<_>>();
+        let suggested = cards(&added.iter().filter(|t| t.play_count == 0 && favorites.iter().any(|f|
+            (!t.genre.is_empty() && t.genre.eq_ignore_ascii_case(&f.genre))
+                || (!t.artist.is_empty() && t.artist.eq_ignore_ascii_case(&f.artist))
+        )).collect::<Vec<_>>());
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(30);
+        let rediscover = cards(&older.iter().filter(|t| t.last_played_utc.is_some_and(|time| time < cutoff)).collect::<Vec<_>>());
+        let mut albums = HashSet::new();
+        let added_cards = added.iter().filter(|t| !t.album.trim().is_empty()
+            && albums.insert(t.album.trim().to_lowercase())).take(5)
+            .map(|t| self.home_track_card(t, &t.album, &t.artist, "album", &playing)).collect::<Vec<_>>();
+        let state = self.ui.global::<State>();
+        state.set_home_most_played(ui_model(repeat).into());
+        state.set_home_suggested(ui_model(suggested).into());
+        state.set_home_rediscover(ui_model(rediscover).into());
+        state.set_home_added(ui_model(added_cards).into());
+        state.set_home_insight(ss(frequent.first().map(|t|
+            format!("Most played · {} · {} plays", t.title, t.play_count)).unwrap_or_default()));
     }
 
     pub(crate) fn home_track_card(

@@ -8,6 +8,7 @@
 
 mod controllers;
 mod lyrics_share;
+mod lyric_mask;
 mod native_io;
 mod os;
 mod os_associations;
@@ -269,6 +270,8 @@ pub(crate) struct App {
     pub(crate) lyrics_share_mode: bool,
     pub(crate) edit_target: Option<String>,
     pub(crate) edit_lyrics_original: String,
+    lyric_edits: Vec<(SharedString, i32, SharedString)>,
+    lyric_revision: usize,
     pub(crate) context_target: Option<String>,
     pub(crate) confirm_action: Option<ConfirmAction>,
     pub(crate) add_playlist_track: Option<String>,
@@ -457,6 +460,8 @@ impl App {
             lyrics_share_mode: false,
             edit_target: None,
             edit_lyrics_original: String::new(),
+            lyric_edits: Vec::new(),
+            lyric_revision: 0,
             context_target: None,
             confirm_action: None,
             add_playlist_track: None,
@@ -738,8 +743,15 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         let dq = drop_queue.clone();
         let dt = drop_timer.clone();
         let hover_app = app.clone();
+        let last_probe = std::cell::Cell::new(Instant::now());
         ui.window().on_winit_window_event(move |win, event| {
             match event {
+                WindowEvent::Focused(true) if last_probe.get().elapsed() >= Duration::from_secs(15) => {
+                    if let Ok(app) = a.try_borrow() {
+                        last_probe.set(Instant::now());
+                        app.probe_index(true);
+                    }
+                }
                 WindowEvent::CursorMoved { position, .. }
                     if a.borrow().ui.global::<State>().get_file_drop_visible() =>
                 {

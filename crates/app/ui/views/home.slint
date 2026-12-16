@@ -242,6 +242,26 @@ export component HomeView inherits Rectangle {
                     HomeCardGrid { items: State.home-recent-albums; }
                 }
 
+                if State.home-suggested.length > 0 : VerticalLayout {
+                    spacing: 13px;
+                    HomeSectionHeader { title: "Based on your listening"; view: "Songs"; }
+                    HomeQuickGrid { items: State.home-suggested; }
+                }
+                if State.home-added.length > 0 : VerticalLayout {
+                    spacing: 13px;
+                    HomeSectionHeader { title: "Recently added albums"; view: "Albums"; }
+                    HomeCardGrid { items: State.home-added; }
+                }
+                if State.home-rediscover.length > 0 : VerticalLayout {
+                    spacing: 13px;
+                    HomeSectionHeader { title: "Rediscover"; view: "Recently Played"; }
+                    HomeQuickGrid { items: State.home-rediscover; }
+                }
+                if State.home-insight != "" : Text {
+                    text: State.home-insight;
+                    color: Palette.muted;
+                    overflow: elide;
+                }
                 if State.home-most-played.length > 0 : VerticalLayout {
                     spacing: 13px;
                     HomeSectionHeader { title: "On repeat"; view: "Most Played"; }

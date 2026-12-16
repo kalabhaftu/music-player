@@ -4,6 +4,7 @@ version = "2.3.0"
 edition = "2021"
 
 [dependencies]
+ab_glyph = "0.2"
 music-player-core = { path = "../core" }
 slint = { version = "1.18.1", features = ["raw-window-handle-06", "unstable-winit-030"] }
 raw-window-handle = "0.6.2"
@@ -54,7 +55,6 @@ windows-sys = { version = "0.60", features = [
 [target.'cfg(not(windows))'.dependencies]
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 rfd = "0.15"
-ab_glyph = "0.2"
 
 [build-dependencies]
 slint-build = "1.18.1"

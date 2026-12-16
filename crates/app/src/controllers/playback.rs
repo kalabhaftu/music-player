@@ -680,6 +680,11 @@ impl App {
 
     pub(crate) fn poll_crossfade(&mut self) {
         let Some(outcome) = self.engine.poll_crossfade() else {
+            // A stop or media replacement can discard the fade machine between ticks.
+            // Only a live fade should keep the 20 ms polling timer running.
+            if !self.engine.crossfade_active() {
+                self.cancel_crossfade();
+            }
             return;
         };
         let path = self.crossfade_target_path.clone().unwrap_or_default();
@@ -771,7 +776,7 @@ impl App {
 
     pub(crate) fn cancel_crossfade(&mut self) {
         self.crossfade_timer.stop();
-        self.crossfade_target_path = None;
+        let target = self.crossfade_target_path.take();
         if !self.crossfade_in_progress {
             return;
         }
@@ -780,7 +785,7 @@ impl App {
             self.crossfade_source_index = None;
             self.crossfade_failure_source = None;
             self.listening.reset_for_track();
-            if let Some(path) = self.current.as_ref().map(|t| t.path.clone()) {
+            if let Some(path) = target {
                 if let Some(track) = self.resolve_track(&path) {
                     self.update_current_track(&track);
                 }

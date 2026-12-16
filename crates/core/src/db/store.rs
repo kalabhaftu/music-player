@@ -91,7 +91,7 @@ impl LibraryStore {
     pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         schema::initialize_schema(&conn)?;
-        super::functions::register_query_functions(&conn);
+        super::functions::register_query_functions(&conn)?;
 
         Ok(Self {
             inner: Arc::new(StoreInner::Memory {
@@ -376,6 +376,23 @@ impl LibraryStore {
         let page = tracks::query_track_page(&snapshot, query)?;
         snapshot.commit()?;
         Ok(page)
+    }
+
+    /// Read the metadata keys for a page in one pass over the derived album view.
+    pub fn album_members_for_page(&self, groups: &[LibraryGroup]) -> Result<Vec<(String, String, String, u64)>> {
+        if groups.is_empty() { return Ok(Vec::new()); }
+        let conn = self.read_conn()?;
+        let slots = vec!["?"; groups.len()].join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT musicplayer_album(display_album), path, modified_utc, file_size
+             FROM album_members WHERE unavailable = 0
+             AND musicplayer_album(display_album) COLLATE NOCASE IN ({slots})
+             ORDER BY track_number, path"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(groups.iter().map(|g| &g.name)), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+        rows.collect()
     }
 
     pub fn query_group_page(

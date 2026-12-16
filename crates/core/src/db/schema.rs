@@ -334,7 +334,7 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
 
     conn.execute(&format!("PRAGMA user_version = {}", SCHEMA_VERSION), [])?;
 
-    super::functions::register_query_functions(conn);
+    super::functions::register_query_functions(conn)?;
     deduplicate_verbatim_paths(conn)?;
 
     Ok(())

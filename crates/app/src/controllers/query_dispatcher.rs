@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 pub(crate) enum QueryPayload {
+    Home { hide_duplicates: bool },
     TrackPage {
         query: TrackQuery,
         view: String,
@@ -36,6 +37,7 @@ pub(crate) enum QueryPayload {
 }
 
 pub(crate) enum QueryResult {
+    Home { frequent: Vec<Track>, added: Vec<Track>, older: Vec<Track> },
     PageFailed {
         view: String,
         error: String,
@@ -107,6 +109,7 @@ impl QueryDispatcher {
             .spawn(move || {
                 Self::worker_loop(worker_state, worker_gen);
             })
+            .map_err(|error| LocalAppLog::shared().error("library-query", "Could not start query worker", Some(&error)))
             .ok();
 
         Self {
@@ -117,6 +120,16 @@ impl QueryDispatcher {
     }
 
     pub(crate) fn dispatch(&self, task: QueryTask) {
+        if self.worker.as_ref().is_none_or(|worker| worker.is_finished()) {
+            if let Some(ui) = task.ui_weak.upgrade() {
+                let state = ui.global::<State>();
+                state.set_page_loading(false);
+                state.set_page_load_failed(true);
+                state.set_duplicate_loading(false);
+                state.set_duplicate_load_failed(true);
+            }
+            return;
+        }
         self.latest_generation
             .store(task.generation, Ordering::Release);
         let (lock, cvar) = &*self.state;
@@ -164,6 +177,25 @@ impl QueryDispatcher {
 
             // Run database query off the UI thread using the LibraryStore reader pool
             let result = match task.payload {
+                QueryPayload::Home { hide_duplicates } => {
+                    let load = |sort, most_played, recently_played, descending| {
+                        if task.generation < latest_gen.load(Ordering::Acquire) {
+                            return Vec::new();
+                        }
+                        task.store.query_track_page(&TrackQuery {
+                            hide_duplicates, sort, most_played, recently_played, descending,
+                            page_size: 48, ..TrackQuery::default()
+                        }).map(|(tracks, _)| tracks).unwrap_or_else(|error| {
+                            LocalAppLog::shared().warning("home", &format!("Home query failed ({error})"));
+                            Vec::new()
+                        })
+                    };
+                    QueryResult::Home {
+                        frequent: load(TrackSort::PlayCount, true, false, true),
+                        added: load(TrackSort::Added, false, false, true),
+                        older: load(TrackSort::LastPlayed, false, true, false),
+                    }
+                }
                 QueryPayload::TrackPage {
                     query,
                     view,
@@ -199,73 +231,29 @@ impl QueryDispatcher {
                     };
                     let mut categories = Vec::new();
                     if view == "Albums" {
-                        for group in &groups {
-                            if task.generation < latest_gen.load(Ordering::Acquire) {
-                                break;
-                            }
-                            let mut category = None;
-                            let mut offset = 0;
-                            loop {
-                                let query = TrackQuery {
-                                    group_column: Some("album".into()),
-                                    group_value: Some(group.name.clone()),
-                                    page_size: 100,
-                                    offset,
-                                    ..TrackQuery::default()
-                                };
-                                let (tracks, total) =
-                                    task.store.query_track_page(&query).unwrap_or_default();
-                                if tracks.is_empty() {
-                                    break;
+                        let members = match task.store.album_members_for_page(&groups) {
+                            Ok(rows) => rows,
+                            Err(error) => break 'group_page QueryResult::PageFailed { view, error: error.to_string() },
+                        };
+                        let mut types = std::collections::HashMap::new();
+                        for (album, path, modified, size) in members {
+                            if task.generation < latest_gen.load(Ordering::Acquire) { break; }
+                            let key = album.to_ascii_lowercase();
+                            if types.contains_key(&key) { continue; }
+                            let category = match release_cache.get(&path) {
+                                Some((stamp, bytes, value)) if stamp == &modified && bytes == &size => *value,
+                                _ => {
+                                    let value = music_player_core::metadata::read_release_category(Path::new(&path));
+                                    if release_cache.len() >= RELEASE_CACHE_MAX_ENTRIES { release_cache.clear(); }
+                                    release_cache.insert(path, (modified, size, value));
+                                    value
                                 }
-                                for track in &tracks {
-                                    if task.generation < latest_gen.load(Ordering::Acquire) {
-                                        break;
-                                    }
-                                    let cached = release_cache.get(&track.path).copied();
-                                    let found = match cached {
-                                        Some((modified, size, value))
-                                            if modified == track.modified_utc
-                                                && size == track.file_size =>
-                                        {
-                                            value
-                                        }
-                                        _ => {
-                                            let value =
-                                                music_player_core::metadata::read_release_category(
-                                                    Path::new(&track.path),
-                                                );
-                                            if cached.is_none()
-                                                && release_cache.len()
-                                                    >= RELEASE_CACHE_MAX_ENTRIES
-                                            {
-                                                // This metadata cache is an optimization only.
-                                                // Keep lookups O(1) and clear it rarely rather than
-                                                // doing a linear LRU search on every album row.
-                                                release_cache.clear();
-                                            }
-                                            release_cache.insert(
-                                                track.path.clone(),
-                                                (track.modified_utc, track.file_size, value),
-                                            );
-                                            value
-                                        }
-                                    };
-                                    if let Some(found) = found {
-                                        category = Some(found);
-                                        break;
-                                    }
-                                }
-                                offset += tracks.len() as u32;
-                                if category.is_some()
-                                    || offset as i64 >= total
-                                    || task.generation < latest_gen.load(Ordering::Acquire)
-                                {
-                                    break;
-                                }
-                            }
-                            categories.push(category.unwrap_or("Unknown").to_string());
+                            };
+                            if let Some(value) = category { types.insert(key, value); }
                         }
+                        categories.extend(groups.iter().map(|g| {
+                            types.get(&g.name.to_ascii_lowercase()).copied().unwrap_or("Unknown").to_owned()
+                        }));
                     }
                     QueryResult::GroupPage {
                         view,
@@ -407,6 +395,7 @@ impl QueryDispatcher {
 impl Drop for QueryDispatcher {
     fn drop(&mut self) {
         let (lock, cvar) = &*self.state;
+        self.cancel_below(u64::MAX);
         if let Ok(mut guard) = lock.lock() {
             guard.shutdown = true;
             cvar.notify_all();

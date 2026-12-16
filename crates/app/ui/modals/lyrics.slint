@@ -247,6 +247,11 @@ export component FindLyricsModal inherits Rectangle {
 }
 
 export component EditLyricsModal inherits Rectangle {
+    property <bool> shift-following: false;
+    function adjust(delta: int) {
+        let next = Actions.stamp-lyric-position(editor.caret, delta, root.shift-following);
+        editor.jump(next);
+    }
     VerticalLayout {
         spacing: 0px;
 
@@ -282,7 +287,7 @@ export component EditLyricsModal inherits Rectangle {
                     alignment: end;
                     ActionBtn {
                         label: "Stamp at \{State.current-time}";
-                        clicked => { let next = Actions.stamp-lyric-position(editor.caret); editor.jump(next); }
+                        clicked => { root.adjust(0); }
                     }
                 }
 
@@ -317,24 +322,39 @@ export component EditLyricsModal inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
                 alignment: start;
+                ActionBtn { label: State.is-playing ? "Pause" : "Play"; clicked => { Actions.toggle-play(); } }
+                ActionBtn { label: "Previous"; clicked => { editor.jump(Actions.lyric-cursor(editor.text, editor.caret, -1)); } }
+                Text { text: "Line \{Actions.lyric-cursor(editor.text, editor.caret, 0)}"; color: Palette.text; vertical-alignment: center; }
+                ActionBtn { label: "Next"; clicked => { editor.jump(Actions.lyric-cursor(editor.text, editor.caret, 1)); } }
+                ActionBtn { label: "-100 ms"; clicked => { root.adjust(-100); } }
+                ActionBtn { label: "+100 ms"; clicked => { root.adjust(100); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
                 ActionBtn {
-                    label: "Shift following lines";
-                    clicked => { Actions.preview-lyric-calibration(); }
+                    label: root.shift-following ? "Adjust this and later lines" : "Adjust this line only";
+                    primary: root.shift-following;
+                    clicked => { root.shift-following = !root.shift-following; }
                 }
-                ActionBtn { label: "Undo"; clicked => { editor.undo-edit(); } }
-                ActionBtn { label: "Redo"; clicked => { editor.redo-edit(); } }
-                Text {
-                    text: "Click a line to stamp it at playback time. Shift after one edit to preserve later intervals.";
-                    color: Palette.muted;
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                    wrap: word-wrap;
+                ActionBtn {
+                    label: "Apply typed shift";
+                    clicked => { Actions.lyric-history(0, editor.caret); Actions.preview-lyric-calibration(); Actions.lyric-history(0, editor.caret); }
                 }
+                ActionBtn { label: "Undo"; clicked => { editor.jump(Actions.lyric-history(-1, editor.caret)); } }
+                ActionBtn { label: "Redo"; clicked => { editor.jump(Actions.lyric-history(1, editor.caret)); } }
             }
 
+            Text {
+                color: Palette.muted;
+                font-size: 11px;
+                text: "Select a line and stamp to advance. After typing one new start time, apply its shift to later lines.";
+                wrap: word-wrap;
+            }
             editor := ModalTextArea {
                 vertical-stretch: 1;
-                min-height: 240px;
+                min-height: 142px;
+                edited(value) => { Actions.lyric-history(0, self.caret); }
                 monospace: true;
                 placeholder: "Enter lyrics or paste [mm:ss.xx] timestamped LRC text";
                 text <=> State.edit-lyrics-text;

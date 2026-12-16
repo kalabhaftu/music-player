@@ -226,7 +226,21 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>()
-            .on_stamp_lyric_position(move |caret| a.borrow_mut().stamp_lyric_position(caret));
+            .on_stamp_lyric_position(move |caret, delta, shift| a.borrow_mut().stamp_lyric_position(caret, delta, shift));
+    }
+    ui.global::<Actions>().on_lyric_mask(crate::lyric_mask::render);
+    ui.global::<Actions>().on_lyric_cursor(|text, caret, direction| {
+        let at = text.floor_char_boundary((caret.max(0) as usize).min(text.len()));
+        let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+        match direction {
+            -1 => text[..start.saturating_sub(1)].rfind('\n').map_or(0, |i| i + 1) as i32,
+            1 => text[at..].find('\n').map_or(start, |i| at + i + 1) as i32,
+            _ => 1 + text[..at].bytes().filter(|&b| b == b'\n').count() as i32,
+        }
+    });
+    {
+        let a = app.clone();
+        ui.global::<Actions>().on_lyric_history(move |direction, caret| a.borrow_mut().lyric_history(direction, caret));
     }
     {
         let a = app.clone();

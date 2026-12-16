@@ -205,29 +205,22 @@ export component SyncedLyricsList inherits Rectangle {
                         property <bool> soften: line-box.line-blur > 0px && !line.selected
                             && line-box.y + flickable.content-y < flickable.height
                             && line-box.y + line-box.height + flickable.content-y > 0px;
-                        if self.soften : Rectangle {
-                            cache-rendering-hint: true;
+                        property <image> empty-mask;
+                        property <image> mask: self.soften
+                            ? Actions.lyric-mask(line.text, round(self.width / 1px), round(self.height / 1px),
+                                round(root.inactive-font-size / 1px), root.left-aligned, round(line-box.line-blur / 1px * 10))
+                            : self.empty-mask;
+                        if self.mask.width > 0 : Image {
+                            width: 100%;
+                            height: 100%;
+                            source: parent.mask;
+                            image-fit: fill;
+                            colorize: root.inactive-color;
                             opacity: line-ta.has-hover ? 0.9 : line-box.falloff-opacity;
-                            // Keep samples close enough to avoid separated outlines on large text.
-                            for tap in 25 : Text {
-                                x: (Math.mod(tap, 5) - 2) * line-box.line-blur / 2;
-                                y: (Math.floor(tap / 5) - 2) * line-box.line-blur / 2;
-                                width: parent.width;
-                                height: parent.height;
-                                text: line.text;
-                                color: root.inactive-color;
-                                property <float> dx: Math.mod(tap, 5) - 2;
-                                property <float> dy: Math.floor(tap / 5) - 2;
-                                opacity: 0.16 / (1 + 0.48 * (dx * dx + dy * dy));
-                                font-size: root.inactive-font-size;
-                                font-weight: root.inactive-font-weight;
-                                vertical-alignment: center;
-                                horizontal-alignment: root.left-aligned ? left : center;
-                                wrap: word-wrap;
-                            }
+                            animate opacity { duration: root.lyric-transition; }
                         }
                         regular-text := Text {
-                            visible: !parent.soften;
+                            visible: parent.mask.width == 0;
                             width: 100%;
                             text: line.text;
                             color: line-box.is-current ? root.active-color : root.inactive-color;

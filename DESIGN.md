@@ -131,3 +131,10 @@ Untimed lyrics scroll by moving the viewport over fixed rows. Keep text metrics 
 Keep lyric results left aligned with a reserved trailing timing badge. Clip long titles and details to one line each, and show the full value on hover when it is clipped. While a search runs, disable Search and show its progress once in the results area.
 
 Destructive buttons and menu items use the active palette. Stronger borders or label weight can distinguish them, while the verb and confirmation communicate what the action removes. Error and availability indicators retain their status colors.
+
+
+### Lyrics editing and discovery
+
+- Keep the current line number, playback, stamp, and timing controls together. Stamping advances to the next non-empty line. Nudging stays on the selected line. Shifting later lines is opt-in.
+- Keep the focused lyric native and sharp. Reuse bounded alpha masks for visible inactive lines only. Preserve native text when a font, script, or wrap cannot be rendered safely.
+- Home recommendations use listening history on the device. Hide empty sections. Keep user-authored queue and playlist repetitions intact when filtering automatic lists.

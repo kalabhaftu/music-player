@@ -868,13 +868,28 @@ impl App {
                     .words
                     .first()
                     .map_or(0, |word| word.text.len() - word.text.trim_start().len());
-                line.words
-                    .iter()
-                    .take_while(|word| word.time_ms <= adjusted)
-                    .map(|word| word.text.len())
-                    .sum::<usize>()
-                    .saturating_sub(leading)
-                    .min(line.text.len()) as i32
+                let mut bytes = 0;
+                for (index, word) in line.words.iter().enumerate() {
+                    if adjusted < word.time_ms { break; }
+                    let next = line.words.get(index + 1).map(|w| w.time_ms);
+                    let end = word.end_ms.filter(|&end| end > word.time_ms)
+                        .or_else(|| next.or(line.end_ms)
+                            .or_else(|| active.and_then(|i| doc.lines.get(i + 1)).map(|l| l.time_ms))
+                            .map(|end| end.min(word.time_ms.saturating_add(1200))))
+                        .unwrap_or(word.time_ms)
+                        .min(next.unwrap_or(u64::MAX));
+                    if adjusted < end {
+                        let body = word.text.trim_start();
+                        let count = body.chars().count();
+                        let shown = 1 + (u128::from(adjusted - word.time_ms) * count as u128
+                            / u128::from(end - word.time_ms)) as usize;
+                        bytes += word.text.len() - body.len()
+                            + body.char_indices().nth(shown).map_or(body.len(), |(i, _)| i);
+                        break;
+                    }
+                    bytes += word.text.len();
+                }
+                line.text.floor_char_boundary(bytes.saturating_sub(leading).min(line.text.len())) as i32
             })
         } else {
             0

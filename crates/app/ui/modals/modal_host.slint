@@ -49,7 +49,7 @@ export component ModalHost inherits Rectangle {
     in property <length> scrollable-height:
         State.modal == "smart-playlist" ? min(490px, root.height - 48px) :
         State.modal == "update" ? min(600px, root.height - 48px) :
-        State.modal == "edit-lyrics" ? min(580px, root.height - 48px) :
+        State.modal == "edit-lyrics" ? min(650px, root.height - 48px) :
         State.modal == "help" ? min(560px, root.height - 48px) :
         State.modal == "find-lyrics" ? min(520px, root.height - 48px) :
         State.modal == "tags" ? min(600px, root.height - 48px) :

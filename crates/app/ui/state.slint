@@ -41,6 +41,10 @@ export global State {
     in property <[GroupItem]> search-artists;
     in property <[PlaylistCardItem]> search-playlists;
     in property <[TrackItem]> home-most-played;
+    in property <[TrackItem]> home-suggested;
+    in property <[TrackItem]> home-rediscover;
+    in property <[HomeCardItem]> home-added;
+    in property <string> home-insight;
     in property <[TrackItem]> home-quick-tracks;
     in property <[HomeCardItem]> home-recent-albums;
     in property <[HomeCardItem]> home-library-cards;
@@ -499,7 +503,10 @@ export global Actions {
     callback open-edit-lyrics();
     callback save-lyrics(string, bool, string); // text, sidecar, offset
     callback remove-lyrics();
-    callback stamp-lyric-position(int) -> int;
+    callback stamp-lyric-position(int, int, bool) -> int;
+    callback lyric-history(int, int) -> int;
+    pure callback lyric-mask(string, int, int, int, bool, int) -> image;
+    pure callback lyric-cursor(string, int, int) -> int;
     callback preview-lyric-calibration();
     callback find-from-lyric-editor();
     callback clear-saved-lyrics();

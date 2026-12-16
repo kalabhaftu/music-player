@@ -104,23 +104,37 @@ impl App {
     }
 
     pub(crate) fn refresh_index_visibility(&self) {
+        self.probe_index(false);
+    }
+
+    pub(crate) fn probe_index(&self, offline_only: bool) {
         let availability = self.availability.clone();
-        std::thread::spawn(move || match availability.refresh_visibility() {
-            Ok(0) => {}
-            Ok(count) => {
-                LocalAppLog::shared().info("availability", &format!("Updated {count} availability flags"));
-                let _ = slint::invoke_from_event_loop(|| {
-                    crate::with_app(|app| {
-                        app.track_cache.clear();
-                        app.invalidate_duplicate_fingerprints();
-                        app.invalidate_view_caches();
-                        app.refresh_playlists();
-                        app.refresh_view();
-                        app.publish_about();
+        std::thread::spawn(move || {
+            static PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _guard = if offline_only {
+                let Ok(guard) = PROBE.try_lock() else { return };
+                guard
+            } else {
+                PROBE.lock().unwrap_or_else(|e| e.into_inner())
+            };
+            let result = if offline_only { availability.refresh_offline_paths() } else { availability.refresh_visibility() };
+            match result {
+                Ok(0) => {}
+                Ok(count) => {
+                    LocalAppLog::shared().info("availability", &format!("Updated {count} availability flags"));
+                    let _ = slint::invoke_from_event_loop(|| {
+                        crate::with_app(|app| {
+                            app.track_cache.clear();
+                            app.invalidate_duplicate_fingerprints();
+                            app.invalidate_view_caches();
+                            app.refresh_playlists();
+                            app.refresh_view();
+                            app.publish_about();
+                        });
                     });
-                });
+                }
+                Err(err) => LocalAppLog::shared().warning("availability", &err.to_string()),
             }
-            Err(err) => LocalAppLog::shared().warning("availability", &err.to_string()),
         });
     }
 

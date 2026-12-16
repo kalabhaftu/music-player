@@ -97,7 +97,7 @@ impl TrackAvailabilityService {
                         .iter()
                         .any(|prefix| is_ancestor_directory(prefix, path))
                     {
-                        let _ = self.store.set_track_unavailable(path, true);
+                        self.flag_unavailable(path);
                         unavailable += 1;
                         continue;
                     }
@@ -115,14 +115,20 @@ impl TrackAvailabilityService {
                     {
                         removed_from_page.push(path.clone());
                     } else {
-                        let _ = self.store.set_track_unavailable(path, true);
+                        self.flag_unavailable(path);
                         unavailable += 1;
                     }
                 }
 
                 if !removed_from_page.is_empty() {
-                    let _ = self.store.purge_deleted_tracks(&removed_from_page);
-                    removed.extend(removed_from_page);
+                    match self.store.purge_deleted_tracks(&removed_from_page) {
+                        Ok(0) => break,
+                        Ok(_) => removed.extend(removed_from_page),
+                        Err(error) => {
+                            crate::LocalAppLog::shared().error("scanner", "Could not remove missing tracks", Some(&error));
+                            break;
+                        }
+                    }
                     // Deletions collapse the ordered result set; revisit this
                     // page's offset so the shifted tracks are not skipped.
                 } else {
@@ -152,8 +158,10 @@ impl TrackAvailabilityService {
             })
             .collect();
         if !orphaned.is_empty() {
-            let _ = self.store.purge_deleted_tracks(&orphaned);
-            removed.extend(orphaned);
+            match self.store.purge_deleted_tracks(&orphaned) {
+                Ok(_) => removed.extend(orphaned),
+                Err(error) => crate::LocalAppLog::shared().error("scanner", "Could not reconcile orphan tracks", Some(&error)),
+            }
         }
 
         if !removed.is_empty() {
@@ -169,10 +177,13 @@ impl TrackAvailabilityService {
     /// Marks a single track unavailable; purges it when the file is confirmed
     /// missing (`MarkUnavailable`). Returns the confirmed-missing verdict.
     pub fn mark_unavailable(&self, path: &str) -> bool {
-        let _ = self.store.set_track_unavailable(path, true);
+        self.flag_unavailable(path);
         let confirmed_missing = self.is_confirmed_missing_file(path);
         if confirmed_missing {
-            let _ = self.store.purge_deleted_tracks(&[path.to_string()]);
+            if let Err(error) = self.store.purge_deleted_tracks(&[path.to_string()]) {
+                crate::LocalAppLog::shared().error("scanner", "Could not purge missing track", Some(&error));
+                return false;
+            }
             self.prune_artwork();
         }
         confirmed_missing
@@ -197,14 +208,22 @@ impl TrackAvailabilityService {
     /// Probe all indexed paths, including tracks opened outside watched roots.
     /// Release the database reader before probing slow or disconnected drives.
     pub fn refresh_visibility(&self) -> rusqlite::Result<usize> {
+        self.probe_paths(false)
+    }
+
+    pub fn refresh_offline_paths(&self) -> rusqlite::Result<usize> {
+        self.probe_paths(true)
+    }
+
+    fn probe_paths(&self, offline_only: bool) -> rusqlite::Result<usize> {
         let mut after = String::new();
         let mut changed = 0;
         loop {
             let page = {
                 let conn = self.store.read_conn()?;
                 let mut stmt = conn.prepare("SELECT path, unavailable, modified_utc FROM tracks
-                    WHERE path > ?1 ORDER BY path LIMIT ?2")?;
-                let rows = stmt.query_map(rusqlite::params![after, PAGE_SIZE], |r|
+                    WHERE path > ?1 AND (?3 = 0 OR unavailable = 1) ORDER BY path LIMIT ?2")?;
+                let rows = stmt.query_map(rusqlite::params![after, PAGE_SIZE, offline_only], |r|
                     Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?)))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             };
@@ -288,6 +307,12 @@ impl TrackAvailabilityService {
         self.store
             .clear_unavailable_tracks_that_exist()
             .unwrap_or_default()
+    }
+
+    fn flag_unavailable(&self, path: &str) {
+        if let Err(error) = self.store.set_track_unavailable(path, true) {
+            crate::LocalAppLog::shared().error("scanner", "Could not update track availability", Some(&error));
+        }
     }
 
     fn is_confirmed_missing_file(&self, path: &str) -> bool {

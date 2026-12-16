@@ -4,6 +4,11 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- Edit lyrics with line navigation, playback, 100 ms adjustments, optional shifts of later lines and undo/redo. Timed words now highlight progressively and inactive lines reuse blurred text.
+- Home adds recently added albums, listening suggestions, rediscovery and a most-played insight. Settings search includes more actions and dropdown values.
+- Group disc-number variants, prioritize exact album matches and apply duplicate hiding to smart playlists and their counts. Recheck offline tracks when returning to the player.
+- Reduce repeated album queries and rejected lyrics requests. Report failed background writes and avoid repeatedly scanning a page after failed cleanup.
+
 - Hide unreachable tracks across the library on startup, rescan and failed playback. Retain offline folder settings for reconnection.
 - Group likely split albums using matching artwork, lead artist, year and track titles without modifying embedded tags. Limit concurrent LyricsPlus mirror requests.
 

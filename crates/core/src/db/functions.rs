@@ -3,7 +3,21 @@ use std::path::Path;
 
 /// Registers deterministic scalar helpers used by view queries
 /// (mirrors LibraryStore.Open's `musicplayer_directory` function).
-pub fn register_query_functions(conn: &Connection) {
+pub fn register_query_functions(conn: &Connection) -> rusqlite::Result<()> {
+    conn.create_scalar_function(
+        "musicplayer_album",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            static DISC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+                regex::Regex::new(r"(?i)\s*(?:[\[(]|[-:]\s*|\s+)(?:cd|dis[ck])\s*#?\d+(?:\s*(?:of|/)\s*\d+)?[\])]?$").unwrap()
+            });
+            let raw = ctx.get::<Option<String>>(0)?.unwrap_or_default();
+            let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let base = DISC.replace(&name, "");
+            Ok(if base.trim().is_empty() { name.clone() } else { base.trim().to_owned() })
+        },
+    )?;
     conn.create_scalar_function(
         "musicplayer_directory",
         1,
@@ -12,8 +26,7 @@ pub fn register_query_functions(conn: &Connection) {
             let path: String = ctx.get(0)?;
             Ok(directory_of(&path))
         },
-    )
-    .ok();
+    )?;
     conn.create_scalar_function(
         "musicplayer_contains",
         2,
@@ -26,8 +39,8 @@ pub fn register_query_functions(conn: &Connection) {
             }
             Ok(haystack.to_lowercase().contains(&needle.to_lowercase()))
         },
-    )
-    .ok();
+    )?;
+    Ok(())
 }
 
 /// Trimmed parent directory of a track path ("" when none).

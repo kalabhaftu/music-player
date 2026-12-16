@@ -70,6 +70,7 @@ impl App {
                     // Drop list pages built before fingerprinting finished,
                     // including pages cached before the Duplicates view opened.
                     self.invalidate_view_caches();
+                    self.refresh_playlists();
                 }
                 if view == "Duplicates" {
                     let sort = self.dup_sort.clone();
@@ -123,6 +124,9 @@ impl App {
             return;
         }
         match result {
+            QueryResult::Home { frequent, added, older } => {
+                self.publish_discovery(&frequent, &added, &older);
+            }
             QueryResult::TrackPage {
                 view,
                 cache_key,

@@ -579,6 +579,8 @@ impl App {
         self.confirm_action = None;
         self.edit_target = None;
         self.edit_lyrics_original.clear();
+        self.lyric_edits.clear();
+        self.lyric_revision = 0;
         self.add_playlist_track = None;
         self.pending_external_playlist_paths = None;
     }
@@ -1401,6 +1403,9 @@ impl App {
         state.set_edit_lyrics_source_label(ss(format!("Source: {}", source)));
         state.set_edit_lyrics_sidecar(!self.should_embed_lyrics());
         state.set_edit_lyrics_offset(ss(music_player_core::lyrics::parse_lyrics(&text).offset_ms.to_string()));
+        self.lyric_edits.clear();
+        self.lyric_revision = 0;
+        self.record_lyric_edit(0);
         self.open_modal("edit-lyrics");
     }
 
@@ -1712,12 +1717,40 @@ impl App {
         self.close_modal();
     }
 
-    pub(crate) fn stamp_lyric_position(&mut self, caret: i32) -> i32 {
-        let state = self.ui.global::<State>();
+    pub(crate) fn record_lyric_edit(&mut self, caret: i32) {
+        let text = self.ui.global::<State>().get_edit_lyrics_text();
+        if let Some((last, position, _)) = self.lyric_edits.get_mut(self.lyric_revision) {
+            if *last == text {
+                *position = caret;
+                return;
+            }
+        }
+        self.lyric_edits.truncate(self.lyric_revision + 1);
+        if self.lyric_edits.len() >= 64 { self.lyric_edits.remove(0); }
+        let baseline = self.lyric_edits.last().filter(|e| e.2.as_str() == self.edit_lyrics_original)
+            .map(|e| e.2.clone()).unwrap_or_else(|| ss(&self.edit_lyrics_original));
+        self.lyric_edits.push((text, caret, baseline));
+        self.lyric_revision = self.lyric_edits.len() - 1;
+    }
+
+    pub(crate) fn lyric_history(&mut self, direction: i32, caret: i32) -> i32 {
+        self.record_lyric_edit(caret);
+        if direction == 0 { return caret; }
+        self.lyric_revision = self.lyric_revision.saturating_add_signed(direction as isize)
+            .min(self.lyric_edits.len() - 1);
+        let (text, position, baseline) = &self.lyric_edits[self.lyric_revision];
+        self.edit_lyrics_original = baseline.to_string();
+        self.ui.global::<State>().set_edit_lyrics_text(text.clone());
+        *position
+    }
+
+    pub(crate) fn stamp_lyric_position(&mut self, caret: i32, delta: i32, shift: bool) -> i32 {
         if self.current.as_ref().map(|track| track.path.as_str()) != self.edit_target.as_deref() {
             self.show_notice("Play the track you are editing before stamping lines.", NoticeSeverity::Warning);
             return caret;
         }
+        self.record_lyric_edit(caret);
+        let state = self.ui.global::<State>();
         let mut text = state.get_edit_lyrics_text().to_string();
         let cursor = text.floor_char_boundary((caret.max(0) as usize).min(text.len()));
         let start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
@@ -1745,12 +1778,37 @@ impl App {
                 }
             },
         };
-        let ms = self.engine.position_ms().saturating_add_signed(offset.saturating_neg());
+        let ms = if delta == 0 {
+            self.engine.position_ms().saturating_add_signed(offset.saturating_neg())
+        } else if let Some(line) = music_player_core::lyrics::parse_lrc(body).lines.first().filter(|_| end > at) {
+            line.time_ms.saturating_add_signed(i64::from(delta))
+        } else {
+            self.show_notice("Stamp this line before adjusting its time.", NoticeSeverity::Warning);
+            return caret;
+        };
         let stamp = format!("[{:02}:{:02}.{:03}]", ms / 60000, ms / 1000 % 60, ms % 1000);
         text.replace_range(at..end, &stamp);
+        if end > at {
+            let before = state.get_edit_lyrics_text();
+            // A single-line edit must carry its inline word times along too.
+            let limit = |s: &str| if shift { s.len() } else {
+                s[at..].find('\n').map_or(s.len(), |n| at + n)
+            };
+            let until = limit(&text);
+            match music_player_core::lyrics::calibrate_lrc(&before[at..limit(&before)], &text[at..until]) {
+                Ok(shifted) => text.replace_range(at..until, &shifted),
+                Err(message) => {
+                    self.show_notice(message, NoticeSeverity::Warning);
+                    return caret;
+                }
+            }
+        }
+        self.edit_lyrics_original.clone_from(&text);
         let next = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
         let next = next + text[next..].len() - text[next..].trim_start().len();
+        let next = if delta == 0 { next } else { at };
         state.set_edit_lyrics_text(ss(text));
+        self.record_lyric_edit(next as i32);
         next as i32
     }
 
