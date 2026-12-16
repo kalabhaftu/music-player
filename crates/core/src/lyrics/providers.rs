@@ -378,12 +378,12 @@ fn is_better_match(
 
 fn lyrics_plus(q: &Query) -> Option<String> {
     const MIRRORS: &[&str] = &[
-        "https://lyricsplus.binimum.org/v2/lyrics/get",
-        "https://lyricsplus.atomix.one/v2/lyrics/get",
         "https://lyricsplus.prjktla.my.id/v2/lyrics/get",
         "https://lyricsplus.prjktla.workers.dev/v2/lyrics/get",
         "https://lyricsplus-seven.vercel.app/v2/lyrics/get",
         "https://lyrics-plus-backend.vercel.app/v2/lyrics/get",
+        "https://lyricsplus.binimum.org/v2/lyrics/get",
+        "https://lyricsplus.atomix.one/v2/lyrics/get",
     ];
     let duration = q.duration.to_string();
     let fields = [
@@ -393,18 +393,27 @@ fn lyrics_plus(q: &Query) -> Option<String> {
         ("duration", duration.as_str()),
         ("isrc", q.isrc.as_str()),
     ];
-    // A scoped race joins even the slowest mirror before returning. Let
-    // outstanding requests finish under their existing network timeouts.
+    // Limit each lookup to two concurrent requests and stop dispatching
+    // additional mirrors as soon as one returns usable lyrics.
     let (sender, receiver) = std::sync::mpsc::channel();
-    for &mirror in MIRRORS {
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for lane in 0..2 {
         let sender = sender.clone();
+        let done = done.clone();
         let owned = fields.map(|(key, value)| (key, value.to_owned()));
         std::thread::spawn(move || {
+            use std::sync::atomic::Ordering;
             let fields = owned.each_ref().map(|(key, value)| (*key, value.as_str()));
-            if let Some(lines) = json(mirror, &fields, None).and_then(|value| {
-                value["lyrics"].as_array().filter(|lines| !lines.is_empty()).cloned()
-            }) {
-                let _ = sender.send(lines);
+            for &mirror in MIRRORS.iter().skip(lane).step_by(2) {
+                if done.load(Ordering::Acquire) { break; }
+                if let Some(lines) = json(mirror, &fields, None).and_then(|value| {
+                    value["lyrics"].as_array().filter(|lines| lines.iter()
+                        .any(|line| number(&line["time"]).is_some())).cloned()
+                }) {
+                    done.store(true, Ordering::Release);
+                    let _ = sender.send(lines);
+                    break;
+                }
             }
         });
     }

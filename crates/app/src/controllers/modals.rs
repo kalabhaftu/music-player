@@ -1714,6 +1714,10 @@ impl App {
 
     pub(crate) fn stamp_lyric_position(&mut self, caret: i32) -> i32 {
         let state = self.ui.global::<State>();
+        if self.current.as_ref().map(|track| track.path.as_str()) != self.edit_target.as_deref() {
+            self.show_notice("Play the track you are editing before stamping lines.", NoticeSeverity::Warning);
+            return caret;
+        }
         let mut text = state.get_edit_lyrics_text().to_string();
         let cursor = text.floor_char_boundary((caret.max(0) as usize).min(text.len()));
         let start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
@@ -1730,7 +1734,17 @@ impl App {
                 end += tag.len() + 2;
             }
         }
-        let offset = state.get_edit_lyrics_offset().trim().parse::<i64>().unwrap_or(0);
+        let offset_input = state.get_edit_lyrics_offset();
+        let offset = match offset_input.trim() {
+            "" => 0,
+            value => match value.parse::<i64>() {
+                Ok(offset) => offset,
+                Err(_) => {
+                    self.show_notice("Enter the offset in whole milliseconds.", NoticeSeverity::Warning);
+                    return caret;
+                }
+            },
+        };
         let ms = self.engine.position_ms().saturating_add_signed(offset.saturating_neg());
         let stamp = format!("[{:02}:{:02}.{:03}]", ms / 60000, ms / 1000 % 60, ms % 1000);
         text.replace_range(at..end, &stamp);
