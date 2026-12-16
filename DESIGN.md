@@ -138,3 +138,9 @@ Destructive buttons and menu items use the active palette. Stronger borders or l
 - Keep the current line number, playback, stamp, and timing controls together. Stamping advances to the next non-empty line. Nudging stays on the selected line. Shifting later lines is opt-in.
 - Keep the focused lyric native and sharp. Reuse bounded alpha masks for visible inactive lines only. Preserve native text when a font, script, or wrap cannot be rendered safely.
 - Home recommendations use listening history on the device. Hide empty sections. Keep user-authored queue and playlist repetitions intact when filtering automatic lists.
+
+### Immersive focus and Home mixes
+
+- The Lyrics page is always sharp. In immersive views the same blur policy covers the lead, backing vocals, translation and romanization. Clear hovered, selected, active and untimed text immediately. Keep blur patterns independent of opacity.
+- Use filled surfaces for buttons, switches and closed selectors. Preserve focus, selection and input boundaries.
+- Show playable mixes before shortcuts. Reuse bounded discovery results, vary the order daily, and omit mixes without enough eligible songs.

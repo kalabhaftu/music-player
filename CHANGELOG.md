@@ -4,6 +4,12 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-16
+
+- Keep the regular Lyrics page clear. Immersive lyrics now support timing-specific blur, three blur patterns and clear text on hover, including backing vocals and translations.
+- Home offers playable daily, discovery and rediscovery mixes based on local listening. Shared buttons, selectors and switches use filled surfaces without resting outlines.
+- Album cards use the cover shared by the most distinct songs. Reopening cached albums refreshes the header, and shared art alone cannot move a track to a different release.
+
 - Edit lyrics with line navigation, playback, 100 ms adjustments, optional shifts of later lines and undo/redo. Timed words now highlight progressively and inactive lines reuse blurred text.
 - Home adds recently added albums, listening suggestions, rediscovery and a most-played insight. Settings search includes more actions and dropdown values.
 - Group disc-number variants, prioritize exact album matches and apply duplicate hiding to smart playlists and their counts. Recheck offline tracks when returning to the player.
