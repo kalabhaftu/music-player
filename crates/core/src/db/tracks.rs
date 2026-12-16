@@ -254,7 +254,7 @@ pub fn get_most_played(conn: &Connection, limit: u32) -> Result<Vec<Track>> {
 
 pub fn get_library_stats(conn: &Connection) -> Result<LibraryStats> {
     conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(file_size), 0) FROM tracks",
+        "SELECT COUNT(*), COALESCE(SUM(file_size), 0) FROM tracks WHERE unavailable = 0",
         [],
         |row| {
             Ok(LibraryStats {
@@ -495,8 +495,8 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
     if let (Some(column), Some(value)) = (&query.group_column, &query.group_value) {
         match column.as_str() {
             "album" => {
-                clauses.push("trim(t.album) = trim(?) COLLATE NOCASE".to_string());
-                params.push(value.clone());
+                clauses.push("(t.display_album = trim(?) COLLATE NOCASE OR trim(t.album) = trim(?) COLLATE NOCASE)".to_string());
+                params.extend([value.clone(), value.clone()]);
             }
             "artist" => {
                 // Multi-value artist lists are ';'-separated (1:1 with the
@@ -556,11 +556,16 @@ pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Tr
         if where_sql.is_empty() {
             where_sql.push('1');
         }
+        let source = if query.group_column.as_deref() == Some("album") {
+            "album_members"
+        } else {
+            "tracks"
+        };
         // Choose the representative within this result, so an excluded folder
         // or non-favorite copy cannot hide the only matching track.
         if query.hide_duplicates {
             where_sql = format!("t.path IN (
-                SELECT MIN(t.path) FROM tracks t LEFT JOIN track_fingerprints f
+                SELECT MIN(t.path) FROM {source} t LEFT JOIN track_fingerprints f
                 ON f.path=t.path AND f.file_size=t.file_size AND f.modified_utc=t.modified_utc
                 WHERE {where_sql} GROUP BY COALESCE(f.sha256, 'path:' || t.path))");
         }
@@ -574,7 +579,7 @@ pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Tr
             order_expression(query.sort, query.descending)
         };
         let sql = format!(
-            "SELECT t.* FROM tracks t WHERE {} ORDER BY {}, t.path LIMIT ? OFFSET ?",
+            "SELECT t.* FROM {source} t WHERE {} ORDER BY {}, t.path LIMIT ? OFFSET ?",
             where_sql, order
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -597,7 +602,7 @@ pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Tr
             tracks.push(row_to_track(row)?);
         }
 
-        let count_sql = format!("SELECT COUNT(*) FROM tracks t WHERE {}", where_sql);
+        let count_sql = format!("SELECT COUNT(*) FROM {source} t WHERE {}", where_sql);
         let total: i64 =
             conn.query_row(&count_sql, rusqlite::params_from_iter(params.iter()), |r| {
                 r.get(0)
@@ -626,7 +631,7 @@ pub fn query_group_page(
 ) -> Result<(Vec<LibraryGroup>, i64)> {
     let (value_expr, artwork_expr, artist_expr, year_expr, where_name) = match column {
         "album" => (
-            "trim(t.album)",
+            "t.display_album",
             "MAX(NULLIF(t.artwork_path, ''))",
             "COALESCE(NULLIF(MIN(t.album_artist), ''), MIN(t.artist))",
             "MIN(t.year)",
@@ -656,6 +661,7 @@ pub fn query_group_page(
         _ => return Ok((Vec::new(), 0)),
     };
 
+    let source = if column == "album" { "album_members" } else { "tracks" };
     let search_terms = search
         .unwrap_or_default()
         .split_whitespace()
@@ -699,7 +705,7 @@ pub fn query_group_page(
         r#"
         WITH groups AS (
             SELECT {} AS value, {} AS cnt, {} AS video_cnt, {} AS artwork, {} AS artist, {} AS year
-            FROM tracks t
+            FROM {source} t
             WHERE {}
             GROUP BY value COLLATE NOCASE
         )
@@ -742,7 +748,7 @@ pub fn query_group_page(
     }
 
     let count_sql = format!(
-        "SELECT COUNT(*) FROM (SELECT {} AS value FROM tracks t WHERE {} GROUP BY value COLLATE NOCASE)",
+        "SELECT COUNT(*) FROM (SELECT {} AS value FROM {source} t WHERE {} GROUP BY value COLLATE NOCASE)",
         value_expr, where_clause
     );
     let total: i64 = conn.query_row(
@@ -858,10 +864,13 @@ pub fn set_track_unavailable(conn: &Connection, path: &str, unavailable: bool) -
 
 /// Marks every track under an unavailable root (prefix match) as unavailable.
 pub fn mark_tracks_under_root_unavailable(conn: &Connection, root_prefix: &str) -> Result<u32> {
-    let pattern = format!("{}%", root_prefix.trim_end_matches(['/', '\\']));
+    if root_prefix.trim().is_empty() { return Ok(0); }
+    let root = root_prefix.trim_end_matches(['/', '\\']);
     let count = conn.execute(
-        "UPDATE tracks SET unavailable = 1 WHERE path LIKE ?1",
-        rusqlite::params![pattern],
+        "UPDATE tracks SET unavailable = 1 WHERE unavailable = 0
+         AND substr(path,1,length(?1)) = ?1 COLLATE NOCASE
+         AND substr(path,length(?1)+1,1) IN ('/', char(92))",
+        [root],
     )?;
     Ok(count as u32)
 }

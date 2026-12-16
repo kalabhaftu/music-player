@@ -97,6 +97,7 @@ impl TrackAvailabilityService {
                         .iter()
                         .any(|prefix| is_ancestor_directory(prefix, path))
                     {
+                        let _ = self.store.set_track_unavailable(path, true);
                         unavailable += 1;
                         continue;
                     }
@@ -183,25 +184,48 @@ impl TrackAvailabilityService {
         self.store.reinstate_track(path).unwrap_or(false)
     }
 
-    /// Counts the indexed tracks directly inside each unavailable root
-    /// (`MarkUnavailableRoots`).
+    /// Mark descendants offline without deleting playlist or history references.
     pub fn mark_unavailable_roots(&self, roots: &[String]) -> usize {
-        let mut marked = 0usize;
-        for root in roots {
-            let mut offset = 0u32;
-            loop {
-                let paths = self
-                    .store
-                    .get_track_paths_page(Some("folder"), Some(root), offset, PAGE_SIZE)
-                    .unwrap_or_default();
-                marked += paths.len();
-                if (paths.len() as u32) < PAGE_SIZE {
-                    break;
+        roots.iter().map(|root| {
+            self.store.mark_tracks_under_root_unavailable(root).unwrap_or_else(|err| {
+                crate::LocalAppLog::shared().warning("availability", &err.to_string());
+                0
+            }) as usize
+        }).sum()
+    }
+
+    /// Probe all indexed paths, including tracks opened outside watched roots.
+    /// Release the database reader before probing slow or disconnected drives.
+    pub fn refresh_visibility(&self) -> rusqlite::Result<usize> {
+        let mut after = String::new();
+        let mut changed = 0;
+        loop {
+            let page = {
+                let conn = self.store.read_conn()?;
+                let mut stmt = conn.prepare("SELECT path, unavailable, modified_utc FROM tracks
+                    WHERE path > ?1 ORDER BY path LIMIT ?2")?;
+                let rows = stmt.query_map(rusqlite::params![after, PAGE_SIZE], |r|
+                    Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?)))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            let Some(last) = page.last() else { break };
+            after.clone_from(&last.0);
+            let updates = page.into_iter().filter(|(path, offline, _)|
+                crate::cue::playable_exists(path) == *offline).collect::<Vec<_>>();
+            if updates.is_empty() { continue; }
+            changed += self.store.write(move |conn| {
+                let tx = conn.transaction()?;
+                let mut count = 0;
+                for (path, offline, modified) in updates {
+                    count += tx.execute("UPDATE tracks SET unavailable = ?1
+                        WHERE path = ?2 AND unavailable = ?3 AND modified_utc = ?4",
+                        rusqlite::params![!offline, path, offline, modified])?;
                 }
-                offset += PAGE_SIZE;
-            }
+                tx.commit()?;
+                Ok(count)
+            })?;
         }
-        marked
+        Ok(changed)
     }
 
     /// Reconciles filesystem deletion events and returns the indexed/queued

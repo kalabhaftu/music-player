@@ -4,6 +4,9 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- Hide unreachable tracks across the library on startup, rescan and failed playback. Retain offline folder settings for reconnection.
+- Group likely split albums using matching artwork, lead artist, year and track titles without modifying embedded tags. Limit concurrent LyricsPlus mirror requests.
+
 - Stamp the current lyric line at the playhead and advance to the next line. LyricsPlus can return before slower mirrors finish.
 - Show albums above songs in Search and keep exact album contents in the album card. Home adds an On repeat section and refreshes its local greeting.
 - Compare MP3 audio across folders even when leading ID3 tags differ. Duplicate filtering now checks timestamps consistently and applies to group shuffle and Auto DJ.

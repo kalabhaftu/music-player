@@ -9,6 +9,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_scan_library(move || {
             let mut app = a.borrow_mut();
+            app.refresh_index_visibility();
             let mut roots = app.settings.library_roots();
             let ignored = app.settings.ignored_directories();
             let extra = app
@@ -63,6 +64,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                     a.borrow_mut().add_root(&path);
                 }
             } else {
+                app.refresh_index_visibility();
                 app.start_scan(&roots, true);
             }
         });

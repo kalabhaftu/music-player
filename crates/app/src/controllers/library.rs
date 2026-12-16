@@ -11,9 +11,9 @@ impl App {
                 .collect();
             self.settings.set_library_roots(&roots);
         }
-        // Normalize: drop empty and non-existent roots, keep the rest.
+        // A disconnected drive must not erase the saved folder preference.
         let before = roots.len();
-        roots.retain(|r| !r.trim().is_empty() && Path::new(r).is_dir());
+        roots.retain(|r| !r.trim().is_empty());
         if roots.len() != before {
             self.settings.set_library_roots(&roots);
         }
@@ -23,7 +23,7 @@ impl App {
     }
 
     pub(crate) fn reconfigure_watcher(&mut self, roots: &[String]) {
-        let paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+        let paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
         let ignored: Vec<PathBuf> = self
             .settings
             .ignored_directories()
@@ -103,28 +103,31 @@ impl App {
         self.all_video_extensions().contains(&dotted)
     }
 
+    pub(crate) fn refresh_index_visibility(&self) {
+        let availability = self.availability.clone();
+        std::thread::spawn(move || match availability.refresh_visibility() {
+            Ok(0) => {}
+            Ok(count) => {
+                LocalAppLog::shared().info("availability", &format!("Updated {count} availability flags"));
+                let _ = slint::invoke_from_event_loop(|| {
+                    crate::with_app(|app| {
+                        app.track_cache.clear();
+                        app.invalidate_duplicate_fingerprints();
+                        app.invalidate_view_caches();
+                        app.refresh_playlists();
+                        app.refresh_view();
+                        app.publish_about();
+                    });
+                });
+            }
+            Err(err) => LocalAppLog::shared().warning("availability", &err.to_string()),
+        });
+    }
+
     pub(crate) fn startup_scan(&mut self) {
         let roots = self.settings.library_roots();
+        self.refresh_index_visibility();
         if roots.is_empty() {
-            // Availability-only reconcile path when no roots are configured.
-            // Run in background thread so application startup and UI painting are never blocked.
-            let availability = self.availability.clone();
-            std::thread::Builder::new()
-                .name("startup-reconcile".to_string())
-                .spawn(move || {
-                    let reconciliation = availability.reconcile_indexed_tracks(&[], &[], None);
-                    let _ = availability.clear_unavailable_tracks_that_exist();
-                    if reconciliation.unavailable_count > 0 || reconciliation.recovered_count > 0 {
-                        LocalAppLog::shared().info(
-                            "library-scan",
-                            &format!(
-                                "Startup reconcile: {} unavailable, {} recovered",
-                                reconciliation.unavailable_count, reconciliation.recovered_count
-                            ),
-                        );
-                    }
-                })
-                .ok();
             return;
         }
 

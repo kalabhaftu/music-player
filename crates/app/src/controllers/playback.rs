@@ -639,8 +639,17 @@ impl App {
             self.coordinator
                 .queue_mut()
                 .remove_paths(&[path.to_string()]);
-            self.refresh_view();
         }
+        // Both permanent removal and an offline drive change visible rows.
+        self.track_cache.remove(path);
+        if !confirmed_missing {
+            self.refresh_index_visibility();
+        }
+        self.invalidate_duplicate_fingerprints();
+        self.invalidate_view_caches();
+        self.refresh_playlists();
+        self.refresh_view();
+        self.publish_about();
         confirmed_missing
     }
 
