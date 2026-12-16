@@ -3697,6 +3697,7 @@ fn artist_display_mode_groups_collaborations_by_album_artist_or_lead_credit() {
         group_column: Some("artist".into()),
         group_value: Some("Gunna".into()),
         hide_duplicates: false,
+        page_size: 10,
         ..TrackQuery::default()
     }).unwrap();
     assert_eq!(total, 2);
