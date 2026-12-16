@@ -544,7 +544,7 @@ export component SettingsView inherits Rectangle {
         row-ab-repeat.is-match || row-visualizer.is-match || row-sleep.is-match ||
         row-replaygain.is-match || row-gapless.is-match || row-drop-queue.is-match ||
         row-open-panel.is-match || row-auto-lyrics.is-match || row-lyrics-provider.is-match ||
-        row-lyrics-style.is-match || row-seek-lyrics.is-match || row-lyrics-storage.is-match ||
+        row-lyrics-style.is-match || row-blur-scope.is-match || row-blur-mode.is-match || row-seek-lyrics.is-match || row-lyrics-storage.is-match ||
         row-tray.is-match || row-updates.is-match || row-version.is-match || row-privacy.is-match ||
         Actions.setting-matches("Scan library rescan Find duplicates Rebuild index reconcile", root.search-query) ||
         Actions.setting-matches("Music folders add remove watch files roots directories", root.search-query) ||
@@ -614,6 +614,8 @@ export component SettingsView inherits Rectangle {
         if (row-auto-lyrics.is-match) { return playback-section.y + row-auto-lyrics.y; }
         if (row-lyrics-provider.is-match) { return playback-section.y + row-lyrics-provider.y; }
         if (row-lyrics-style.is-match) { return playback-section.y + row-lyrics-style.y; }
+        if (row-blur-scope.is-match) { return playback-section.y + row-blur-scope.y; }
+        if (row-blur-mode.is-match) { return playback-section.y + row-blur-mode.y; }
         if (row-seek-lyrics.is-match) { return playback-section.y + row-seek-lyrics.y; }
         if (row-lyrics-storage.is-match) { return playback-section.y + row-lyrics-storage.y; }
         if (row-tray.is-match) { return system-section.y + row-tray.y; }
@@ -1274,6 +1276,24 @@ export component SettingsView inherits Rectangle {
                             options: ["Classic", "Word by word"];
                             value: State.lyrics-style;
                             changed(value) => { Actions.set-setting("lyrics-style", value); }
+                        }
+                        row-blur-scope := SettingComboRow {
+                            label: "Immersive lyrics blur";
+                            description: "Choose which timed lyrics use blur. The Lyrics page and hovered lines always stay clear.";
+                            keywords: "word by word line timing classic off";
+                            search-query: root.search-query;
+                            options: ["All timed lyrics", "Word timing only", "Line timing only", "Off"];
+                            value: State.lyric-blur-scope;
+                            changed(value) => { Actions.set-setting("lyric-blur-scope", value); }
+                        }
+                        row-blur-mode := SettingComboRow {
+                            label: "Blur pattern";
+                            description: "Soften lines by distance, equally, or only beyond the two neighboring lines.";
+                            keywords: "immersive lyrics progressive uniform distant lines only";
+                            search-query: root.search-query;
+                            options: ["Progressive", "Uniform", "Distant lines only"];
+                            value: State.lyric-blur-mode;
+                            changed(value) => { Actions.set-setting("lyric-blur-mode", value); }
                         }
                         row-seek-lyrics := SettingSwitchRow {
                             label: "Seek when selecting a lyric line";

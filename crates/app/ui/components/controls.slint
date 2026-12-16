@@ -76,8 +76,6 @@ export component TextBtn inherits Rectangle {
     min-width: 34px;
     height: 34px;
     border-radius: 6px;
-    border-width: root.primary || root.danger ? 1px : 0px;
-    border-color: root.danger ? Palette.border-hover : State.accent;
     background: !root.enabled ? Palette.panel-2 : (area.pressed ? Palette.border-soft : (root.primary ? State.accent : (area.has-hover ? Palette.overlay : Palette.panel-2)));
     opacity: root.enabled ? 1.0 : 0.35;
     animate background { duration: Palette.motion-fast; }
@@ -108,9 +106,8 @@ export component CustomSelect inherits Rectangle {
     min-width: 90px;
     height: 34px;
     border-radius: 8px;
-    border-width: 1px;
-    border-color: area.has-hover && root.enabled ? State.accent.with-alpha(0.45) : Palette.border;
-    background: Palette.panel-2;
+    background: area.has-hover && root.enabled ? Palette.hover : Palette.control;
+    animate background { duration: Palette.motion-fast; }
 
     property <length> raw-list-h: max(38px, root.options.length * 30px + 8px);
     property <length> desired-popup-h: min(root.max-popup-height, raw-list-h);
@@ -232,8 +229,6 @@ export component ActionBtn inherits Rectangle {
     horizontal-stretch: 0;
     height: 34px;
     border-radius: 999px;
-    border-width: root.primary ? 0px : 1px;
-    border-color: root.danger ? Palette.border-hover : Palette.border;
     background: !root.enabled
         ? Palette.panel-2
         : (root.primary
@@ -284,11 +279,9 @@ export component CustomToggle inherits Rectangle {
     width: 36px;
     height: 20px;
     border-radius: 10px;
-    border-width: 1px;
-    border-color: root.checked ? State.accent : Palette.border-hover;
-    background: root.checked ? State.accent.with-alpha(0.30) : Palette.control;
+    background: root.checked ? State.accent.with-alpha(toggle-area.has-hover ? 0.46 : 0.34)
+        : (toggle-area.has-hover ? Palette.hover : Palette.text.with-alpha(0.16));
     animate background { duration: Palette.motion-fast; }
-    animate border-color { duration: Palette.motion-fast; }
 
     thumb := Rectangle {
         x: root.checked ? (parent.width - self.width - 3px) : 3px;
@@ -301,7 +294,7 @@ export component CustomToggle inherits Rectangle {
         animate background { duration: Palette.motion-fast; }
     }
 
-    TouchArea {
+    toggle-area := TouchArea {
         clicked => {
             root.toggled(!root.checked);
         }

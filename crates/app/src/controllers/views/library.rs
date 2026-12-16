@@ -457,6 +457,10 @@ impl App {
             state.set_page_loading(false);
             return;
         }
+        // A cached list still needs the header for the newly selected album.
+        if matches!(view.as_str(), "Album" | "Artist" | "Genre" | "Folder") {
+            self.publish_detail_hero(&view, &group_value);
+        }
         let cache_key = format!(
             "{}:{}:{}:{}:{}:{}:{}",
             view, search, group_column, group_value, sort_name, descending, self.tracks_offset
@@ -568,9 +572,6 @@ impl App {
             self.publish_search_counts(&search);
         }
 
-        if matches!(view.as_str(), "Album" | "Artist" | "Genre" | "Folder") {
-            self.publish_detail_hero(&view, &group_value);
-        }
     }
 
     pub(crate) fn home_greeting() -> &'static str {
@@ -737,6 +738,7 @@ impl App {
         let mut seen = state.get_home_quick_tracks().iter().map(|item| item.id.to_string()).collect::<HashSet<_>>();
         drop(state);
         let playing = self.current.as_ref().map(|t| t.path.clone()).unwrap_or_default();
+        self.publish_home_mixes(frequent, added, older, &playing);
         let mut cards = |tracks: &[&Track]| {
             tracks.iter().filter(|t| seen.insert(t.id())).take(6).enumerate()
                 .map(|(i, t)| self.track_to_ui(t, i as i32 + 1, &playing)).collect::<Vec<_>>()
@@ -760,6 +762,68 @@ impl App {
         state.set_home_added(ui_model(added_cards).into());
         state.set_home_insight(ss(frequent.first().map(|t|
             format!("Most played · {} · {} plays", t.title, t.play_count)).unwrap_or_default()));
+    }
+
+    // Reuse the three bounded discovery pages. A daily seed keeps the queue
+    // stable across navigation without rescanning the library or the filesystem.
+    fn publish_home_mixes(&mut self, frequent: &[Track], added: &[Track], older: &[Track], playing: &str) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let day = chrono::Local::now().date_naive();
+        let mut recordings = HashSet::new();
+        let videos = self.all_video_extensions();
+        let mut pool: Vec<_> = frequent.iter().chain(older).chain(added).filter(|t| {
+            let video = Path::new(&t.path).extension().and_then(|e| e.to_str())
+                .is_some_and(|ext| videos.contains(&format!(".{}", ext.to_ascii_lowercase())));
+            !video && !t.unavailable && recordings.insert((
+                t.title.trim().to_lowercase(), t.artist.trim().to_lowercase(), t.duration_ms / 1000,
+            ))
+        }).collect();
+        let affinity = |t: &Track| frequent.iter().take(10).any(|f|
+            (!t.artist.is_empty() && t.artist.eq_ignore_ascii_case(&f.artist))
+            || (!t.genre.is_empty() && t.genre.eq_ignore_ascii_case(&f.genre)));
+        pool.sort_by_cached_key(|t| {
+            let mut hash = DefaultHasher::new();
+            (day, &t.path).hash(&mut hash);
+            hash.finish()
+        });
+        let mut cards = Vec::new();
+        self.home_mixes.clear();
+        for (kind, title) in ["Daily mix", "Fresh finds", "Back in rotation"].iter().enumerate() {
+            let mut candidates: Vec<_> = pool.iter().copied().filter(|t| match kind {
+                1 => t.play_count == 0 && !t.favorite,
+                2 => t.play_count > 0 && t.last_played_utc.is_some_and(|last|
+                    day.signed_duration_since(last.with_timezone(&chrono::Local).date_naive()).num_days() >= 14),
+                _ => true,
+            }).collect();
+            if candidates.len() < 2 || (kind != 0 && candidates.len() == pool.len()) { continue; }
+            let mut per_artist = std::collections::HashMap::new();
+            let mut familiar = 0;
+            let mut discovery = 0;
+            let mut ranked: Vec<_> = candidates.drain(..).map(|t| {
+                let artist = t.artist.split([',', ';']).next().unwrap_or("").trim().to_lowercase();
+                let count = per_artist.entry(artist).or_insert(0usize);
+                let round = *count;
+                *count += 1;
+                let rank = if t.favorite || t.play_count > 0 {
+                    familiar += 1;
+                    familiar * 2
+                } else {
+                    discovery += 1;
+                    discovery * 2 + 1
+                };
+                ((t.path == playing, round, !affinity(t), rank), t)
+            }).collect();
+            ranked.sort_by_key(|(key, _)| *key);
+            candidates.extend(ranked.into_iter().take(24).map(|(_, t)| t));
+            let paths: Vec<_> = candidates.iter().map(|t| t.path.clone()).collect();
+            let artists = candidates.iter().take(3).map(|t| t.artist.split(',').next().unwrap_or("").trim())
+                .filter(|a| !a.is_empty()).collect::<Vec<_>>().join(", ");
+            let subtitle = format!("{} songs · {}", paths.len(), artists);
+            let cover = candidates.iter().find(|t| t.artwork_path.is_some()).copied().unwrap_or(candidates[0]);
+            cards.push(self.home_track_card(cover, title, &subtitle, "mix", playing));
+            self.home_mixes.push(paths);
+        }
+        self.ui.global::<State>().set_home_mixes(ui_model(cards).into());
     }
 
     pub(crate) fn home_track_card(

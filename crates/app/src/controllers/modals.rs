@@ -232,9 +232,13 @@ impl App {
             .into_iter()
             .filter(|p| music_player_core::cue::playable_exists(p))
             .collect();
+        self.play_collection(paths, shuffle);
+    }
+
+    pub(crate) fn play_collection(&mut self, paths: Vec<String>, shuffle: bool) {
         if paths.is_empty() {
             self.show_notice(
-                "That playlist has no available tracks.",
+                "No tracks are available to play.",
                 NoticeSeverity::Warning,
             );
             return;
@@ -251,9 +255,18 @@ impl App {
                 ordered.swap(0, pick);
             }
         }
-        let Some(track) = self.store.get_track(&ordered[0]).ok().flatten() else {
-            return;
+        let track = match self.store.get_track(&ordered[0]) {
+            Ok(Some(track)) => track,
+            Ok(None) => {
+                self.show_notice("The first track is no longer in your library.", NoticeSeverity::Warning);
+                return;
+            }
+            Err(error) => {
+                self.show_notice(format!("Could not open the first track ({error})."), NoticeSeverity::Error);
+                return;
+            }
         };
+        self.cancel_crossfade();
         self.view_paths = ordered.clone();
         self.coordinator.queue_mut().replace(ordered, Some(0));
         if effective_shuffle {

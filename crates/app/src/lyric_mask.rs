@@ -71,7 +71,19 @@ fn raster(key: &Mask) -> Option<Image> {
         }
         let run = word.chars().map(advance).sum::<f32>();
         if run > w as f32 {
-            return None;
+            if !row.is_empty() {
+                rows.push((std::mem::take(&mut row), len));
+                len = 0.0;
+            }
+            for ch in word.chars() {
+                if !row.is_empty() && len + advance(ch) > w as f32 {
+                    rows.push((std::mem::take(&mut row), len));
+                    len = 0.0;
+                }
+                row.push(ch);
+                len += advance(ch);
+            }
+            continue;
         }
         if !row.is_empty() && len + advance(' ') + run > w as f32 {
             rows.push((std::mem::take(&mut row), len));
@@ -85,14 +97,17 @@ fn raster(key: &Mask) -> Option<Image> {
         len += run;
     }
     rows.push((row, len));
-    let step = h as f32 / rows.len() as f32;
-    if step < scale.y * 0.72 || step > scale.y * 1.6 {
-        return None;
-    }
+    // Slint and the platform font can wrap a long line at different words.
+    // Fit the mask to the measured box instead of switching off blur mid-verse.
+    let step = (h as f32 / rows.len() as f32).min(scale.y * 1.2);
+    let top = (h as f32 - step * rows.len() as f32) * 0.5;
+    let fit = (step / scale.y).min(1.0);
+    let scale = PxScale::from(scale.y * fit);
+    let scaled = font.as_scaled(scale);
     let mut mask = image::GrayImage::new(w, h);
     for (i, (row, len)) in rows.iter().enumerate() {
-        let mut x = if left { 0.0 } else { (w as f32 - len) / 2.0 };
-        let y = (i as f32 + 0.5) * step + (scaled.ascent() + scaled.descent()) / 2.0;
+        let mut x = if left { 0.0 } else { (w as f32 - len * fit) / 2.0 };
+        let y = top + (i as f32 + 0.5) * step + (scaled.ascent() + scaled.descent()) / 2.0;
         for ch in row.chars() {
             let glyph = scaled
                 .glyph_id(ch)
@@ -107,7 +122,7 @@ fn raster(key: &Mask) -> Option<Image> {
                     }
                 });
             }
-            x += advance(ch);
+            x += scaled.h_advance(scaled.glyph_id(ch));
         }
     }
     let blurred = image::imageops::blur(&mask, (radius as f32 / 20.0).max(0.55));

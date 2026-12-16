@@ -40,6 +40,7 @@ export global State {
     in property <[GroupItem]> search-albums;
     in property <[GroupItem]> search-artists;
     in property <[PlaylistCardItem]> search-playlists;
+    in property <[HomeCardItem]> home-mixes;
     in property <[TrackItem]> home-most-played;
     in property <[TrackItem]> home-suggested;
     in property <[TrackItem]> home-rediscover;
@@ -310,6 +311,8 @@ export global State {
     in-out property <bool> auto-open-side-panel: true;
     in-out property <bool> auto-load-lyrics: true;
     in-out property <string> lyrics-provider: "LRCLIB";
+    in property <string> lyric-blur-scope: "All timed lyrics";
+    in property <string> lyric-blur-mode: "Progressive";
     in-out property <string> lyrics-style: "Classic";
     in-out property <string> lyrics-session-provider: "";
     in-out property <string> lyrics-session-style: "";
@@ -438,6 +441,7 @@ export global Actions {
     callback remove-recent-search(string);
 
     // ---- Playback ----
+    callback play-home-mix(int, bool);
     callback play-track(string);
     callback play-view(string); // view key
     callback shuffle-view(string); // view key

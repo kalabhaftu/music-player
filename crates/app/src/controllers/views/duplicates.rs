@@ -161,11 +161,28 @@ impl App {
                     .as_ref()
                     .map(|t| t.path.clone())
                     .unwrap_or_default();
+                // Only unify an isolated cover outlier on a complete album page.
+                // Individual tags, playback artwork and multi-cover releases stay intact.
+                let common_cover = if view == "Album" && tracks.len() >= 4 && tracks.len() as i64 == total {
+                    let mut counts = std::collections::HashMap::new();
+                    for path in tracks.iter().filter_map(|t| t.artwork_path.as_deref()).filter(|p| !p.is_empty()) {
+                        *counts.entry(path).or_insert(0usize) += 1;
+                    }
+                    counts.into_iter().find(|(_, count)| *count * 4 >= tracks.len() * 3)
+                        .and_then(|(path, _)| native_io::artwork_preview(Path::new(path)))
+                } else {
+                    None
+                };
                 let items: Vec<TrackItem> = tracks
                     .iter()
                     .enumerate()
                     .map(|(i, t)| {
-                        self.track_to_ui(t, (i + 1 + query_offset as usize) as i32, &playing)
+                        let mut item = self.track_to_ui(t, (i + 1 + query_offset as usize) as i32, &playing);
+                        if let Some(cover) = &common_cover {
+                            item.cover = cover.clone();
+                            item.has_cover = true;
+                        }
+                        item
                     })
                     .collect();
                 self.view_paths = tracks.iter().map(|t| t.path.clone()).collect();

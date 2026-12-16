@@ -1123,6 +1123,8 @@ impl App {
             "auto-open-side-panel" => "autoOpenPanel",
             "auto-load-lyrics" => "autoLoadLyrics",
             "lyrics-provider" => "lyricsProvider",
+            "lyric-blur-scope" => "lyricBlurScope",
+            "lyric-blur-mode" => "lyricBlurMode",
             "lyrics-style" => "lyricsStyle",
             "seek-from-lyrics" => "seekFromLyrics",
             "show-list-artwork" => "showArtwork",
@@ -1154,7 +1156,7 @@ impl App {
             | "accentColor" | "solidBgColor" | "windowTransparency" | "selectionColorMode" | "selectionColor"
             | "navigationWidth" | "browseWidth" | "motionStyle" | "transparentWindow"
             | "hideDuplicates" | "autoplaySimilar" | "autoOpenPanel" | "autoLoadLyrics"
-            | "lyricsProvider" | "lyricsStyle" | "seekFromLyrics" | "showArtwork"
+            | "lyricsProvider" | "lyricsStyle" | "lyricBlurScope" | "lyricBlurMode" | "seekFromLyrics" | "showArtwork"
             | "showArtist" | "showAlbum" | "showAdded" | "showYear" | "showDuration"
             | "showFavorite" | "checkUpdates" | "minimizeToTray" | "rightPanelOpen"
             | "rightPanelWidth" | "tagBackupMaxMb" | "dropQueuePosition" => {
@@ -1163,6 +1165,10 @@ impl App {
                 }
             }
             _ => self.settings.set_raw(name, value),
+        }
+        if matches!(name, "lyric-blur-scope" | "lyric-blur-mode") {
+            self.publish_lyric_blur();
+            return;
         }
         // Enabling transparent window from 0% opacity immediately reveals Acrylic blur.
         if name == "transparent-window"

@@ -187,6 +187,63 @@ export component HomeEmptyState inherits EmptyState {
     }
 }
 
+component HomeMix inherits Rectangle {
+    in property <HomeCardItem> item;
+    in property <int> mix-index;
+    height: 76px;
+    border-radius: 12px;
+    background: hit.has-hover ? Palette.hover : Palette.raised;
+    animate background { duration: Palette.motion-fast; }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Actions.play-home-mix(root.mix-index, false); }
+    }
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 12px;
+        Rectangle {
+            width: 60px;
+            border-radius: 8px;
+            clip: true;
+            background: State.accent.with-alpha(0.16);
+            if root.item.has-cover : Image { source: root.item.cover; image-fit: cover; }
+            if !root.item.has-cover : Text {
+                text: root.item.initials;
+                color: Palette.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-weight: 700;
+            }
+        }
+        VerticalLayout {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text { text: root.item.title; color: Palette.text; font-size: 15px; font-weight: 700; overflow: elide; }
+            Text { text: root.item.subtitle; color: Palette.muted; font-size: 12px; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                IcBtn {
+                    icon: @image-url("../../assets/icons/shuffle.svg");
+                    tooltip: "Shuffle mix";
+                    clicked => { Actions.play-home-mix(root.mix-index, true); }
+                }
+                IcBtn {
+                    icon: @image-url("../../assets/icons/play.svg");
+                    tooltip: "Play mix";
+                    tint: Palette.text;
+                    rest-background: Palette.control;
+                    clicked => { Actions.play-home-mix(root.mix-index, false); }
+                }
+            }
+        }
+    }
+}
+
 export component HomeView inherits Rectangle {
     home-sv := ScrollView {
         content-width: self.visible-width;
@@ -229,6 +286,12 @@ export component HomeView inherits Rectangle {
 
             if !State.library-empty && (!State.page-load-failed || State.home-quick-tracks.length > 0) : VerticalLayout {
                 spacing: 24px;
+
+                if State.home-mixes.length > 0 : VerticalLayout {
+                    spacing: 10px;
+                    HomeSectionHeader { title: "Made for you"; }
+                    for mix[index] in State.home-mixes : HomeMix { item: mix; mix-index: index; }
+                }
 
                 if State.home-quick-tracks.length > 0 : VerticalLayout {
                     spacing: 13px;
