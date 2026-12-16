@@ -36,6 +36,11 @@ pub(crate) enum QueryPayload {
 }
 
 pub(crate) enum QueryResult {
+    PageFailed {
+        view: String,
+        error: String,
+    },
+    DuplicatesFailed(String),
     TrackPage {
         view: String,
         cache_key: String,
@@ -179,11 +184,19 @@ impl QueryDispatcher {
                     hide_dupes,
                     view,
                     cache_key,
-                } => {
-                    let (groups, total) = task
+                } => 'group_page: {
+                    let (groups, total) = match task
                         .store
                         .query_group_page(&column, search.as_deref(), offset, limit, hide_dupes)
-                        .unwrap_or_default();
+                    {
+                        Ok(page) => page,
+                        Err(error) => {
+                            break 'group_page QueryResult::PageFailed {
+                                view,
+                                error: error.to_string(),
+                            };
+                        }
+                    };
                     let mut categories = Vec::new();
                     if view == "Albums" {
                         for group in &groups {
@@ -267,26 +280,22 @@ impl QueryDispatcher {
                     album_offset,
                     artist_offset,
                     hide_dupes,
-                } => {
-                    let (album_groups, albums) = if search.trim().is_empty() {
-                        (Vec::new(), 0)
-                    } else {
+                } => 'search_counts: {
+                    let load = |column, offset| {
                         task.store
-                            .query_group_page("album", Some(&search), album_offset, 24, hide_dupes)
-                            .unwrap_or_default()
+                            .query_group_page(column, Some(&search), offset, 24, hide_dupes)
                     };
-                    let (artist_groups, artists) = if search.trim().is_empty() {
-                        (Vec::new(), 0)
-                    } else {
-                        task.store
-                            .query_group_page(
-                                "artist",
-                                Some(&search),
-                                artist_offset,
-                                24,
-                                hide_dupes,
-                            )
-                            .unwrap_or_default()
+                    let counts = load("album", album_offset).and_then(|albums| {
+                        load("artist", artist_offset).map(|artists| (albums, artists))
+                    });
+                    let ((album_groups, albums), (artist_groups, artists)) = match counts {
+                        Ok(counts) => counts,
+                        Err(error) => {
+                            break 'search_counts QueryResult::PageFailed {
+                                view: "Search".into(),
+                                error: error.to_string(),
+                            };
+                        }
                     };
                     QueryResult::SearchCounts {
                         album_groups,
@@ -302,13 +311,17 @@ impl QueryDispatcher {
                     search,
                     page,
                     page_size,
-                } => {
-                    let mut groups = if recordings {
-                        task.store.get_recording_groups().unwrap_or_default()
+                } => 'duplicates: {
+                    let result = if recordings {
+                        task.store.get_recording_groups()
                     } else {
-                        task.store
-                            .get_duplicate_groups(0, 10000)
-                            .unwrap_or_default()
+                        task.store.get_duplicate_groups(0, 10000)
+                    };
+                    let mut groups = match result {
+                        Ok(groups) => groups,
+                        Err(error) => {
+                            break 'duplicates QueryResult::DuplicatesFailed(error.to_string());
+                        }
                     };
                     if !search.trim().is_empty() {
                         let needle = search.trim().to_lowercase();

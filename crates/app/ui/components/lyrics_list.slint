@@ -155,9 +155,9 @@ export component SyncedLyricsList inherits Rectangle {
                 property <bool> is-current: State.lyrics-timed && index == State.lyrics-active-line;
                 property <int> focus-distance: State.lyrics-active-line < 0 ? 999 : (index > State.lyrics-active-line ? index - State.lyrics-active-line : State.lyrics-active-line - index);
                 property <float> falloff-opacity: focus-distance == 999 ? root.inactive-opacity : (focus-distance == 1 ? max(root.inactive-opacity, 0.62) : (focus-distance == 2 ? max(root.inactive-opacity, 0.50) : (focus-distance == 3 ? max(root.inactive-opacity, 0.42) : root.inactive-opacity)));
-                property <length> line-blur: !State.lyrics-timed || State.lyrics-active-line < 0 || is-current || root.inactive-blur <= 0px
+                property <length> line-blur: !State.lyrics-timed || is-current || root.inactive-blur <= 0px
                     ? 0px
-                    : (focus-distance == 1 ? min(root.inactive-blur, 0.8px) : (focus-distance == 2 ? min(root.inactive-blur, 1.2px) : (focus-distance == 3 ? min(root.inactive-blur, 1.8px) : root.inactive-blur)));
+                    : (focus-distance == 1 ? root.inactive-blur * 0.75 : root.inactive-blur);
                 property <length> box-y: self.y;
                 changed is-current => {
                     if (self.is-current && self.y > 0px) {
@@ -202,22 +202,32 @@ export component SyncedLyricsList inherits Rectangle {
                         width: 100%;
                         height: regular-text.preferred-height;
                         clip: true;
-                        if !line-box.is-current && line-box.line-blur > 0px : Text {
-                            x: line-box.line-blur * 0.35;
-                            y: line-box.line-blur * 0.2;
-                            width: 100%;
-                            height: parent.height;
-                            text: line.text;
-                            color: root.inactive-color;
-                            opacity: line-box.falloff-opacity * 0.24;
-                            font-size: root.inactive-font-size;
-                            font-weight: root.inactive-font-weight;
-                            vertical-alignment: center;
-                            horizontal-alignment: root.left-aligned ? left : center;
-                            wrap: word-wrap;
-                            animate opacity { duration: root.lyric-transition; }
+                        property <bool> soften: line-box.line-blur > 0px && !line.selected
+                            && line-box.y + flickable.content-y < flickable.height
+                            && line-box.y + line-box.height + flickable.content-y > 0px;
+                        if self.soften : Rectangle {
+                            cache-rendering-hint: true;
+                            opacity: line-ta.has-hover ? 0.9 : line-box.falloff-opacity;
+                            // Keep samples close enough to avoid separated outlines on large text.
+                            for tap in 25 : Text {
+                                x: (Math.mod(tap, 5) - 2) * line-box.line-blur / 2;
+                                y: (Math.floor(tap / 5) - 2) * line-box.line-blur / 2;
+                                width: parent.width;
+                                height: parent.height;
+                                text: line.text;
+                                color: root.inactive-color;
+                                property <float> dx: Math.mod(tap, 5) - 2;
+                                property <float> dy: Math.floor(tap / 5) - 2;
+                                opacity: 0.16 / (1 + 0.48 * (dx * dx + dy * dy));
+                                font-size: root.inactive-font-size;
+                                font-weight: root.inactive-font-weight;
+                                vertical-alignment: center;
+                                horizontal-alignment: root.left-aligned ? left : center;
+                                wrap: word-wrap;
+                            }
                         }
                         regular-text := Text {
+                            visible: !parent.soften;
                             width: 100%;
                             text: line.text;
                             color: line-box.is-current ? root.active-color : root.inactive-color;
@@ -257,7 +267,7 @@ export component SyncedLyricsList inherits Rectangle {
                             wrap: word-wrap;
                             single-line: false;
                             enabled: false;
-                            color: root.inactive-color;
+                            color: root.active-color.with-alpha(0.42);
                             selection-foreground-color: root.active-color;
                             selection-background-color: transparent;
                         }

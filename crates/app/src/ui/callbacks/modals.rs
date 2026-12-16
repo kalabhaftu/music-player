@@ -226,7 +226,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
     {
         let a = app.clone();
         ui.global::<Actions>()
-            .on_stamp_lyric_position(move || a.borrow_mut().stamp_lyric_position());
+            .on_stamp_lyric_position(move |caret| a.borrow_mut().stamp_lyric_position(caret));
     }
     {
         let a = app.clone();

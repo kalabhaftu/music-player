@@ -88,6 +88,13 @@ export component ModalInput inherits Rectangle {
 
 // Styled multiline textarea matching WebUI `.textarea` / `#lyricsEditor`.
 export component ModalTextArea inherits Rectangle {
+    out property <int> caret: ti.cursor-position-byte-offset;
+    public function undo-edit() { ti.undo(); ti.focus(); }
+    public function redo-edit() { ti.redo(); ti.focus(); }
+    public function jump(offset: int) {
+        ti.focus();
+        ti.set-selection-offsets(offset, offset);
+    }
     in-out property <string> text;
     in property <string> placeholder: "";
     in property <bool> monospace: true;

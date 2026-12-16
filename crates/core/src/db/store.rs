@@ -699,6 +699,15 @@ impl LibraryStore {
     }
 
     pub fn prepare_duplicate_fingerprints(&self) -> Result<usize> {
+        // Hashing a library can take minutes. Keep the serialized writer available
+        // for playback history, settings and scans between fingerprint updates.
+        if matches!(&*self.inner, StoreInner::Disk { .. }) {
+            let conn = rusqlite::Connection::open_with_flags(
+                self.db_path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            )?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))?;
+            return crate::duplicates::DuplicateDetector::prepare_fingerprints(&conn);
+        }
         self.write(|conn| crate::duplicates::DuplicateDetector::prepare_fingerprints(conn))
     }
 

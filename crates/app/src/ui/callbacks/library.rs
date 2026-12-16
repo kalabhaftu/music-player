@@ -154,7 +154,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_prepare_duplicates(move || {
             let mut app = a.borrow_mut();
-            app.duplicate_fingerprints_ready = false;
+            app.invalidate_duplicate_fingerprints();
             app.start_duplicate_load();
         });
     }
@@ -170,6 +170,9 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
         let a = app.clone();
         ui.global::<Actions>().on_load_more_groups(move || {
             let mut app = a.borrow_mut();
+            if app.ui.global::<State>().get_page_loading() {
+                return;
+            }
             app.groups_offset += 60;
             app.refresh_view();
         });

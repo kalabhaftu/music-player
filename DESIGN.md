@@ -76,6 +76,9 @@ When artwork is missing, player surfaces use the Music Player headphones fallbac
   - Hosts **Queue** (`QueueRow`: `52px` height, `6px` radius) and **Track Info** (`InfoRow`: `34px` height, `9px` label / `11px` value).
 - **Content Grid Spacing:**
   - `Palette.card-gap(browse-width)` = `clamp(browse-width * 0.05px, 10px, 20px)`.
+- **Page status:**
+  - Keep headings and controls at the top while data loads, arrives, or fails. Use the shared `EmptyState` below them with a short title, a next step when needed, and existing theme tokens.
+  - Show an empty result after the current query succeeds. Avoid displaying a zero count while waiting, and keep header geometry fixed as counts and status text change. Active scans and query errors need their own messages.
 - **Embedded Video Host (`video_window.slint` + `video_window.rs`):**
   - Video controls and the LibVLC render surface are hosted as native child windows inside the main player window. Playback does not open a second visible top-level window. The host provides speed, subtitle, repeat, snapshot, and fullscreen (`F11` / `Esc`) controls.
 

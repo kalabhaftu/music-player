@@ -68,6 +68,11 @@ component SearchPagination inherits Rectangle {
 
 export component SearchView inherits Rectangle {
     property <bool> results-current: !State.page-loading && State.view-search != "" && State.view-search == State.search-results-query;
+    property <int> filtered-count: State.search-filter == "song" ? State.search-song-count :
+        State.search-filter == "album" ? State.search-album-count :
+        State.search-filter == "artist" ? State.search-artist-count :
+        State.search-filter == "playlist" ? State.search-playlist-count :
+        State.search-song-count + State.search-album-count + State.search-artist-count + State.search-playlist-count;
 
     search-sv := ScrollView {
       content-width: self.visible-width;
@@ -134,20 +139,7 @@ export component SearchView inherits Rectangle {
             }
         }
 
-        if root.results-current && (
-            (State.search-filter == "all" && State.search-song-count + State.search-album-count + State.search-artist-count + State.search-playlist-count > 0)
-            || (State.search-filter == "song" && State.search-song-count > 0)
-            || (State.search-filter == "album" && State.search-album-count > 0)
-            || (State.search-filter == "artist" && State.search-artist-count > 0)
-            || (State.search-filter == "playlist" && State.search-playlist-count > 0)
-        ) : Rectangle { height: 24px; }
-        if root.results-current && !(
-            (State.search-filter == "all" && State.search-song-count + State.search-album-count + State.search-artist-count + State.search-playlist-count > 0)
-            || (State.search-filter == "song" && State.search-song-count > 0)
-            || (State.search-filter == "album" && State.search-album-count > 0)
-            || (State.search-filter == "artist" && State.search-artist-count > 0)
-            || (State.search-filter == "playlist" && State.search-playlist-count > 0)
-        ) : Rectangle { height: 16px; }
+        if State.view-search != "" : Rectangle { height: 24px; }
 
         // Recent searches when query is empty
         if State.view-search == "" && State.recent-searches.length > 0 : VerticalLayout {
@@ -281,44 +273,22 @@ export component SearchView inherits Rectangle {
             }
         }
 
-        if State.view-search == "" && State.recent-searches.length > 0 : Rectangle { height: 16px; }
-
         // Empty state when search query is empty
-        if State.view-search == "" : EmptyState {
-            vertical-stretch: 1;
+        if State.view-search == "" && State.recent-searches.length == 0 : EmptyState {
             text: "Search your library";
             subtitle: "Type in the search field above to find songs, albums, and artists.";
         }
 
         // All results: section cards and song rows with source-matched pagination
-        if State.view-search != "" && (!root.results-current || State.page-loading) : EmptyState {
-            text: "Searching your library…";
+        if State.view-search != "" && (!root.results-current || root.filtered-count == 0) : EmptyState {
+            text: !root.results-current ? "Searching your library…" :
+                State.page-load-failed ? "Could not search the library" : "No results for “\{State.view-search}”";
+            subtitle: !root.results-current ? "" : State.page-load-failed
+                ? "Change the query to try again." : "Try another song, artist, album, or playlist name.";
         }
 
-        if root.results-current && State.search-filter == "all" : VerticalLayout {
+        if root.results-current && State.search-filter == "all" && root.filtered-count > 0 : VerticalLayout {
                 spacing: 24px;
-
-                // Songs table for matched songs
-                if State.search-song-count > 0 : VerticalLayout {
-                    spacing: 13px;
-                    SearchSectionHeader {
-                        title: "Songs";
-                        count: State.search-song-count;
-                    }
-                    TrackTable {
-                        scrollable: false;
-                        show-added: false;
-                        first-column: "Title";
-                        sort(column) => { Actions.sort-view(column); }
-                        empty-text: "No matching songs.";
-                    }
-                    if State.search-song-count > 40 : SearchPagination {
-                        kind: "song";
-                        total: State.search-song-count;
-                        offset: State.search-song-offset;
-                        page-size: 40;
-                    }
-                }
 
                 // Card grid for matched albums
                 if State.search-album-count > 0 : VerticalLayout {
@@ -339,6 +309,28 @@ export component SearchView inherits Rectangle {
                         total: State.search-album-count;
                         offset: State.search-album-offset;
                         page-size: 24;
+                    }
+                }
+
+                // Songs table for matched songs
+                if State.search-song-count > 0 : VerticalLayout {
+                    spacing: 13px;
+                    SearchSectionHeader {
+                        title: "Songs";
+                        count: State.search-song-count;
+                    }
+                    TrackTable {
+                        scrollable: false;
+                        show-added: false;
+                        first-column: "Title";
+                        sort(column) => { Actions.sort-view(column); }
+                        empty-text: "No matching songs.";
+                    }
+                    if State.search-song-count > 40 : SearchPagination {
+                        kind: "song";
+                        total: State.search-song-count;
+                        offset: State.search-song-offset;
+                        page-size: 40;
                     }
                 }
 
@@ -381,10 +373,6 @@ export component SearchView inherits Rectangle {
                     }
                 }
 
-                if !State.page-loading && State.search-song-count + State.search-album-count + State.search-artist-count + State.search-playlist-count == 0 : EmptyState {
-                    text: "No results for “\{State.view-search}”";
-                    subtitle: "Try another song, artist, album, or playlist name.";
-                }
         }
 
         // Filtered views
@@ -467,16 +455,6 @@ export component SearchView inherits Rectangle {
             }
         }
 
-        if root.results-current && !State.page-loading && (
-            (State.search-filter == "song" && State.search-song-count == 0)
-            || (State.search-filter == "album" && State.search-album-count == 0)
-            || (State.search-filter == "artist" && State.search-artist-count == 0)
-            || (State.search-filter == "playlist" && State.search-playlist-count == 0)
-        ) : EmptyState {
-            vertical-stretch: 1;
-            text: "No results for “\{State.view-search}”";
-            subtitle: "Try another song, artist, album, or playlist name.";
-        }
       }
     }
 }

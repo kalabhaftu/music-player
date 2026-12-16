@@ -393,24 +393,23 @@ fn lyrics_plus(q: &Query) -> Option<String> {
         ("duration", duration.as_str()),
         ("isrc", q.isrc.as_str()),
     ];
-    let lines = std::thread::scope(|scope| {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        for mirror in MIRRORS {
-            let sender = sender.clone();
-            let fields = &fields;
-            scope.spawn(move || {
-                let response = json(mirror, fields, None).and_then(|value| {
-                    value["lyrics"]
-                        .as_array()
-                        .filter(|lines| !lines.is_empty())
-                        .cloned()
-                });
-                let _ = sender.send(response);
-            });
-        }
-        drop(sender);
-        receiver.into_iter().flatten().next()
-    })?;
+    // A scoped race joins even the slowest mirror before returning. Let
+    // outstanding requests finish under their existing network timeouts.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    for &mirror in MIRRORS {
+        let sender = sender.clone();
+        let owned = fields.map(|(key, value)| (key, value.to_owned()));
+        std::thread::spawn(move || {
+            let fields = owned.each_ref().map(|(key, value)| (*key, value.as_str()));
+            if let Some(lines) = json(mirror, &fields, None).and_then(|value| {
+                value["lyrics"].as_array().filter(|lines| !lines.is_empty()).cloned()
+            }) {
+                let _ = sender.send(lines);
+            }
+        });
+    }
+    drop(sender);
+    let lines = receiver.recv().ok()?;
     let mut doc = LyricsDocument::default();
     for line in &lines {
         let Some(start) = number(&line["time"]) else {

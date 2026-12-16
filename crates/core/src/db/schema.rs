@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Result};
 
-pub const SCHEMA_VERSION: i32 = 14;
+pub const SCHEMA_VERSION: i32 = 15;
 
 pub fn initialize_schema(conn: &Connection) -> Result<()> {
     // Migration gate (mirrors LibraryStore.cs): stamp PRAGMA user_version with the
@@ -159,8 +159,8 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS track_fingerprints (
             path TEXT PRIMARY KEY,
             file_size INTEGER NOT NULL,
-            audio_hash TEXT NOT NULL,
-            created_utc TEXT NOT NULL
+            modified_utc TEXT NOT NULL,
+            sha256 TEXT NOT NULL
         );
 
         -- Scan session state (LibraryScanSession.cs): unseen tracks under a
@@ -226,6 +226,27 @@ pub fn initialize_schema(conn: &Connection) -> Result<()> {
         END;
         "#,
     )?;
+
+    // Upgrade the preview fingerprint layout while preserving old hashes.
+    // Empty timestamps make the detector recalculate those hashes safely.
+    if table_has_column(conn, "track_fingerprints", "audio_hash")? {
+        let migration = conn.unchecked_transaction()?;
+        migration.execute_batch(
+            "ALTER TABLE track_fingerprints RENAME TO track_fingerprints_legacy;
+             CREATE TABLE track_fingerprints (
+                 path TEXT PRIMARY KEY,
+                 file_size INTEGER NOT NULL,
+                 modified_utc TEXT NOT NULL,
+                 sha256 TEXT NOT NULL
+             );
+             INSERT INTO track_fingerprints(path, file_size, modified_utc, sha256)
+                 SELECT path, file_size, '', audio_hash FROM track_fingerprints_legacy;
+             DROP TABLE track_fingerprints_legacy;",
+        )?;
+        migration.commit()?;
+    }
+
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_fingerprint_hash ON track_fingerprints(sha256, path)", [])?;
 
     // FTS5 Virtual Table for Instant Search
     let fts_check: Result<i64, _> = conn.query_row(

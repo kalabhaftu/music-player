@@ -439,6 +439,7 @@ impl App {
         self.lyrics_request_generation = self.lyrics_request_generation.wrapping_add(1);
         self.auto_lyrics_rx = None;
         self.lyrics_target = Some(track.path.clone());
+        self.lyric_anchor = None;
         self.lyrics_doc = None;
         self.lyrics_raw = None;
         self.lyrics_timed = false;
@@ -839,6 +840,25 @@ impl App {
             return;
         }
         let Some(doc) = &self.lyrics_doc else { return };
+        // Interpolate coarse native time samples only while playback advances.
+        let position_ms = if self.engine.is_playing() && self.active_lyrics_style() == "Word by word" {
+            let now = Instant::now();
+            let rate = self.engine.rate();
+            let (sample, since, last) = self.lyric_anchor.get_or_insert((position_ms, now, position_ms));
+            if *sample != position_ms {
+                if position_ms < *sample || position_ms.abs_diff(*last) > 350 {
+                    *last = position_ms;
+                }
+                *sample = position_ms;
+                *since = now;
+            }
+            let elapsed = (since.elapsed().as_secs_f32() * 1000.0 * rate) as u64;
+            *last = (*last).max(position_ms.saturating_add(elapsed.min(300)));
+            *last
+        } else {
+            self.lyric_anchor = None;
+            position_ms
+        };
         let active = doc.active_index(position_ms);
         let state = self.ui.global::<State>();
         let word_bytes = if self.active_lyrics_style() == "Word by word" {

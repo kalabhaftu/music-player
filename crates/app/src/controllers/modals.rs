@@ -964,6 +964,7 @@ impl App {
                     native_io::clear_memory_artwork_caches();
                 }
                 self.sync_track_after_tag_change(path, Some(edit));
+                self.invalidate_duplicate_fingerprints();
                 self.invalidate_view_caches();
                 self.show_notice(
                     "Tags saved. A backup of the original was kept.",
@@ -1013,6 +1014,7 @@ impl App {
                 );
                 native_io::clear_memory_artwork_caches();
                 self.sync_track_after_tag_change(&target, None);
+                self.invalidate_duplicate_fingerprints();
                 self.invalidate_view_caches();
                 self.show_notice("Tag backup restored.", NoticeSeverity::Success);
                 self.close_modal();
@@ -1090,6 +1092,11 @@ impl App {
                 updated.artwork_path = fresh.artwork_path;
             }
             updated.has_lyrics = fresh.has_lyrics;
+        }
+        if let Ok(details) = self.metadata_engine.inspect_file(Path::new(path)) {
+            updated.file_size = details.file_size;
+            updated.modified_utc = details.modified_utc;
+            updated.duration_ms = details.duration_ms;
         }
         let _ = self.store.upsert_track(&updated);
         self.track_cache.insert(path.to_string(), updated.clone());
@@ -1705,31 +1712,32 @@ impl App {
         self.close_modal();
     }
 
-    pub(crate) fn stamp_lyric_position(&mut self) {
-        let position = self.engine.position_ms();
-        let stamp = format!("[{:02}:{:02}.{:03}]", position / 60_000, position / 1_000 % 60, position % 1_000);
-        let mut current = self.ui.global::<State>().get_edit_lyrics_text().to_string();
-        let row = current.split_inclusive('\n').scan(0, |position, line| {
-            let start = *position + line.len() - line.trim_start().len();
-            *position += line.len();
-            Some((start, line.trim_start()))
-        }).find_map(|(start, line)| {
-            let (tag, _) = line.strip_prefix('[')?.split_once(']')?;
-            let (minutes, seconds) = tag.split_once(':')?;
-            if minutes.parse::<u64>().is_ok() && seconds.parse::<f64>().is_ok() {
-                Some(start..start + tag.len() + 2)
-            } else {
-                None
+    pub(crate) fn stamp_lyric_position(&mut self, caret: i32) -> i32 {
+        let state = self.ui.global::<State>();
+        let mut text = state.get_edit_lyrics_text().to_string();
+        let cursor = text.floor_char_boundary((caret.max(0) as usize).min(text.len()));
+        let start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
+        let line = text[start..].split('\n').next().unwrap_or_default();
+        let body = line.trim_start();
+        let at = start + line.len() - body.len();
+        let mut end = at;
+        if let Some((tag, _)) = body.strip_prefix('[').and_then(|v| v.split_once(']')) {
+            if let Some((m, sec)) = tag.split_once(':') {
+                if m.parse::<u64>().is_err() || sec.parse::<f64>().is_err() {
+                    self.show_notice("Choose a lyric line below the metadata.", NoticeSeverity::Warning);
+                    return caret;
+                }
+                end += tag.len() + 2;
             }
-        });
-        if let Some(row) = row {
-            current.replace_range(row, &stamp);
-        } else {
-            current.insert_str(0, &stamp);
         }
-        self.ui
-            .global::<State>()
-            .set_edit_lyrics_text(ss(current));
+        let offset = state.get_edit_lyrics_offset().trim().parse::<i64>().unwrap_or(0);
+        let ms = self.engine.position_ms().saturating_add_signed(offset.saturating_neg());
+        let stamp = format!("[{:02}:{:02}.{:03}]", ms / 60000, ms / 1000 % 60, ms % 1000);
+        text.replace_range(at..end, &stamp);
+        let next = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
+        let next = next + text[next..].len() - text[next..].trim_start().len();
+        state.set_edit_lyrics_text(ss(text));
+        next as i32
     }
 
     pub(crate) fn seek_to_lyric(&mut self, index: usize) {

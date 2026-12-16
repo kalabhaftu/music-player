@@ -6,6 +6,13 @@ use crate::*;
 impl App {
     // ---- Duplicates ---------------------------------------------------------
 
+    pub(crate) fn invalidate_duplicate_fingerprints(&mut self) {
+        self.duplicate_fingerprints_ready = false;
+        if self.duplicate_prepare_rx.is_some() {
+            self.duplicate_fingerprints_dirty = true;
+        }
+    }
+
     pub(crate) fn start_duplicate_load(&mut self) {
         if self.duplicate_prepare_rx.is_some() {
             return;
@@ -15,6 +22,8 @@ impl App {
             return;
         }
         self.ui.global::<State>().set_duplicate_loading(true);
+        self.ui.global::<State>().set_duplicate_load_failed(false);
+        self.duplicate_fingerprints_dirty = false;
         let store = self.store.clone();
         let (tx, rx) = mpsc::channel();
         self.duplicate_prepare_rx = Some(rx);
@@ -45,13 +54,32 @@ impl App {
         };
         self.duplicate_prepare_rx = None;
         self.ui.global::<State>().set_duplicate_loading(false);
+        if std::mem::take(&mut self.duplicate_fingerprints_dirty) {
+            self.duplicate_fingerprints_ready = false;
+            self.start_duplicate_load();
+            return;
+        }
         match result {
             Ok(()) => {
                 self.duplicate_fingerprints_ready = true;
-                let sort = self.dup_sort.clone();
-                self.load_duplicates(&sort, self.dup_desc, 0);
+                let view = self.ui.global::<State>().get_view().to_string();
+                let hide_duplicates = self
+                    .settings
+                    .bool_or(music_player_core::settings::keys::HIDE_DUPLICATES, true);
+                if hide_duplicates {
+                    // Drop list pages built before fingerprinting finished,
+                    // including pages cached before the Duplicates view opened.
+                    self.invalidate_view_caches();
+                }
+                if view == "Duplicates" {
+                    let sort = self.dup_sort.clone();
+                    self.load_duplicates(&sort, self.dup_desc, 0);
+                } else if hide_duplicates {
+                    self.refresh_view();
+                }
             }
             Err(error) => {
+                self.ui.global::<State>().set_duplicate_load_failed(true);
                 LocalAppLog::shared().error("duplicates", "fingerprint failed", Some(&error));
                 self.show_notice(
                     "Duplicate groups could not be loaded.",
@@ -71,6 +99,7 @@ impl App {
         let search = self.ui.global::<State>().get_view_search().to_string();
         let state = self.ui.global::<State>();
         state.set_duplicate_loading(true);
+        state.set_duplicate_load_failed(false);
 
         self.query_dispatcher.dispatch(QueryTask {
             generation: self.query_generation,
@@ -111,7 +140,9 @@ impl App {
                 let (query_offset, tracks, total) = match result {
                     Ok(page) => page,
                     Err(error) => {
-                        self.ui.global::<State>().set_page_loading(false);
+                        let state = self.ui.global::<State>();
+                        state.set_page_load_failed(true);
+                        state.set_page_loading(false);
                         LocalAppLog::shared().error(
                             "library-query",
                             &format!("Could not load tracks for {view}."),
@@ -182,6 +213,26 @@ impl App {
                     );
                 }
             }
+            QueryResult::PageFailed { view, error } => {
+                let state = self.ui.global::<State>();
+                if view != "Search" {
+                    self.groups_offset = self.groups_offset.saturating_sub(60);
+                }
+                state.set_page_load_failed(true);
+                state.set_page_loading(false);
+                LocalAppLog::shared().error(
+                    "library-query",
+                    &format!("Could not load groups for {view}."),
+                    Some(&error),
+                );
+                self.show_notice("Could not refresh library groups.", NoticeSeverity::Warning);
+            }
+            QueryResult::DuplicatesFailed(error) => {
+                let state = self.ui.global::<State>();
+                state.set_duplicate_load_failed(true);
+                state.set_duplicate_loading(false);
+                LocalAppLog::shared().error("duplicates", "Could not load groups.", Some(&error));
+            }
             QueryResult::GroupPage {
                 view,
                 cache_key,
@@ -201,9 +252,7 @@ impl App {
                         item
                     })
                     .collect();
-                if self.groups_offset == 0 {
-                    self.group_items.clear();
-                }
+                self.group_items.truncate(self.groups_offset);
                 self.group_items.extend(items);
                 if self.groups_offset == 0 && view != "Search" {
                     if self.group_view_cache.len() >= 32 { self.group_view_cache.clear(); }

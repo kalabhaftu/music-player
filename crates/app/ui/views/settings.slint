@@ -1042,7 +1042,7 @@ export component SettingsView inherits Rectangle {
                         }
                         row-dupes := SettingSwitchRow {
                             label: "Hide exact duplicates";
-                            description: "Hide verified identical files in song, album, artist, genre, and folder views. Explicit queue and playlist entries are retained.";
+                            description: "Hide matching files across folders, including MP3s with different ID3 tags. Keep explicit queue and playlist entries.";
                             keywords: "duplicates library dedupe";
                             search-query: root.search-query;
                             checked: State.hide-exact-duplicates;
@@ -1265,7 +1265,7 @@ export component SettingsView inherits Rectangle {
                         row-lyrics-storage := SettingComboRow {
                             label: "Lyrics storage";
                             description: "Choose where manually saved lyrics are written. Automatically fetched lyrics are kept in the library cache.";
-                            keywords: "embed sidecar lrc file";
+                            keywords: "embed sidecar lrc file clear saved remove delete cleanup";
                             search-query: root.search-query;
                             options: ["Embed in audio file", "Save beside audio file"];
                             value: State.lyrics-embed ? "Embed in audio file" : "Save beside audio file";

@@ -4,14 +4,19 @@ Changes to Music Player are documented here. The app name, executable, package i
 
 ## [Unreleased]
 
+- Stamp the current lyric line at the playhead and advance to the next line. LyricsPlus can return before slower mirrors finish.
+- Show albums above songs in Search and keep exact album contents in the album card. Home adds an On repeat section and refreshes its local greeting.
+- Compare MP3 audio across folders even when leading ID3 tags differ. Duplicate filtering now checks timestamps consistently and applies to group shuffle and Auto DJ.
+
 - Opening a song in an already running player keeps the current window mode. Resuming audio reuses the existing output without rewriting its volume. Audio-only files skip video decoding, and Linux and macOS use LibVLC's native audio output selection.
 - Untimed lyrics scroll as steady rows. The Wave seek bar, visualizer, and word-timing clock stop their extra updates while the window is hidden or minimized.
 - Failed audio starts report the playback error and clear stale transport state.
 - The lyrics editor can shift later line and word timestamps after one line start is edited. Lyric card exports recognize identical versions and save changed versions with a design and ratio suffix when the default name is occupied. Lyric sidecar saves replace files atomically and report storage errors instead of treating a cache-only write as success.
 - Synchronized lyrics display translations supplied by the source, including bilingual LRC. Automatic lookup can upgrade censored lyrics to an explicit match without replacing a pinned manual choice.
-- Search and library pages show a loading state before showing empty results. Track Info actions share the available row width.
+- Albums, Artists, Genres, Folders, and Search wait for the current query before showing empty results. Library, playlist, queue, lyrics, duplicate review, and listening-stat views use compact status layouts so headings stay in place. Track Info actions share the available row width.
 - Preview a timestamp shift before saving, reopen the saved offset, and switch from editing to Find lyrics with a line or word timing preference. Playback settings can clear saved lyrics and their sidecars after confirmation.
 - Find lyrics uses consistent rows, truncates long results with hover details, and shows a single search indicator. Destructive controls follow the active theme.
+- Search ranks exact track-title matches ahead of broader album and metadata matches. Duplicate filtering now migrates the stored fingerprint schema and prepares hashes on first use, including after library or tag updates; Settings search ignores common filler words and includes the saved-lyrics cleanup action.
 
 ## [2.3.0]
 

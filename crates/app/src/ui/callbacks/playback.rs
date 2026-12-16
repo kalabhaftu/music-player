@@ -144,6 +144,7 @@ pub fn register(ui: &AppWindow, app: Rc<RefCell<App>>) {
                     group_column: Some(column.to_string()),
                     group_value: Some(value.to_string()),
                     sort: music_player_core::TrackSort::Title,
+                    hide_duplicates: app.should_hide_duplicates("Songs"),
                     page_size: 10_000,
                     ..Default::default()
                 };

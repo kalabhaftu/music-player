@@ -24,6 +24,7 @@ export global State {
     in-out property <bool> can-go-forward: false;
     in-out property <int> tracks-total: 0;
     in-out property <bool> page-loading: false;
+    in property <bool> page-load-failed: false;
 
     // ---- Library models ----
     in property <[TrackItem]> tracks;
@@ -39,6 +40,7 @@ export global State {
     in property <[GroupItem]> search-albums;
     in property <[GroupItem]> search-artists;
     in property <[PlaylistCardItem]> search-playlists;
+    in property <[TrackItem]> home-most-played;
     in property <[TrackItem]> home-quick-tracks;
     in property <[HomeCardItem]> home-recent-albums;
     in property <[HomeCardItem]> home-library-cards;
@@ -165,6 +167,7 @@ export global State {
     in property <string> duplicates-sort: "Title";
     in property <bool> duplicates-descending: false;
     in property <bool> duplicate-loading: false;
+    in property <bool> duplicate-load-failed: false;
     in property <[TrackItem]> duplicate-files;
     in property <string> duplicate-group-title: "";
     in property <[string]> duplicate-locations;
@@ -496,7 +499,7 @@ export global Actions {
     callback open-edit-lyrics();
     callback save-lyrics(string, bool, string); // text, sidecar, offset
     callback remove-lyrics();
-    callback stamp-lyric-position();
+    callback stamp-lyric-position(int) -> int;
     callback preview-lyric-calibration();
     callback find-from-lyric-editor();
     callback clear-saved-lyrics();

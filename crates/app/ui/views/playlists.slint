@@ -262,6 +262,7 @@ export component PlaylistsView inherits Rectangle {
         content-width: self.visible-width;
         VerticalLayout {
             width: pls-sv.visible-width;
+            alignment: start;
             padding-left: State.window-width <= 650 ? 14px : 24px;
             padding-right: State.window-width <= 650 ? 14px : 24px;
             padding-top: 20px;
@@ -322,7 +323,8 @@ export component PlaylistsView inherits Rectangle {
                     spacing: 13px;
                     SectionTitle { text: "Your playlists"; }
                     if State.playlists.length == 0 : EmptyState {
-                        text: "No playlists yet. Create one from any track's menu.";
+                        text: "No playlists yet";
+                        subtitle: "Create a playlist above or from a track’s menu.";
                     }
                     if State.playlists.length > 0 : GridLayout {
                         width: 100%;
@@ -342,19 +344,25 @@ export component PlaylistsView inherits Rectangle {
 
 // ---- Playlist detail ---------------------------------------------------------
 export component PlaylistView inherits Rectangle {
+    property <bool> narrow: pl-sv.visible-width <= 600px;
+    property <bool> wrap-actions: pl-sv.visible-width <= 410px;
+
     pl-sv := ScrollView {
         content-width: self.visible-width;
         VerticalLayout {
             width: pl-sv.visible-width;
+            alignment: start;
             padding-left: State.window-width <= 650 ? 14px : 24px;
             padding-right: State.window-width <= 650 ? 14px : 24px;
             padding-top: 20px;
             padding-bottom: 32px;
             spacing: 0px;
 
-        HorizontalLayout {
+        GridLayout {
             spacing: 12px;
             VerticalLayout {
+                row: 0;
+                col: 0;
                 spacing: 5px;
                 horizontal-stretch: 1;
                 Text {
@@ -376,18 +384,28 @@ export component PlaylistView inherits Rectangle {
                     font-size: 12px;
                 }
             }
-            HorizontalLayout {
+            GridLayout {
+                row: root.narrow ? 1 : 0;
+                col: root.narrow ? 0 : 1;
                 spacing: 8px;
                 ActionBtn {
+                    row: 0;
+                    col: 0;
                     label: "Play";
                     primary: true;
+                    enabled: State.playlist-track-total > 0;
                     clicked => { Actions.play-playlist(State.view-playlist-id); }
                 }
                 ActionBtn {
+                    row: 0;
+                    col: 1;
                     label: "Shuffle";
+                    enabled: State.playlist-track-total > 0;
                     clicked => { Actions.play-playlist-shuffle(State.view-playlist-id); }
                 }
                 ActionBtn {
+                    row: 0;
+                    col: 2;
                     label: State.playlist-is-smart ? "Edit rules" : "Rename";
                     clicked => {
                         if (State.playlist-is-smart) { Actions.edit-smart-playlist(State.view-playlist-id); }
@@ -395,10 +413,14 @@ export component PlaylistView inherits Rectangle {
                     }
                 }
                 ActionBtn {
+                    row: root.wrap-actions ? 1 : 0;
+                    col: root.wrap-actions ? 0 : 3;
                     label: "Export";
                     clicked => { Actions.export-m3u(State.view-playlist-id); }
                 }
                 ActionBtn {
+                    row: root.wrap-actions ? 1 : 0;
+                    col: root.wrap-actions ? 1 : 4;
                     label: "Delete";
                     danger: true;
                     clicked => { Actions.delete-playlist(State.view-playlist-id); }
@@ -408,11 +430,14 @@ export component PlaylistView inherits Rectangle {
 
         Rectangle { height: 22px; }
 
-        if State.tracks.length == 0 && !State.page-loading : EmptyState {
-            text: State.view-search == "" ? "This playlist is empty" : "No tracks match this search";
-            subtitle: State.view-search != "" ? "Try another title, artist, or album." : State.playlist-is-smart ? "No tracks match these rules." : "Add tracks from your library to get started.";
+        if State.tracks.length == 0 : EmptyState {
+            text: State.page-loading ? "Loading playlist…" :
+                State.page-load-failed ? "Could not load playlist" : State.playlist-empty-message;
+            subtitle: State.page-loading || State.page-load-failed || State.playlist-empty-message == "Playlist not found" ? "" :
+                State.view-search != "" ? "Try another title, artist, or album." :
+                State.playlist-is-smart ? "Edit the rules to include more tracks." : "Add tracks from your library to get started.";
         }
-        if State.tracks.length > 0 || State.page-loading : TrackTable {
+        if State.tracks.length > 0 : TrackTable {
             scrollable: false;
             show-added: false;
             show-year: false;

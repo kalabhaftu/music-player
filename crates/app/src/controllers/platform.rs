@@ -579,6 +579,14 @@ impl App {
             }
         }
 
+        if self.ui.global::<State>().get_view() == "Home" {
+            let state = self.ui.global::<State>();
+            let greeting = Self::home_greeting();
+            if state.get_home_greeting() != greeting {
+                state.set_home_greeting(ss(greeting));
+            }
+        }
+
         // Search debouncing (150 ms).
         if let Some((when, query)) = self.search_debounce.clone() {
             if Instant::now() >= when {
@@ -1214,6 +1222,12 @@ impl App {
         }
         self.invalidate_view_caches();
         self.refresh_view();
+        if name == "hide-exact-duplicates"
+            && value == "true"
+            && !self.duplicate_fingerprints_ready
+        {
+            self.start_duplicate_load();
+        }
     }
 
     /// Port of `MainWindow.WindowsShell.CheckForUpdatesAsync(force: false)`.

@@ -281,8 +281,8 @@ export component EditLyricsModal inherits Rectangle {
                 VerticalLayout {
                     alignment: end;
                     ActionBtn {
-                        label: "Set first time to playhead";
-                        clicked => { Actions.stamp-lyric-position(); }
+                        label: "Stamp at \{State.current-time}";
+                        clicked => { let next = Actions.stamp-lyric-position(editor.caret); editor.jump(next); }
                     }
                 }
 
@@ -318,11 +318,13 @@ export component EditLyricsModal inherits Rectangle {
                 spacing: 10px;
                 alignment: start;
                 ActionBtn {
-                    label: "Preview timestamp shift";
+                    label: "Shift following lines";
                     clicked => { Actions.preview-lyric-calibration(); }
                 }
+                ActionBtn { label: "Undo"; clicked => { editor.undo-edit(); } }
+                ActionBtn { label: "Redo"; clicked => { editor.redo-edit(); } }
                 Text {
-                    text: "Change one line’s start time, then preview the shift before saving.";
+                    text: "Click a line to stamp it at playback time. Shift after one edit to preserve later intervals.";
                     color: Palette.muted;
                     horizontal-stretch: 1;
                     vertical-alignment: center;
@@ -330,7 +332,7 @@ export component EditLyricsModal inherits Rectangle {
                 }
             }
 
-            ModalTextArea {
+            editor := ModalTextArea {
                 vertical-stretch: 1;
                 min-height: 240px;
                 monospace: true;

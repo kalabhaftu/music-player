@@ -273,6 +273,7 @@ impl App {
             &chrono::Utc::now().to_rfc3339(),
         );
         if index.indexed > 0 || index.removed > 0 {
+            self.invalidate_duplicate_fingerprints();
             self.track_cache.clear();
             self.invalidate_view_caches();
             if index.removed > 0 {
@@ -326,6 +327,7 @@ impl App {
                     let _ = slint::invoke_from_event_loop(move || {
                         crate::with_app(|app| {
                             app.track_cache.clear();
+                            app.invalidate_duplicate_fingerprints();
                             app.invalidate_view_caches();
                             app.coordinator.queue_mut().remove_paths(&removed);
                             app.save_session();

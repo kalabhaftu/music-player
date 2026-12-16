@@ -2,7 +2,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, Result as SqlResult};
 use crate::models::Track;
 use crate::db::tracks::row_to_track;
-use super::fingerprint::{get_file_state, hash_file};
+use super::fingerprint::{get_file_state, media_hash};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExactDuplicateGroup {
@@ -23,7 +23,7 @@ pub struct DuplicateDetector;
 impl DuplicateDetector {
     /// Prepares exact content fingerprints using a two-pass algorithm:
     /// 1. Finds all files with identical file sizes.
-    /// 2. Only hashes files that share a size with at least one other file.
+    /// 2. Hash shared sizes and MP3 payloads whose tags may differ in size.
     /// 3. Saves verified fingerprints to `track_fingerprints`.
     pub fn prepare_fingerprints(conn: &Connection) -> SqlResult<usize> {
         // Create temporary table for current file states
@@ -47,7 +47,8 @@ impl DuplicateDetector {
         let mut stmt = conn.prepare(
             "SELECT t.path, t.file_size, t.modified_utc, f.file_size, f.modified_utc, f.sha256
              FROM tracks t
-             LEFT JOIN track_fingerprints f ON f.path = t.path"
+             LEFT JOIN track_fingerprints f ON f.path = t.path
+             WHERE t.unavailable = 0"
         )?;
 
         let mut insert_state = conn.prepare(
@@ -104,7 +105,8 @@ impl DuplicateDetector {
             "SELECT c.path, c.file_size, c.modified_utc, c.cached_file_size, c.cached_modified_utc, c.cached_sha256
              FROM current_fingerprint_state c
              WHERE c.available = 1
-               AND EXISTS (SELECT 1 FROM current_repeated_sizes s WHERE s.file_size = c.file_size)
+               AND (EXISTS (SELECT 1 FROM current_repeated_sizes s WHERE s.file_size = c.file_size)
+                    OR c.path LIKE '%.mp3')
                AND (c.cached_sha256 IS NULL 
                     OR c.cached_file_size != c.file_size 
                     OR c.cached_modified_utc != c.modified_utc)"
@@ -126,10 +128,16 @@ impl DuplicateDetector {
              VALUES (?1, ?2, ?3, ?4)"
         )?;
 
-        let count = to_hash.len();
+        let mut count = 0;
         for (path_str, size, modified) in to_hash {
-            if let Ok(hash) = hash_file(&path_str) {
-                upsert_fp.execute(params![path_str, size, modified, hash])?;
+            match media_hash(&path_str) {
+                Ok(hash) => {
+                    if get_file_state(Path::new(&path_str)).is_ok_and(|(s, m)| s == size && m == modified) {
+                        upsert_fp.execute(params![path_str, size, modified, hash])?;
+                        count += 1;
+                    }
+                }
+                Err(error) => crate::LocalAppLog::shared().warning("duplicates", &format!("Fingerprint failed ({error})")),
             }
         }
 
@@ -139,11 +147,11 @@ impl DuplicateDetector {
     /// Queries duplicate groups where copy count > 1.
     pub fn get_duplicate_groups(conn: &Connection, offset: usize, page_size: usize) -> SqlResult<Vec<ExactDuplicateGroup>> {
         let mut stmt = conn.prepare(
-            "SELECT f.sha256, f.file_size, COUNT(*) as copy_count
+            "SELECT f.sha256, MAX(f.file_size), COUNT(*) as copy_count
              FROM track_fingerprints f
              JOIN tracks t ON t.path = f.path
              WHERE f.file_size = t.file_size AND f.modified_utc = t.modified_utc
-             GROUP BY f.sha256, f.file_size
+             AND t.unavailable = 0 GROUP BY f.sha256
              HAVING COUNT(*) > 1
              ORDER BY copy_count DESC, f.file_size DESC
              LIMIT ?1 OFFSET ?2"
@@ -162,7 +170,7 @@ impl DuplicateDetector {
                 "SELECT t.*
                  FROM tracks t
                  JOIN track_fingerprints f ON f.path = t.path
-                 WHERE f.sha256 = ?1
+                 WHERE f.sha256 = ?1 AND t.unavailable = 0 AND f.file_size = t.file_size AND f.modified_utc = t.modified_utc
                  ORDER BY t.path
                  LIMIT 1"
             )?;
@@ -185,7 +193,7 @@ impl DuplicateDetector {
         let mut stmt = conn.prepare(
             "SELECT t.* FROM tracks t
              JOIN track_fingerprints f ON f.path = t.path
-             WHERE f.sha256 = ?1 AND f.file_size = t.file_size AND f.modified_utc = t.modified_utc
+             WHERE f.sha256 = ?1 AND t.unavailable = 0 AND f.file_size = t.file_size AND f.modified_utc = t.modified_utc
              ORDER BY t.path",
         )?;
         let rows = stmt.query_map(params![sha256], row_to_track)?;

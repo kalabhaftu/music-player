@@ -1,6 +1,6 @@
 import { State, Actions } from "../state.slint";
 import { TrackItem, HomeCardItem } from "../models.slint";
-import { Palette, IcBtn, ActionBtn, HomeCardTile } from "../widgets.slint";
+import { Palette, IcBtn, ActionBtn, HomeCardTile, EmptyState } from "../widgets.slint";
 import { ScrollView } from "std-widgets.slint";
 
 export component HomeSectionHeader inherits Rectangle {
@@ -175,43 +175,15 @@ export component HomeCardGrid inherits Rectangle {
     }
 }
 
-export component HomeEmptyState inherits Rectangle {
-    VerticalLayout {
-        alignment: center;
-        padding-top: 70px;
-        padding-bottom: 70px;
-        padding-left: 20px;
-        padding-right: 20px;
-        spacing: 6px;
-        Text {
-            text: State.has-roots ? (State.scan-active ? "Scanning your music folders" : "No indexed tracks yet") : "No music folders added";
-            color: Palette.text;
-            font-size: 16px;
-            font-weight: 750;
-            horizontal-alignment: center;
-        }
-        Text {
-            text: State.has-roots
-                ? (State.scan-active ? "Tracks will appear here as the scan indexes your files." : "Scan your selected folders to add tracks to the library.")
-                : "Add a folder to scan your local collection.";
-            color: Palette.muted;
-            font-size: 11px;
-            horizontal-alignment: center;
-        }
-        if !State.scan-active : VerticalLayout {
-            padding-top: 8px;
-            HorizontalLayout {
-                alignment: center;
-                ActionBtn {
-                    label: State.has-roots ? "Scan folders" : "Add music folder";
-                    primary: true;
-                    clicked => {
-                        if (State.has-roots) { Actions.scan-library(); }
-                        else { Actions.open-modal("folders"); }
-                    }
-                }
-            }
-        }
+export component HomeEmptyState inherits EmptyState {
+    text: State.scan-active ? "Scanning your music folders…" :
+        State.has-roots ? "No indexed tracks yet" : "No music folders added";
+    subtitle: State.scan-active ? "" : State.has-roots
+        ? "Scan your selected folders to add tracks to the library." : "Add a folder to scan your local collection.";
+    action-label: State.scan-active ? "" : State.has-roots ? "Scan folders" : "Add music folder";
+    action => {
+        if (State.has-roots) { Actions.scan-library(); }
+        else { Actions.open-modal("folders"); }
     }
 }
 
@@ -220,6 +192,7 @@ export component HomeView inherits Rectangle {
         content-width: self.visible-width;
         VerticalLayout {
             width: home-sv.visible-width;
+            alignment: start;
             padding-left: State.window-width <= 650 ? 14px : 24px;
             padding-right: State.window-width <= 650 ? 14px : 24px;
             padding-top: 20px;
@@ -232,7 +205,7 @@ export component HomeView inherits Rectangle {
                 VerticalLayout {
                 spacing: 5px;
                 Text {
-                    text: State.home-greeting != "" ? State.home-greeting : "Good afternoon";
+                    text: State.home-greeting != "" ? State.home-greeting : "Welcome";
                     color: Palette.text;
                     font-size: 28px;
                     font-weight: 700;
@@ -250,7 +223,11 @@ export component HomeView inherits Rectangle {
             if State.library-empty : HomeEmptyState {
             }
 
-            if !State.library-empty : VerticalLayout {
+            if State.page-load-failed && State.home-quick-tracks.length == 0 : EmptyState {
+                text: "Could not load the library";
+            }
+
+            if !State.library-empty && (!State.page-load-failed || State.home-quick-tracks.length > 0) : VerticalLayout {
                 spacing: 24px;
 
                 if State.home-quick-tracks.length > 0 : VerticalLayout {
@@ -263,6 +240,12 @@ export component HomeView inherits Rectangle {
                     spacing: 13px;
                     HomeSectionHeader { title: "Recently played"; view: "Recently Played"; }
                     HomeCardGrid { items: State.home-recent-albums; }
+                }
+
+                if State.home-most-played.length > 0 : VerticalLayout {
+                    spacing: 13px;
+                    HomeSectionHeader { title: "On repeat"; view: "Most Played"; }
+                    HomeQuickGrid { items: State.home-most-played; }
                 }
 
                 if State.home-library-cards.length > 0 : VerticalLayout {

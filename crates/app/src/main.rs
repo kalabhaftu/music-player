@@ -248,6 +248,7 @@ pub(crate) struct App {
     pub(crate) dup_desc: bool,
     pub(crate) dup_page: usize,
     pub(crate) duplicate_fingerprints_ready: bool,
+    pub(crate) duplicate_fingerprints_dirty: bool,
     pub(crate) duplicate_prepare_rx: Option<Receiver<std::result::Result<(), String>>>,
     pub(crate) details_target: Option<String>,
     pub(crate) tags_target: Option<String>,
@@ -262,6 +263,7 @@ pub(crate) struct App {
     pub(crate) lyrics_retry_schedule: HashMap<String, (Instant, u8)>,
     pub(crate) lyrics_doc: Option<music_player_core::LyricsDocument>,
     pub(crate) lyrics_raw: Option<String>,
+    pub(crate) lyric_anchor: Option<(u64, Instant, u64)>,
     pub(crate) lyrics_timed: bool,
     pub(crate) lyrics_display_lines: Vec<LyricLineItem>,
     pub(crate) lyrics_share_mode: bool,
@@ -434,6 +436,7 @@ impl App {
             dup_desc: false,
             dup_page: 0,
             duplicate_fingerprints_ready: false,
+            duplicate_fingerprints_dirty: false,
             duplicate_prepare_rx: None,
             details_target: None,
             tags_target: None,
@@ -448,6 +451,7 @@ impl App {
             lyrics_retry_schedule: HashMap::new(),
             lyrics_doc: None,
             lyrics_raw: None,
+            lyric_anchor: None,
             lyrics_timed: false,
             lyrics_display_lines: Vec::new(),
             lyrics_share_mode: false,
@@ -502,6 +506,7 @@ impl App {
         self.advance_query_generation();
         self.track_view_cache.clear();
         self.group_view_cache.clear();
+        self.groups_offset = 0;
     }
 }
 
@@ -843,7 +848,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
             if needs_word_clock && !lc_active.get() {
                 lc_active.set(true);
                 let a_word = a.clone();
-                lc.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+                lc.start(TimerMode::Repeated, Duration::from_millis(33), move || {
                     let mut app = a_word.borrow_mut();
                     if app.engine.is_playing() {
                         let position = app.engine.position_ms();
