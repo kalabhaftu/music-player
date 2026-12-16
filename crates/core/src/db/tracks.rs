@@ -516,10 +516,6 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
             } else {
                 search::push_unicode_search_clauses(term, "t", &mut clauses, &mut params);
             }
-            // The album card already covers an exact album query. Keep songs
-            // that also match by title or artist, including featured artists.
-            clauses.push("(trim(t.album) <> ? COLLATE NOCASE OR musicplayer_contains(t.title, ?) OR musicplayer_contains(t.artist, ?))".into());
-            params.extend([term.to_owned(), term.to_owned(), term.to_owned()]);
         }
     }
 
