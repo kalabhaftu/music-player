@@ -390,7 +390,7 @@ impl LibraryStore {
              ORDER BY track_number, path"
         ))?;
         let rows = stmt.query_map(rusqlite::params_from_iter(groups.iter().map(|g| &g.name)), |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, i64>(3)?.max(0) as u64))
         })?;
         rows.collect()
     }

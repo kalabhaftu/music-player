@@ -527,7 +527,35 @@ export component SettingsView inherits Rectangle {
     property <string> watched-section: State.settings-section;
     property <string> search-query: State.view == "Settings" ? State.view-search : "";
     property <length> search-target: root.search-query == "" ? -1px : root.first-match-y();
-    property <bool> has-any-match: root.search-target >= 0px;
+    // Keep the match indicator independent of section geometry. The search
+    // target uses section y positions, so deriving this flag from that target
+    // makes the banner's text size feed back into settings-content layout.
+    property <bool> has-any-match: root.search-query != "" && (
+        row-theme.is-match || row-accent.is-match || row-solid-bg.is-match ||
+        row-immersive-layout.is-match || row-immersive-bg.is-match ||
+        row-custom-accent.is-match || row-accent-color.is-match ||
+        row-transparent.is-match || row-transparency.is-match ||
+        row-mini-on-open.is-match || row-motion.is-match || row-presets.is-match ||
+        row-indexed.is-match || row-backups.is-match || row-dupes.is-match ||
+        row-col-artwork.is-match || row-col-artist.is-match || row-col-album.is-match ||
+        row-col-added.is-match || row-col-year.is-match || row-col-duration.is-match ||
+        row-col-fav.is-match || row-nav-width.is-match || row-browse-width.is-match ||
+        row-nav-order.is-match || row-autoplay.is-match || row-seekbar-style.is-match ||
+        row-ab-repeat.is-match || row-visualizer.is-match || row-sleep.is-match ||
+        row-replaygain.is-match || row-gapless.is-match || row-drop-queue.is-match ||
+        row-open-panel.is-match || row-auto-lyrics.is-match || row-lyrics-provider.is-match ||
+        row-lyrics-style.is-match || row-seek-lyrics.is-match || row-lyrics-storage.is-match ||
+        row-tray.is-match || row-updates.is-match || row-version.is-match || row-privacy.is-match ||
+        Actions.setting-matches("Scan library rescan Find duplicates Rebuild index reconcile", root.search-query) ||
+        Actions.setting-matches("Music folders add remove watch files roots directories", root.search-query) ||
+        Actions.setting-matches("Formats file types exclusions ignore directories extensions audio video select all mp3 flac wav mp4 mkv", root.search-query) ||
+        Actions.setting-matches("Equalizer EQ audio output device crossfade", root.search-query) ||
+        Actions.setting-matches("Clear all saved lyrics remove delete files", root.search-query) ||
+        Actions.setting-matches("Backup Back up restore library import export settings playlists", root.search-query) ||
+        Actions.setting-matches("Choose default music player apps open export logs restart app", root.search-query) ||
+        Actions.setting-matches("About music player help keyboard shortcuts check updates github releases", root.search-query) ||
+        Actions.setting-matches("MIT license LGPL third party notices source code dependencies", root.search-query)
+    );
     changed watched-section => {
         root.scroll-only-to(self.watched-section);
     }
