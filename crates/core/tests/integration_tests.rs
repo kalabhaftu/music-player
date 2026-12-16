@@ -5,7 +5,7 @@ use music_player_core::metadata::tag_reader::{
 use music_player_core::{
     inspect_file, parse_lrc, plain_text, read_tags, read_tags_in_cache, EqualizerState,
     LibraryFileWatcher, LibraryScanCoordinator, LibraryStore, QueueCoordinator, RepeatMode,
-    RgbColor, TagEdit, TagEditor, Track, TrackAvailabilityService, TrackSort,
+    RgbColor, TagEdit, TagEditor, Track, TrackAvailabilityService, TrackQuery, TrackSort,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -3667,4 +3667,38 @@ fn shared_art_does_not_merge_a_title_prefix_or_another_artist() {
     let (groups, _) = store.query_group_page("album", None, 0, 10, false).unwrap();
     let names: Vec<_> = groups.iter().map(|g| (g.name.as_str(), g.track_count)).collect();
     assert_eq!(names, [("Moon", 1), ("Other", 1), ("Record", 4)]);
+}
+
+#[test]
+fn artist_display_mode_groups_collaborations_by_album_artist_or_lead_credit() {
+    let store = LibraryStore::in_memory().unwrap();
+    for (path, artist, album_artist) in [
+        ("a.mp3", "Gunna, Normani", ""),
+        ("b.mp3", "Gunna, Offset", ""),
+        ("c.mp3", "Drake feat. Guest", "Drake"),
+    ] {
+        let mut track = sample_track(path, path, artist, "Record");
+        track.album_artist = album_artist.into();
+        store.upsert_track(&track).unwrap();
+    }
+
+    let (credited, _) = store.query_group_page("artist", None, 0, 10, false).unwrap();
+    assert_eq!(credited.iter().map(|group| group.name.as_str()).collect::<Vec<_>>(), [
+        "Drake feat. Guest", "Gunna, Normani", "Gunna, Offset",
+    ]);
+
+    store.set_setting(music_player_core::settings::keys::ARTIST_DISPLAY_MODE, "Primary artist").unwrap();
+    let (primary, _) = store.query_group_page("artist", None, 0, 10, false).unwrap();
+    assert_eq!(primary.iter().map(|group| (group.name.as_str(), group.track_count)).collect::<Vec<_>>(), [
+        ("Drake", 1), ("Gunna", 2),
+    ]);
+
+    let (tracks, total) = store.query_track_page(&TrackQuery {
+        group_column: Some("artist".into()),
+        group_value: Some("Gunna".into()),
+        hide_duplicates: false,
+        ..TrackQuery::default()
+    }).unwrap();
+    assert_eq!(total, 2);
+    assert_eq!(tracks.len(), 2);
 }

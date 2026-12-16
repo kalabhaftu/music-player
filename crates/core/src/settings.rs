@@ -30,6 +30,7 @@ pub mod keys {
     pub const LYRICS_PROVIDER: &str = "lyrics-provider";
     pub const LYRIC_BLUR_SCOPE: &str = "lyric-blur-scope";
     pub const LYRIC_BLUR_MODE: &str = "lyric-blur-mode";
+    pub const ARTIST_DISPLAY_MODE: &str = "artist-display-mode";
     pub const LYRICS_STYLE: &str = "lyrics-style";
     pub const LYRICS_STORAGE_MODE: &str = "lyrics-storage-mode";
     pub const SEEK_FROM_LYRICS: &str = "seek-from-lyrics";
@@ -243,7 +244,7 @@ impl PlayerSettings {
                 self.set_raw(keys::ACCENT_MODE, v);
                 keys::ACCENT_MODE
             }
-            "lyricsProvider" | "lyricsStyle" | "lyricBlurScope" | "lyricBlurMode" => {
+            "lyricsProvider" | "lyricsStyle" | "lyricBlurScope" | "lyricBlurMode" | "artistDisplayMode" => {
                 let (key, valid) = if name == "lyricsProvider" {
                     (
                         keys::LYRICS_PROVIDER,
@@ -253,6 +254,8 @@ impl PlayerSettings {
                     (keys::LYRIC_BLUR_SCOPE, &["All timed lyrics", "Word timing only", "Line timing only", "Off"][..])
                 } else if name == "lyricBlurMode" {
                     (keys::LYRIC_BLUR_MODE, &["Progressive", "Uniform", "Distant lines only"][..])
+                } else if name == "artistDisplayMode" {
+                    (keys::ARTIST_DISPLAY_MODE, &["All credited artists", "Primary artist"][..])
                 } else {
                     (keys::LYRICS_STYLE, &["Classic", "Word by word"][..])
                 };

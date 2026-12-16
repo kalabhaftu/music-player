@@ -31,6 +31,16 @@ pub fn register_query_functions(conn: &Connection) -> rusqlite::Result<()> {
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, AlbumCover,
     )?;
     conn.create_scalar_function(
+        "musicplayer_primary_artist",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let album_artist = ctx.get::<Option<String>>(0)?.unwrap_or_default();
+            let artist = ctx.get::<Option<String>>(1)?.unwrap_or_default();
+            Ok(primary_artist(&album_artist, &artist))
+        },
+    )?;
+    conn.create_scalar_function(
         "musicplayer_album",
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
@@ -67,6 +77,31 @@ pub fn register_query_functions(conn: &Connection) -> rusqlite::Result<()> {
         },
     )?;
     Ok(())
+}
+
+fn primary_artist(album_artist: &str, artist: &str) -> String {
+    let album_artist = album_artist.trim();
+    if !album_artist.is_empty()
+        && !matches!(album_artist.to_ascii_lowercase().as_str(), "various artists" | "various" | "va" | "unknown artist")
+    {
+        return album_artist.to_owned();
+    }
+
+    let artist = artist.trim();
+    let credit_markers = [" feat. ", " feat ", " ft. ", " ft ", " featuring "];
+    let marker_end = artist.char_indices().find_map(|(index, _)| {
+        let tail = artist[index..].to_lowercase();
+        credit_markers
+            .iter()
+            .any(|marker| tail.starts_with(marker))
+            .then_some(index)
+    }).unwrap_or(artist.len());
+    artist[..marker_end]
+        .split([',', ';'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_owned()
 }
 
 /// Trimmed parent directory of a track path ("" when none).

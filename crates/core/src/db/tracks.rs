@@ -424,7 +424,7 @@ fn search_relevance_order() -> &'static str {
     END"#
 }
 
-fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) {
+fn build_view_where(query: &TrackQuery, use_fts: bool, primary_artist: bool) -> (String, Vec<String>) {
     let mut clauses: Vec<String> = if query.include_unavailable {
         Vec::new()
     } else {
@@ -478,14 +478,19 @@ fn build_view_where(query: &TrackQuery, use_fts: bool) -> (String, Vec<String>) 
                 params.extend([value.clone(), value.clone()]);
             }
             "artist" => {
-                // Multi-value artist lists are ';'-separated (1:1 with the
-                // original BuildTrackQuery artist predicate).
-                clauses.push(
-                    "(t.artist = ? COLLATE NOCASE OR t.artist LIKE (? || ';%') OR t.artist LIKE ('%; ' || ? || ';%') OR t.artist LIKE ('%; ' || ?) OR t.artist LIKE (? || ' feat%') OR t.artist LIKE (? || ' ft%'))"
-                        .to_string(),
-                );
-                for _ in 0..6 {
+                if primary_artist {
+                    clauses.push("musicplayer_primary_artist(t.album_artist, t.artist) = ? COLLATE NOCASE".to_string());
                     params.push(value.clone());
+                } else {
+                    // Multi-value artist lists are ';'-separated (1:1 with the
+                    // original BuildTrackQuery artist predicate).
+                    clauses.push(
+                        "(t.artist = ? COLLATE NOCASE OR t.artist LIKE (? || ';%') OR t.artist LIKE ('%; ' || ? || ';%') OR t.artist LIKE ('%; ' || ?) OR t.artist LIKE (? || ' feat%') OR t.artist LIKE (? || ' ft%'))"
+                            .to_string(),
+                    );
+                    for _ in 0..6 {
+                        params.push(value.clone());
+                    }
                 }
             }
             "genre" => {
@@ -533,8 +538,11 @@ pub(super) fn distinct_recordings(source: &str, where_sql: &str) -> String {
 /// `hide_duplicates` only takes effect when a fingerprint cache exists.
 pub fn query_track_page(conn: &Connection, query: &TrackQuery) -> Result<(Vec<Track>, i64)> {
     let search_term = query.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let primary_artist = query.group_column.as_deref() == Some("artist")
+        && super::session::get_setting(conn, crate::settings::keys::ARTIST_DISPLAY_MODE)?
+            .as_deref() == Some("Primary artist");
     let run_query = |use_fts: bool| -> Result<(Vec<Track>, i64)> {
-        let (mut where_sql, params) = build_view_where(query, use_fts);
+        let (mut where_sql, params) = build_view_where(query, use_fts, primary_artist);
         if where_sql.is_empty() {
             where_sql.push('1');
         }
@@ -608,6 +616,9 @@ pub fn query_group_page(
     page_size: u32,
     hide_duplicates: bool,
 ) -> Result<(Vec<LibraryGroup>, i64)> {
+    let primary_artist = column == "artist"
+        && super::session::get_setting(conn, crate::settings::keys::ARTIST_DISPLAY_MODE)?
+            .as_deref() == Some("Primary artist");
     let (value_expr, artwork_expr, artist_expr, year_expr, where_name) = match column {
         "album" => (
             "musicplayer_album(t.display_album)",
@@ -638,6 +649,15 @@ pub fn query_group_page(
             "musicplayer_directory(t.path)",
         ),
         _ => return Ok((Vec::new(), 0)),
+    };
+
+    let (value_expr, where_name) = if primary_artist {
+        (
+            "musicplayer_primary_artist(t.album_artist, t.artist)",
+            "musicplayer_primary_artist(t.album_artist, t.artist)",
+        )
+    } else {
+        (value_expr, where_name)
     };
 
     let source = if column == "album" { "album_members" } else { "tracks" };
@@ -878,11 +898,21 @@ pub fn get_track_paths_page(
                 .to_string(),
             vec![value.to_string()],
         ),
-        (Some("artist"), Some(value)) => (
-            "SELECT path FROM tracks WHERE artist = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?"
-                .to_string(),
-            vec![value.to_string()],
-        ),
+        (Some("artist"), Some(value)) => {
+            let primary_artist = super::session::get_setting(conn, crate::settings::keys::ARTIST_DISPLAY_MODE)?
+                .as_deref() == Some("Primary artist");
+            if primary_artist {
+                (
+                    "SELECT path FROM tracks WHERE musicplayer_primary_artist(album_artist, artist) = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?".to_string(),
+                    vec![value.to_string()],
+                )
+            } else {
+                (
+                    "SELECT path FROM tracks WHERE artist = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?".to_string(),
+                    vec![value.to_string()],
+                )
+            }
+        }
         (Some("genre"), Some(value)) => (
             "SELECT path FROM tracks WHERE genre = ? COLLATE NOCASE ORDER BY path LIMIT ? OFFSET ?"
                 .to_string(),

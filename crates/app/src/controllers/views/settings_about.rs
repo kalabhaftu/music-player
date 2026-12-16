@@ -201,6 +201,9 @@ impl App {
         state.set_lyrics_provider(ss(s
             .raw("lyrics-provider")
             .unwrap_or_else(|| "LRCLIB".into())));
+        state.set_artist_display_mode(ss(s
+            .raw(k::ARTIST_DISPLAY_MODE)
+            .unwrap_or_else(|| "All credited artists".into())));
         self.publish_lyric_blur();
         state.set_lyrics_style(ss(s
             .raw("lyrics-style")

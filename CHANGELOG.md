@@ -10,6 +10,7 @@ Changes to Music Player are documented here. The app name, executable, package i
 - Home offers playable daily, discovery and rediscovery mixes based on local listening. Shared buttons, selectors and switches use filled surfaces without resting outlines.
 - Album cards use the cover shared by the most distinct songs. Reopening cached albums refreshes the header, and shared art alone cannot move a track to a different release.
 - Search keeps songs visible when the query matches their album, with exact track-title matches ranked first.
+- Artists can be grouped by every credited performer or by one primary artist, saved as a local preference without changing track credits.
 
 - Edit lyrics with line navigation, playback, 100 ms adjustments, optional shifts of later lines and undo/redo. Timed words now highlight progressively and inactive lines reuse blurred text.
 - Home adds recently added albums, listening suggestions, rediscovery and a most-played insight. Settings search includes more actions and dropdown values.

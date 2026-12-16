@@ -1126,6 +1126,7 @@ impl App {
             "lyric-blur-scope" => "lyricBlurScope",
             "lyric-blur-mode" => "lyricBlurMode",
             "lyrics-style" => "lyricsStyle",
+            "artist-display-mode" => "artistDisplayMode",
             "seek-from-lyrics" => "seekFromLyrics",
             "show-list-artwork" => "showArtwork",
             "show-list-artist" => "showArtist",
@@ -1156,7 +1157,7 @@ impl App {
             | "accentColor" | "solidBgColor" | "windowTransparency" | "selectionColorMode" | "selectionColor"
             | "navigationWidth" | "browseWidth" | "motionStyle" | "transparentWindow"
             | "hideDuplicates" | "autoplaySimilar" | "autoOpenPanel" | "autoLoadLyrics"
-            | "lyricsProvider" | "lyricsStyle" | "lyricBlurScope" | "lyricBlurMode" | "seekFromLyrics" | "showArtwork"
+            | "lyricsProvider" | "lyricsStyle" | "lyricBlurScope" | "lyricBlurMode" | "artistDisplayMode" | "seekFromLyrics" | "showArtwork"
             | "showArtist" | "showAlbum" | "showAdded" | "showYear" | "showDuration"
             | "showFavorite" | "checkUpdates" | "minimizeToTray" | "rightPanelOpen"
             | "rightPanelWidth" | "tagBackupMaxMb" | "dropQueuePosition" => {
@@ -1205,6 +1206,12 @@ impl App {
         }
         // Keep the live UI in sync with settings without waiting for restart.
         self.publish_settings();
+        if name == "artist-display-mode" {
+            self.group_view_cache.clear();
+            self.track_view_cache.clear();
+            self.refresh_view();
+            return;
+        }
         if lyrics_provider_changed && self.lyrics_session_provider.is_none() {
             if let Some(track) = self
                 .current

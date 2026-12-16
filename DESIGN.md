@@ -144,3 +144,4 @@ Destructive buttons and menu items use the active palette. Stronger borders or l
 - The Lyrics page is always sharp. In immersive views the same blur policy covers the lead, backing vocals, translation and romanization. Clear hovered, selected, active and untimed text immediately. Keep blur patterns independent of opacity.
 - Use filled surfaces for buttons, switches and closed selectors. Preserve focus, selection and input boundaries.
 - Show playable mixes before shortcuts. Reuse bounded discovery results, vary the order daily, and omit mixes without enough eligible songs.
+- The Artists page can group every credited performer or one primary artist. Prefer the album-artist tag, fall back to the leading artist credit, and never rewrite track metadata. Persist this browse preference locally and keep artist counts and detail pages in the selected mode.

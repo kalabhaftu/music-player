@@ -157,6 +157,32 @@ export component GridView inherits Rectangle {
             }
         }
 
+        if root.title == "Artists" : HorizontalLayout {
+            height: 44px;
+            spacing: 12px;
+            Text {
+                text: "Artist display";
+                color: Palette.text;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "Group collaborations under one artist or show every credit.";
+                color: Palette.muted;
+                font-size: 11px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            CustomSelect {
+                width: 196px;
+                options: ["All credited artists", "Primary artist"];
+                current-value: State.artist-display-mode;
+                selected(value) => { Actions.set-setting("artist-display-mode", value); }
+            }
+        }
+
         Rectangle { height: 22px; }
 
         if State.groups.length == 0 : EmptyState {

@@ -371,6 +371,7 @@ impl App {
         let playlist_id = state.get_view_playlist_id().to_string();
         let sort_name = state.get_view_sort().to_string();
         let descending = state.get_view_descending();
+        let artist_display_mode = state.get_artist_display_mode().to_string();
         if view != "Search" {
             state.set_search_results_query(ss(""));
         } else if search != state.get_search_results_query().as_str() {
@@ -462,8 +463,9 @@ impl App {
             self.publish_detail_hero(&view, &group_value);
         }
         let cache_key = format!(
-            "{}:{}:{}:{}:{}:{}:{}",
-            view, search, group_column, group_value, sort_name, descending, self.tracks_offset
+            "{}:{}:{}:{}:{}:{}:{}:{}",
+            view, search, group_column, group_value, sort_name, descending, self.tracks_offset,
+            if view == "Artist" { artist_display_mode.as_str() } else { "" }
         );
         if view != "Search" {
             if let Some((epoch, cached_items, cached_paths, cached_id_map, cached_total)) =
@@ -893,7 +895,10 @@ impl App {
             "Search" => "album",
             _ => "album",
         };
-        let cache_key = format!("{}:{}:{}", view, search, hide_dupes);
+        let artist_display_mode = self.settings.raw(music_player_core::settings::keys::ARTIST_DISPLAY_MODE)
+            .unwrap_or_else(|| "All credited artists".into());
+        let cache_key = format!("{}:{}:{}:{}", view, search, hide_dupes,
+            if view == "Artists" { artist_display_mode.as_str() } else { "" });
         if self.groups_offset == 0 && view != "Search" {
             if let Some((epoch, cached_items, cached_total)) = self.group_view_cache.get(&cache_key)
             {
